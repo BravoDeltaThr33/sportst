@@ -752,7 +752,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "7.5.0"
+VERSION = "7.5.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -30430,36 +30430,16 @@ def _sample(points, count=360):
 
 
 def winprob_png(spec, cw, ch):
-    """A win probability as a picture under its labels: the meter as a
-    rounded bar in the two teams' colours, split where their chances meet;
-    the game's swing as a smooth line over the share of whoever led,
-    shaded in that team's colours from the dashed 50% line out."""
+    """A win probability as a picture under its labels: the game's swing as
+    a smooth line over the share of whoever led, shaded in that team's
+    colours from the dashed 50% line out. (Until 7.5.1 it also drew the
+    Game Center's meter above it, a rounded bar split where the two
+    chances met: the spec's "bar".)"""
     cw, ch = max(4, int(cw)), max(8, int(ch))
     width, height = spec["cols"] * cw, spec["rows"] * ch
     buf = bytearray(width * height * 4)
     stride = width * 4
     white = (255, 255, 255)
-    bar = spec.get("bar")
-    if bar:
-        row, c0, c1, left_share, left_hex, right_hex = bar
-        left_rgb = hex_to_rgb("#" + left_hex) or (90, 90, 90)
-        right_rgb = hex_to_rgb("#" + right_hex) or (160, 160, 160)
-        gap = max(2, int(round(ch * 0.2)))
-        y0, y1 = row * ch + gap, (row + 1) * ch - gap
-        x0, x1 = c0 * cw, c1 * cw
-        raster_shape(buf, width, x0, y0, x1, y1, (170, 180, 192), alpha=0.75,
-                     radius=(y1 - y0) / 2.0)
-        split = x0 + 1 + (x1 - x0 - 2) * left_share
-        for half, color in (((x0 + 1, split), left_rgb), ((split, x1 - 1), right_rgb)):
-            if half[1] - half[0] < 1:
-                continue
-            shade_ = (_mix(color, white, 0.18), _mix(color, (0, 0, 0), 0.18))
-            # the round ends only where the bar ends
-            raster_shape(buf, width, half[0], y0 + 1, half[1], y1 - 1, shade_,
-                         radius=(y1 - y0 - 2) / 2.0 if (half[0] == x0 + 1 or half[1] == x1 - 1)
-                         else 0, replace=True)
-        if x0 + 2 < split < x1 - 2:
-            raster_shape(buf, width, split - 1, y0 - 1, split + 1, y1 + 1, white)
     area = spec.get("area")
     points = spec.get("points") or ()
     if area and len(points) >= 2:
@@ -30499,51 +30479,54 @@ def winprob_png(spec, cw, ch):
     return png_encode(width, height, buf)
 
 
+def winprob_tags(event, p_home):
+    """The labels before the win probability chart's top and bottom rows:
+    each team's chance now before its abbreviation, the away team's first
+    ('38% NYG') and the home team's ('62% IND'), the chances right-aligned
+    in four columns (room for 100%) and the abbreviations in the width of
+    the longer one, so both rows start the chart in the same column."""
+    away, home = event["away"], event["home"]
+    abbr_a, abbr_h = str(away.get("abbr") or "")[:5], str(home.get("abbr") or "")[:5]
+    abbr_w = max(len(abbr_a), len(abbr_h))
+    return (f"{100 * (1 - p_home):.0f}%".rjust(4) + f" {abbr_a:<{abbr_w}} ",
+            f"{100 * p_home:.0f}%".rjust(4) + f" {abbr_h:<{abbr_w}} ")
+
+
 def render_winbar(summary, event, league, width, rows=3):
-    """Who is winning on ESPN's model: a meter in the two teams' colours (the
-    meter look chosen in Settings, LED segments by default) - the away team's
-    share lit from the left, the home team's from the right, a │ where they
-    meet - the two chances, and the whole game's swing as a braille line
-    `rows` rows tall underneath."""
+    """Who is winning on ESPN's model: the whole game's swing as a braille
+    line `rows` rows tall, the away team's side at the top and the home
+    team's at the bottom, each labelled with the team's chance now before
+    its abbreviation ('38% NYG' over '62% IND', `winprob_tags`). Where the
+    terminal shows pictures the line is a picture under the text: a smooth
+    line over the share of whoever led, shaded in that team's colours from
+    the dashed 50% line. (Until 7.5.1 a meter of the two chances, the meter
+    look chosen in Settings, ran across the row above it.)"""
     points = winprob_points(summary)
     if not points:
         return []
     away, home = event["away"], event["home"]
-    p_home = points[-1]
-    label_a = f"{away['abbr']} {100 * (1 - p_home):.0f}%"
-    label_h = f"{100 * p_home:.0f}% {home['abbr']}"
-    bar_w = max(10, width - len(label_a) - len(label_h) - 4)
-    away_w = int(round((1 - p_home) * (bar_w - 1)))
-    home_w = bar_w - 1 - away_w
-    line = Line().add(label_a + " ", THEME.style(league, away, bold=True, fallback="away"))
-    if UNDER["on"]:
-        line.add(" " * bar_w, "normal")
-    else:
-        line.extend_spans(meter_block(away_w, THEME.style(league, away, fallback="away")))
-        line.add("│", "muted")
-        line.extend_spans(meter_block(home_w, THEME.style(league, home, fallback="home")))
-    line.add(" " + label_h, THEME.style(league, home, bold=True, fallback="home"))
-    out = [Line().add("WIN PROBABILITY", "title").add("  ESPN's model, the whole game "
-                                                     "below", "muted"), line]
-    curve = braille_curve(points, max(10, width - 8), max(1, rows))
+    top_tag, bottom_tag = winprob_tags(event, points[-1])
+    gutter = len(top_tag)
+    out = [Line().add("WIN PROBABILITY", "title").add("  ESPN's model, the whole game",
+                                                     "muted")]
+    curve = braille_curve(points, max(10, width - 2 - gutter), max(1, rows))
     for index, row in enumerate(curve):
-        tag = f"{away['abbr']:>5} " if index == 0 else f"{home['abbr']:>5} " if \
-            index == len(curve) - 1 else "      "
-        style = THEME.style(league, away, fallback="away") if index == 0 else \
-            THEME.style(league, home, fallback="home") if index == len(curve) - 1 else "dim"
+        if index == 0:
+            tag, style = top_tag, THEME.style(league, away, bold=True, fallback="away")
+        elif index == len(curve) - 1:
+            tag, style = bottom_tag, THEME.style(league, home, bold=True, fallback="home")
+        else:
+            tag, style = " " * gutter, "dim"
         out.append(Line().add(tag, style).add(" " * len(row) if UNDER["on"] else row,
                                               "accent"))
     if UNDER["on"] and curve:
-        start = len(label_a) + 1
-        spec = {"cols": width, "rows": 1 + len(curve),
-                "bar": (0, start, start + bar_w, 1 - p_home, team_hex(league, away),
-                        team_hex(league, home)),
-                "area": (1, 1 + len(curve), 6, 6 + len(curve[0]), False,
+        spec = {"cols": width, "rows": len(curve),
+                "area": (0, len(curve), gutter, gutter + len(curve[0]), False,
                          team_hex(league, away), team_hex(league, home)),
                 "points": _sample(points)}
         number = underlay_number(("winbar", repr(spec)),
                                  lambda cw, ch, s=spec: winprob_png(s, cw, ch),
-                                 width, 1 + len(curve))
+                                 width, len(curve))
         out = out[:1] + underlay_lines(out[1:], number)
     return out
 
@@ -31128,7 +31111,7 @@ def compose_basketball(canvas, y, event, summary, league, width, height, corners
     win = []
     left_over = rest - top_h - 6
     for curve in (3, 2):
-        if left_over >= curve + 3:
+        if left_over >= curve + 2:          # the curve and the card's borders
             win = render_winbar(summary, event, league, width - 4, rows=curve)[1:]
             break
     win_h = len(win) + 2 if win else 0
@@ -31816,7 +31799,7 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
     win = []
     left_over = rest - used - 6
     for curve in (3, 2):
-        if left_over >= curve + 3:
+        if left_over >= curve + 2:          # the curve and the card's borders
             win = render_winbar(summary, event, league, width - 4, rows=curve)[1:]
             break
     win_h = len(win) + 2 if win else 0
@@ -40613,12 +40596,13 @@ INFO_GAME_CENTER = [
                                "most, the team it helped on a chip in its colours - or "
                                "THE GAME (where, the crowd, the weather, the network) "
                                "without one"),
-    ("WIN PROBABILITY", "ESPN's chance for each team: the meter split where the two "
-                        "chances meet, and the whole game's swing below. Where the "
-                        "terminal shows pictures (Kitty, Ghostty, WezTerm) the meter is a rounded "
-                        "bar in the two teams' colours and the swing a smooth line over "
-                        "the share of whoever led, shaded in that team's colours from "
-                        "the dashed 50% line"),
+    ("WIN PROBABILITY", "ESPN's model: the whole game's swing as a line that rises "
+                        "toward the team ahead, the away team at the top and the home "
+                        "team at the bottom, each with its chance now before its "
+                        "abbreviation (38% NYG at the top, 62% IND at the bottom). Where "
+                        "the terminal shows pictures (Kitty, Ghostty, WezTerm) the line "
+                        "is smooth, over the share of whoever led, shaded in that "
+                        "team's colours from the dashed 50% line"),
     ("DRIVE CHART", "football: every drive on the field, a row each, the oldest at the "
                     "top - the offense, a bar in its colours from where the drive began "
                     "to where it ended with the yards in it (▶ the away team's way, ◀ "
@@ -40698,11 +40682,10 @@ INFO_GAME_CENTER = [
                      "and bronze with each medallist and nation, the final's table and "
                      "the event's facts; j / k step through the events, enter opens "
                      "every round's results"),
-    ("Win probability", "ESPN's live chance for each team as a meter in the two teams' "
-                        "colours (the look Settings, Display, Meters picks: LED segments "
-                        "by default), the away team's from the left, a │ where they "
-                        "meet; the line "
-                        "under it is how the chance swung through the game"),
+    ("Win probability", "ESPN's live chance for each team, before its abbreviation at "
+                        "its end of the chart (the away team's at the top, the home "
+                        "team's at the bottom); the line between them is how the chance "
+                        "swung through the game"),
     ("Last plays", "LAST PLAYS, the newest first (football: DRIVE, the current one; "
                    "soccer: COMMENTARY), beside TEAM STATS; the score by quarter, period, "
                    "inning or half up top when there is room, over the team stats when "
