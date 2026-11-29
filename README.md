@@ -193,7 +193,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 7.5.0
+sportst --version               # sportst 7.5.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -246,7 +246,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 7.5.0
+py sportst --version            # sportst 7.5.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -261,7 +261,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 7.4.1 to 7.5.0)
+### Upgrading from an earlier version (for example 7.5.0 to 7.5.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -284,10 +284,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 7.5.0
+sportst --version               # sportst 7.5.1
 ```
 
-4. Optional: clear the cache. Nothing in 7.5.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 7.5.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -527,7 +527,7 @@ Z puts the picked game full screen from any tab and keeps it live (every ten sec
 | Baseball | **THE DIAMOND** (the runners, the count and outs, the pitcher's and batter's day, the last pitch; SCORING PLAYS after the final); BY INNING; **PITCHING**, each team's pitchers in order with W, L and S |
 | Soccer | **THE MATCH**, a timeline with goals ● and cards ▮; possession, shots, corners, fouls, saves and offsides; **GOALS** and **CARDS**; the minute in big digits |
 
-Every sport adds WIN PROBABILITY (ESPN's live chance as a meter in both teams' colours, its swing as a line), TEAM STATS and LAST PLAYS (football's DRIVE, soccer's COMMENTARY). A score flashes a banner in the scoring team's colours (TOUCHDOWN, FIELD GOAL, EXTRA POINT, GOAL, RUN SCORES) and its bulbs white; the end flashes FINAL and the loser's bulbs burn low. Before the start it counts down over THE MATCHUP (the line, ESPN's predictor, the weather, the probable pitchers, form, venue, TV) and SEASON LEADERS.
+Every sport adds WIN PROBABILITY (ESPN's model: the game's swing as a line, each team's chance now before its abbreviation at its end, 38% NYG at the top and 62% IND at the bottom), TEAM STATS and LAST PLAYS (football's DRIVE, soccer's COMMENTARY). A score flashes a banner in the scoring team's colours (TOUCHDOWN, FIELD GOAL, EXTRA POINT, GOAL, RUN SCORES) and its bulbs white; the end flashes FINAL and the loser's bulbs burn low. Before the start it counts down over THE MATCHUP (the line, ESPN's predictor, the weather, the probable pitchers, form, venue, TV) and SEASON LEADERS.
 
 **The glow and the blink.** When a team scores, its logo's outline (in text, its badge's) pulses for three seconds in its two colours in turn: when LSU scores, purple, then gold. Highlighting a final on the Scoreboard lights the winner's logo the same way for five seconds. While a game is on, a football LEADER's or basketball TOP PERFORMER's new numbers blink yellow five times, with a yellow outline blinking round his photo. Both work in CRT mode.
 
@@ -856,7 +856,7 @@ The System card (Settings → About sportst) says what it found, in its Pictures
 
 ### Meters
 
-Every meter (the pace ladders, Hot and cold, championship and title odds, the four factors, conference strength, win probability, the CRT effects card) is a row of lit segments in the team's colour (green and red for good and bad), the rest of the scale left empty. Settings → Display → Meters, or the CRT effects card's Meters row, picks one look for them all:
+Every meter (the pace ladders, Hot and cold, championship and title odds, the four factors, conference strength, the CRT effects card) is a row of lit segments in the team's colour (green and red for good and bad), the rest of the scale left empty. Settings → Display → Meters, or the CRT effects card's Meters row, picks one look for them all:
 
 | Look | `meter_style` | |
 | --- | --- | --- |
