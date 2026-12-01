@@ -193,7 +193,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 7.5.1
+sportst --version               # sportst 7.6.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -246,7 +246,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 7.5.1
+py sportst --version            # sportst 7.6.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -261,7 +261,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 7.5.0 to 7.5.1)
+### Upgrading from an earlier version (for example 7.5.1 to 7.6.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -284,10 +284,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 7.5.1
+sportst --version               # sportst 7.6.0
 ```
 
-4. Optional: clear the cache. Nothing in 7.5.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 7.6.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -305,7 +305,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | --- | --- |
 | `~/.config/sportst/config.json` | settings and favorite teams |
 | `~/.cache/sportst/lines.json` | betting-line history |
-| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), and players' photos (photo-*.png) |
+| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png), and college football's trophy photos, conference and bowl logos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
 
@@ -410,7 +410,7 @@ Underneath, **Today across every sport** lists every league's games today (not t
 
 ### Scoreboard (1)
 
-The day's games on the left (● marks one being played) and the picked game's detail on the right: the line score, the last play, the line and, once it has started, the recap's headline and each team's leaders; in baseball the count, outs and runners while live and the probable pitchers before. A final shows the winner's logo. o shows only the games being played (a click on the ● LIVE ONLY chip too) and stays on as you change league or day; c filters to a conference or division (section 8); enter opens Scouting before a game and the Boxscore after. Hockey and basketball list the night's top scorers under the games.
+The day's games on the left (● marks one being played) and the picked game's detail on the right: the line score, the last play, the line and, once it has started, the recap's headline and each team's leaders; in baseball the count, outs and runners while live and the probable pitchers before. A final shows the winner's logo. In college football the detail's top right corner shows what the game is played for, before, during and after it: a rivalry's trophy with its name (a photo where a free one exists, otherwise a drawn trophy), a conference title game's logo over CHAMPIONSHIP lettered in the conference's colours, or the bowl's logo. Without pictures it is a drawn trophy, the conference's badge, or the bowl's name; Team logos off hides it. o shows only the games being played (a click on the ● LIVE ONLY chip too) and stays on as you change league or day; c filters to a conference or division (section 8); enter opens Scouting before a game and the Boxscore after. Hockey and basketball list the night's top scorers under the games.
 
 Under them, the **Television Schedule** lays the evening out like a cable box's guide: a row a game, half hours across the top, each game a cell over its slot with LIVE and the score or FINAL, and under it where to watch: the national broadcasts, each team's local channel, then Canada's (from the NHL's own listing); the AHL streams on FloHockey. The picked game is gold, the ones on now amber and the finals grey; a click on a row picks its game.
 
@@ -1296,7 +1296,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `team_color_overrides` | `{}` | pin any team to any hex, per league |
 | `background` | `#0A0A10` | the app background (ink); terminal shows your own through |
 | `court_lines` | `braille` | braille or dots, for the shot chart's court lines |
-| `team_logos` | `badges` | badges, drawn (the logo, in blocks) or off |
+| `team_logos` | `badges` | badges, drawn (the logo, in blocks) or off; off also hides a college football game's corner on the Scoreboard |
 | `logo_art` | `blocks` | how a drawn logo is built: blocks (sextants), octants, quadrants, halfblocks or ascii; off hides every logo and badge. The meters follow it |
 | `meter_style` | `led` | how every meter is drawn: led, dots, bricks, raised, solid or shade |
 | `pictures` | `auto` | real pictures in a terminal that shows them: auto (Kitty, Ghostty, WezTerm), images or text |
@@ -1445,7 +1445,7 @@ Every source is free and public: no key, no account.
 | ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, and the dates of college baseball's championship rounds |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
-| ESPN's image CDN | a.espncdn.com | team logos, national flags and players' headshots |
+| ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, and college football's conference logos for a title game's corner on the Scoreboard |
 | MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings, schedules, rosters, team and player numbers, and each level's postseason |
 | MLB's images | img.mlbstatic.com | Minor League team logos |
 | The NHL's web API | api-web.nhle.com | the playoff bracket; every goal's clip; each game's three stars, coaches, scratches and officials; Canada's TV channels; and the live wire's goals, clock, power plays, empty nets, fights and majors |
@@ -1457,7 +1457,7 @@ Every source is free and public: no key, no account.
 | Action Network | api.actionnetwork.com | every game's spread, total and moneyline at FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers and Bovada, the consensus (the closing line the Betting tab grades finals against), the opening line, and the public's share of bets and money, for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL and MLB. It is the public JSON the Action Network website loads, not a documented API, so it could change without notice; the Betting tab then falls back to ESPN's line. `"betting_sources": false` turns it off. |
 | Kalshi | api.elections.kalshi.com | prediction-market prices for game winners and each league's champion, from Kalshi's public market-data API |
 | Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables, read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ (the IOC's own live results feed is licensed to broadcasters only) |
-| Wikimedia Commons | upload.wikimedia.org | the marks of the college baseball programs that wear their own (section 14), fetched once and cached with the other logos |
+| Wikimedia Commons | upload.wikimedia.org | the marks of the college baseball programs that wear their own (section 14), and college football's rivalry trophies (free photos) and bowl logos for a game's corner on the Scoreboard; each fetched once and cached with the other logos |
 | YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights |
 
 **Clips and highlights.** sportst reads only the lists: ESPN's game summaries, MLB's content lists (statsapi.mlb.com/api/v1/game/.../content), the NHL's goal clips (which open in the NHL's video player, players.brightcove.net, in your browser) and YouTube's feeds. The video itself is fetched by your media player straight from ESPN's or MLB's video servers (yt-dlp finds YouTube's), or shown by your browser, only when you play it; sportst never downloads or saves a clip. A highlight frame drawn as a picture reaches the terminal through a temporary file that the terminal reads and deletes at once (over ssh, through the terminal line instead).
