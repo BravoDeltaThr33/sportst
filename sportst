@@ -752,7 +752,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "7.5.1"
+VERSION = "7.6.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -4318,6 +4318,7 @@ def parse_competitor(node):
         score_num = None
     return {
         "id": str(team.get("id", "")),
+        "conference": str(team.get("conferenceId") or ""),   # 7.6.0: a title game's
         "color": clean(team.get("color") or ""),
         "alt_color": clean(team.get("alternateColor") or ""),
         "abbr": clean(team.get("abbreviation") or team.get("shortDisplayName") or "?"),
@@ -5365,6 +5366,329 @@ def png_decode(blob):
     return width, height, out
 
 
+# -- JPEG, for the photos of college football's rivalry trophies (7.6.0) -------
+#
+# Wikimedia keeps most trophies as photos, and its thumbnails are baseline
+# JPEGs. This reads those (Huffman-coded, 8-bit, grey or YCbCr, any
+# sampling, restart markers) and nothing fancier: a progressive or
+# arithmetic-coded file comes back as None and the picture falls back to
+# text. The pixels go out again as a PNG (png_encode), which is what the
+# terminal and the logo cache take.
+
+JPEG_MAX_PIXELS = 1_000_000   # bigger is a full-size original: too slow in Python
+# the order of a block's 64 coefficients in the file (JPEG's zigzag)
+JPEG_ZIGZAG = (
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63)
+_JPEG_BASIS = []
+
+
+def _jpeg_basis():
+    """The 64 pictures an 8 x 8 block is a sum of (the inverse DCT), each
+    scaled so a coefficient times it gives its share of the pixels."""
+    if not _JPEG_BASIS:
+        cos = [[math.cos((2 * x + 1) * u * math.pi / 16) * (math.sqrt(0.5) if u == 0 else 1)
+                for x in range(8)] for u in range(8)]
+        for index in range(64):
+            v, u = divmod(index, 8)
+            _JPEG_BASIS.append(tuple(cos[v][y] * cos[u][x] / 4
+                                     for y in range(8) for x in range(8)))
+    return _JPEG_BASIS
+
+
+def jpeg_decode(blob):
+    """A baseline JPEG - what Wikimedia's thumbnails are - as (width,
+    height, RGBA bytearray), for a trophy's photo (7.6.0); None for one it
+    cannot read (progressive, arithmetic-coded, 12-bit, CMYK) or a damaged
+    one. Pure Python, so meant for thumbnails, off the main thread."""
+    try:
+        return _jpeg_decode(bytes(blob))
+    except Exception:  # noqa: BLE001 - a picture that cannot be read is no picture
+        return None
+
+
+def _jpeg_decode(data):
+    if data[:2] != b"\xff\xd8":
+        return None
+    quant, huff, frame, restart, adobe = {}, {}, None, 0, None
+    pos = 2
+    while pos < len(data):
+        if data[pos] != 0xFF:
+            return None
+        marker = data[pos + 1]
+        pos += 2
+        if marker == 0xFF:
+            pos -= 1                                 # a fill byte
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker == 0xD9:
+            break
+        length = int.from_bytes(data[pos:pos + 2], "big")
+        body = data[pos + 2:pos + length]
+        pos += length
+        if marker == 0xDB:                           # quantisation tables
+            at = 0
+            while at < len(body):
+                wide, ident = body[at] >> 4, body[at] & 15
+                at += 1
+                if wide:
+                    values = [int.from_bytes(body[at + 2 * i:at + 2 * i + 2], "big")
+                              for i in range(64)]
+                    at += 128
+                else:
+                    values = list(body[at:at + 64])
+                    at += 64
+                quant[ident] = values
+        elif marker == 0xC4:                         # Huffman tables
+            at = 0
+            while at < len(body):
+                kind, ident = body[at] >> 4, body[at] & 15
+                counts = body[at + 1:at + 17]
+                at += 17
+                table, code = {}, 0
+                for length_ in range(1, 17):
+                    for _ in range(counts[length_ - 1]):
+                        table[format(code, f"0{length_}b")] = body[at]
+                        at += 1
+                        code += 1
+                    code <<= 1
+                huff[(kind, ident)] = table
+        elif marker in (0xC0, 0xC1):                 # baseline, extended (Huffman)
+            if body[0] != 8:
+                return None
+            height = int.from_bytes(body[1:3], "big")
+            width = int.from_bytes(body[3:5], "big")
+            if not width or not height or width * height > JPEG_MAX_PIXELS:
+                return None                          # a thumbnail is a few hundred wide
+            comps = []
+            for i in range(body[5]):
+                ident, sampling, table = body[6 + 3 * i:9 + 3 * i]
+                comps.append({"id": ident, "h": sampling >> 4, "v": sampling & 15,
+                              "q": table})
+            frame = (width, height, comps)
+        elif 0xC2 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return None                              # progressive, lossless, arithmetic
+        elif marker == 0xDD:
+            restart = int.from_bytes(body[:2], "big")
+        elif marker == 0xEE and body[:5] == b"Adobe":
+            adobe = body[11] if len(body) > 11 else None
+        elif marker == 0xDA:
+            if frame is None:
+                return None
+            pos = _jpeg_scan(data, pos, body, frame, quant, huff, restart)
+            if pos is None:
+                return None
+    if frame is None or any("planes" not in comp for comp in frame[2]):
+        return None
+    return _jpeg_pixels(frame, adobe)
+
+
+def _jpeg_segments(data, pos):
+    """The scan's coded bytes from pos, unstuffed, cut at each restart marker."""
+    segments, current = [], bytearray()
+    end = len(data)
+    while pos < end:
+        byte = data[pos]
+        if byte != 0xFF:
+            current.append(byte)
+            pos += 1
+            continue
+        following = data[pos + 1] if pos + 1 < end else 0xD9
+        if following == 0x00:
+            current.append(0xFF)
+            pos += 2
+        elif 0xD0 <= following <= 0xD7:
+            segments.append(current)
+            current = bytearray()
+            pos += 2
+        elif following == 0xFF:
+            pos += 1
+        else:
+            break
+    segments.append(current)
+    return segments, pos
+
+
+def _jpeg_scan(data, pos, header, frame, quant, huff, restart):
+    width, height, comps = frame
+    by_id = {c["id"]: c for c in comps}
+    order = []
+    for i in range(header[0]):
+        ident, tables = header[1 + 2 * i], header[2 + 2 * i]
+        comp = by_id.get(ident)
+        if comp is None:
+            return None
+        comp["dc"] = huff.get((0, tables >> 4))
+        comp["ac"] = huff.get((1, tables & 15))
+        if comp["dc"] is None or comp["ac"] is None or comp["q"] not in quant:
+            return None
+        order.append(comp)
+    hmax = max(c["h"] for c in comps)
+    vmax = max(c["v"] for c in comps)
+    mcux = -(-width // (8 * hmax))
+    mcuy = -(-height // (8 * vmax))
+    single = len(order) == 1
+    for comp in order:
+        # every plane at its blocks' full size, cropped later
+        comp["pw"] = mcux * comp["h"] * 8
+        comp["ph"] = mcuy * comp["v"] * 8
+        comp["planes"] = bytearray(comp["pw"] * comp["ph"])
+    if single:
+        comp = order[0]
+        blocks_x = -(-(-(-width * comp["h"] // hmax)) // 8)
+        blocks_y = -(-(-(-height * comp["v"] // vmax)) // 8)
+        units = [[(comp, bx, by)] for by in range(blocks_y) for bx in range(blocks_x)]
+    else:
+        units = []
+        for my in range(mcuy):
+            for mx in range(mcux):
+                unit = []
+                for comp in order:
+                    for v in range(comp["v"]):
+                        for h in range(comp["h"]):
+                            unit.append((comp, mx * comp["h"] + h, my * comp["v"] + v))
+                units.append(unit)
+    segments, end = _jpeg_segments(data, pos)
+    basis = _jpeg_basis()
+    zigzag = JPEG_ZIGZAG
+    per = restart or len(units)
+    for number, start in enumerate(range(0, len(units), per)):
+        if number >= len(segments):
+            break
+        segment = segments[number]
+        bits = format(int.from_bytes(segment, "big"), f"0{len(segment) * 8}b") \
+            if segment else ""
+        bits += "1" * 32                         # padding past the end
+        at = 0
+        pred = {id(comp): 0 for comp in order}
+        for unit in units[start:start + per]:
+            for comp, bx, by in unit:
+                dc, ac, q = comp["dc"], comp["ac"], quant[comp["q"]]
+                for size in range(1, 17):
+                    symbol = dc.get(bits[at:at + size])
+                    if symbol is not None:
+                        at += size
+                        break
+                else:
+                    return None
+                diff = 0
+                if symbol:
+                    raw = int(bits[at:at + symbol], 2)
+                    at += symbol
+                    diff = raw if raw >> (symbol - 1) else raw - (1 << symbol) + 1
+                value = pred[id(comp)] + diff
+                pred[id(comp)] = value
+                coefs = [(0, value * q[0])] if value else []
+                k = 1
+                while k < 64:
+                    for size in range(1, 17):
+                        symbol = ac.get(bits[at:at + size])
+                        if symbol is not None:
+                            at += size
+                            break
+                    else:
+                        return None
+                    run, bitsize = symbol >> 4, symbol & 15
+                    if not bitsize:
+                        if run != 15:
+                            break                      # the rest are zero
+                        k += 16
+                        continue
+                    k += run
+                    if k > 63:
+                        break
+                    raw = int(bits[at:at + bitsize], 2)
+                    at += bitsize
+                    level = raw if raw >> (bitsize - 1) else raw - (1 << bitsize) + 1
+                    coefs.append((zigzag[k], level * q[k]))
+                    k += 1
+                # the inverse DCT, coefficient by coefficient (most are zero)
+                if not coefs:
+                    block = [128.0] * 64
+                elif len(coefs) == 1 and coefs[0][0] == 0:
+                    block = [128.0 + coefs[0][1] / 8] * 64
+                else:
+                    block = [128.0] * 64
+                    for index, level in coefs:
+                        shape = basis[index]
+                        block = [b + level * s for b, s in zip(block, shape)]
+                plane, pw = comp["planes"], comp["pw"]
+                x0, y0 = bx * 8, by * 8
+                if x0 >= pw or y0 >= comp["ph"]:
+                    continue
+                for y in range(8):
+                    row = block[y * 8:y * 8 + 8]
+                    start_ = (y0 + y) * pw + x0
+                    plane[start_:start_ + 8] = bytes(
+                        0 if p < 0 else 255 if p > 255 else int(p + 0.5) for p in row)
+    return end
+
+
+def _jpeg_pixels(frame, adobe):
+    width, height, comps = frame
+    hmax = max(c["h"] for c in comps)
+    vmax = max(c["v"] for c in comps)
+    out = bytearray(width * height * 4)
+    if len(comps) == 1:
+        plane, pw = comps[0]["planes"], comps[0]["pw"]
+        for y in range(height):
+            row = plane[y * pw:y * pw + width]
+            base = y * width * 4
+            out[base:base + width * 4] = bytes(v for p in row for v in (p, p, p, 255))
+        return width, height, out
+    if len(comps) != 3:
+        return None                                  # CMYK and the like
+    rgb = adobe == 0                                 # Adobe's "no transform": RGB as it is
+    sampled = []
+    for comp in comps:
+        sx, sy = comp["h"], comp["v"]
+        plane, pw = comp["planes"], comp["pw"]
+        if sx == hmax and sy == vmax:
+            sampled.append((plane, pw, None, None))
+        else:
+            xs = [x * sx // hmax for x in range(width)]
+            sampled.append((plane, pw, xs, (sy, vmax)))
+    for y in range(height):
+        rows = []
+        for plane, pw, xs, ys in sampled:
+            if xs is None:
+                rows.append(plane[y * pw:y * pw + width])
+            else:
+                yy = y * ys[0] // ys[1]
+                line = plane[yy * pw:yy * pw + pw]
+                rows.append(bytes(line[x] for x in xs))
+        base = y * width * 4
+        if rgb:
+            out[base:base + width * 4] = bytes(v for r, g, b in zip(*rows) for v in (r, g, b, 255))
+            continue
+        pixels = bytearray(width * 4)
+        i = 0
+        for lum, cb, cr in zip(*rows):
+            cb -= 128
+            cr -= 128
+            r = lum + 1.402 * cr
+            g = lum - 0.344136 * cb - 0.714136 * cr
+            b = lum + 1.772 * cb
+            pixels[i] = 0 if r < 0 else 255 if r > 255 else int(r + 0.5)
+            pixels[i + 1] = 0 if g < 0 else 255 if g > 255 else int(g + 0.5)
+            pixels[i + 2] = 0 if b < 0 else 255 if b > 255 else int(b + 0.5)
+            pixels[i + 3] = 255
+            i += 4
+        out[base:base + width * 4] = pixels
+    return width, height, out
+
+
+def image_decode(blob):
+    """A PNG or (7.6.0) a baseline JPEG as (width, height, RGBA); None for
+    anything else."""
+    if blob and bytes(blob[:2]) == b"\xff\xd8":
+        return jpeg_decode(blob)
+    return png_decode(blob)
+
+
 def opaque_box(image, threshold=110):
     """Bounding box (x0, y0, x1, y1) of the visible part of the image, so a
     wide logo on a square canvas can use the whole width of the pane."""
@@ -5862,6 +6186,14 @@ def logo_urls(league, team, size=LOGO_SOURCE_PX):
     both resized on ESPN's side, then the full-size original."""
     if league == "cbase":
         return cbase_logo_urls(team, size)
+    if league == "corner":
+        # 7.6.0: a trophy's photo or a bowl's logo on Wikimedia, or a
+        # conference's logo on ESPN's CDN (cfb_corner)
+        if team.get("urls"):
+            return [url for url in team["urls"] if url]
+        href = team.get("logo") or ""
+        return espn_logo_variants(href, size) if "espncdn.com" in href else \
+            ([href] if href else [])
     href = team.get("logo") or ""
     if not href and league == "ahl" and team.get("id"):
         href = HT_LOGO.format(team["id"])         # a favourite keeps no logo of its own
@@ -5971,6 +6303,14 @@ class LogoStore:
         self.queue.put((key, league, dict(team), LOGO_IMAGE_PX if raw else LOGO_SOURCE_PX))
         return None
 
+    def missing(self, league, team, raw=False):
+        """Whether a logo was looked for and could not be had (7.6.0: the
+        corner of a college football game draws its own then)."""
+        ident = str(team.get("id") or team.get("abbr") or "")
+        key = (league, ident, "png") if raw else (league, ident)
+        with self.lock:
+            return key in self.failed
+
     def _worker(self):
         while True:
             key, league, team, size = self.queue.get()
@@ -5994,7 +6334,11 @@ class LogoStore:
                     for attempt in range(2):
                         try:
                             blob = http_bytes(url, self.timeout)
-                            decoded = png_decode(blob)
+                            decoded = image_decode(blob)
+                            if decoded is not None and not png_size(blob):
+                                # a JPEG (a trophy's photo, 7.6.0): kept, and
+                                # shown, as a PNG
+                                blob = png_encode(*decoded)
                         except urllib.error.HTTPError as exc:
                             if exc.code == 429 and not attempt:
                                 time.sleep(2)      # busy for a moment: once more
@@ -10484,6 +10828,675 @@ def render_leaders(league, side_list, width):
     return lines
 
 
+# -- pictures for the corner of a college football game (7.6.0) ----------------
+#
+# A trophy with no free photo is drawn here - a gold cup, the Golden Hat's
+# cowboy hat or the Golden Egg's football, each on a wooden plinth - and a
+# conference title game's CHAMPIONSHIP is lettered here: bold capitals in
+# the conference's colour, outlined in its second colour. Pictures are drawn
+# at the terminal's own pixel size; in text the same drawing comes in a few
+# flat colours, two pixels a cell (pixel_lines).
+
+TROPHY_GOLD = ((122, 82, 8), (176, 122, 18), (220, 166, 34), (245, 206, 78), (255, 240, 168))
+TROPHY_WOOD = ((74, 46, 22), (107, 68, 36), (140, 94, 54))
+TROPHY_ASPECT = 0.84          # a trophy's drawing, width to height
+
+
+def _trophy_sample(shape, x, y):
+    """What a trophy is made of at (x, y) - x across from the middle, y down
+    from the top, both in heights - as (material, light 0-1), or None
+    where it is clear. Lit from the upper left."""
+    import math
+    # the plinth: wood, its top edge lit, a gold plate on its face
+    if 0.78 <= y <= 0.98 and abs(x) <= 0.28:
+        if 0.84 <= y <= 0.92 and abs(x) <= 0.15:
+            return "gold", 0.62 - 0.25 * x / 0.15
+        return "wood", 0.95 if y < 0.805 else 0.55 - 0.3 * x / 0.28
+    if shape == "hat":
+        # the Golden Hat: a cowboy hat, its crown creased, its brim turned up
+        brim = 0.70 - 0.13 * (abs(x) / 0.42) ** 3
+        if abs(x) <= 0.42 and abs(y - brim) <= 0.034:
+            return "gold", 0.80 - 0.45 * x / 0.42 - (0.25 if y > brim else 0)
+        half = 0.20 - 0.035 * max(0.0, (0.40 - y) / 0.07)
+        top = 0.33 + 0.05 * max(0.0, 1 - (x / 0.15) ** 2)
+        if top <= y <= brim and abs(x) <= half:
+            if 0.60 <= y <= 0.66:
+                return "gold", 0.15                  # the band
+            return "gold", 0.95 - 0.75 * (x / half + 0.35) ** 2
+        if brim < y <= 0.78 and abs(x) <= 0.06:
+            return "gold", 0.55 - 0.35 * x / 0.06    # a short post to the plinth
+        return None
+    if shape == "ball":
+        # the Golden Egg: a gold football on a short stand
+        cx, cy, a, b = 0.0, 0.30, 0.36, 0.20
+        u, v = (x - cx) / a, (y - cy) / b
+        if abs(u) ** 1.5 + v * v <= 1.0:
+            seam = abs(y - (cy - 0.6 * b * (1 - u * u))) < 0.012 and abs(u) < 0.45
+            stitch = abs(u) < 0.42 and abs(((u + 0.42) / 0.168) % 1 - 0.5) < 0.18 and \
+                abs(y - (cy - 0.6 * b * (1 - u * u))) < 0.045
+            if seam or stitch:
+                return "gold", 0.98
+            return "gold", 0.92 - 0.6 * ((u + 0.3) ** 2 + (v + 0.45) ** 2) / 1.8
+    elif shape != "hat":
+        # a loving cup: its lip, its bowl, two handles
+        if 0.03 <= y <= 0.07 and abs(x) <= 0.335:
+            return "gold", 0.98 - 0.5 * (x / 0.335 + 0.3) ** 2
+        if 0.07 < y <= 0.50:
+            half = 0.30 * max(0.0, 1 - ((y - 0.07) / 0.47) ** 2) ** 0.55 + 0.035
+            if abs(x) <= half:
+                return "gold", 0.95 - 0.75 * (x / half + 0.35) ** 2
+        for side in (-1, 1):
+            dx, dy = x - side * 0.30, y - 0.21
+            if side * dx > -0.02 and abs(math.hypot(dx, dy) - 0.115) < 0.026:
+                return "gold", 0.55 - 0.3 * side - 0.2 * dy / 0.115
+    # the stem with its knob, and the foot (the cup's and the football's)
+    if 0.50 <= y <= 0.67:
+        half = 0.075 if 0.565 <= y <= 0.605 else 0.045
+        if abs(x) <= half:
+            return "gold", 0.85 - 0.6 * (x / half + 0.35) ** 2
+    if 0.67 < y <= 0.78:
+        half = 0.07 + 0.15 * min(1.0, (y - 0.67) / 0.08)
+        if abs(x) <= half:
+            return "gold", (0.95 if y > 0.75 else 0.80) - 0.55 * (x / half + 0.35) ** 2
+    return None
+
+
+def _material(material, light):
+    """A material's colour at a light (0-1): gold in five tones, wood in
+    three."""
+    tones = TROPHY_GOLD if material == "gold" else TROPHY_WOOD
+    light = 0.0 if light < 0 else 1.0 if light > 1 else light
+    return tones[min(len(tones) - 1, int(light * len(tones)))]
+
+
+def trophy_grid(shape, width, height):
+    """A drawn trophy as width x height pixels (RGB triples, None clear), in
+    its few flat tones: for text, two pixels a cell."""
+    scale = min(width / TROPHY_ASPECT, height)
+    left = (width - scale * TROPHY_ASPECT) / 2
+    top = (height - scale) / 2
+    grid = []
+    for py in range(height):
+        row = []
+        y = (py + 0.5 - top) / scale
+        for px in range(width):
+            x = (px + 0.5 - left) / scale - TROPHY_ASPECT / 2
+            hit = _trophy_sample(shape, x, y) if 0 <= y <= 1 else None
+            row.append(_material(*hit) if hit else None)
+        grid.append(row)
+    return grid
+
+
+def trophy_picture(shape, width, height):
+    """A drawn trophy as a PNG of width x height pixels: smooth tones, its
+    edges softened (four samples a pixel)."""
+    if width < 4 or height < 4:
+        return b""
+    scale = min(width / TROPHY_ASPECT, height)
+    left = (width - scale * TROPHY_ASPECT) / 2
+    top = (height - scale) / 2
+    out = bytearray(width * height * 4)
+    offsets = (0.25, 0.75)
+    for py in range(height):
+        for px in range(width):
+            r = g = b = hits = 0
+            for oy in offsets:
+                y = (py + oy - top) / scale
+                if not 0 <= y <= 1:
+                    continue
+                for ox in offsets:
+                    x = (px + ox - left) / scale - TROPHY_ASPECT / 2
+                    hit = _trophy_sample(shape, x, y)
+                    if hit is None:
+                        continue
+                    material, light = hit
+                    tones = TROPHY_GOLD if material == "gold" else TROPHY_WOOD
+                    light = 0.0 if light < 0 else 0.999 if light > 0.999 else light
+                    at = light * (len(tones) - 1)
+                    low, frac = int(at), at - int(at)
+                    c0, c1 = tones[low], tones[min(len(tones) - 1, low + 1)]
+                    r += c0[0] + (c1[0] - c0[0]) * frac
+                    g += c0[1] + (c1[1] - c0[1]) * frac
+                    b += c0[2] + (c1[2] - c0[2]) * frac
+                    hits += 1
+            if hits:
+                o = (py * width + px) * 4
+                out[o:o + 4] = bytes((int(r / hits), int(g / hits), int(b / hits),
+                                      255 * hits // 4))
+    return png_encode(width, height, out)
+
+
+def lettering_mask(text):
+    """Bold 5 x 7 capitals (the badges' font) for `text` as rows of 0/1."""
+    glyphs = []
+    for ch in text.upper():
+        rows = BADGE_BOLD.get(ch)
+        if rows is None:
+            rows = (BADGE_FONT.get(ch) or "00000 " * 6 + "00000").split()
+            rows = ["".join("1" if (i < len(r) and r[i] == "1") or (i and r[i - 1] == "1")
+                            else "0" for i in range(len(r) + 1)) for r in rows]
+        else:
+            rows = rows.split()
+        glyphs.append(rows)
+    mask = []
+    for y in range(7):
+        mask.append("0".join(g[y] for g in glyphs))
+    return mask
+
+
+def lettering_rgba(text, inner, outline, width, height):
+    """`text` in bold capitals as an RGBA image no bigger than width x height:
+    each letter filled with `inner` and outlined in `outline` (RGB), on
+    clear; (w, h, bytearray), or None when it cannot be read at that size."""
+    mask = lettering_mask(text)
+    cols, rows = len(mask[0]), len(mask)
+    # the outline is half a font pixel wide, the letters as big as fit
+    pixel = min(width / (cols + 1.2), height / (rows + 1.2))
+    if pixel < 1.6:
+        return None
+    ring = max(1, int(round(pixel * 0.55)))
+    w = int(cols * pixel) + 2 * ring
+    h = int(rows * pixel) + 2 * ring
+    filled = bytearray(w * h)
+    for gy, line in enumerate(mask):
+        y0, y1 = ring + int(gy * pixel), ring + int((gy + 1) * pixel)
+        for gx, bit in enumerate(line):
+            if bit != "1":
+                continue
+            x0, x1 = ring + int(gx * pixel), ring + int((gx + 1) * pixel)
+            for y in range(y0, y1):
+                filled[y * w + x0:y * w + x1] = b"\x01" * (x1 - x0)
+    out = bytearray(w * h * 4)
+    inner_px, outline_px = bytes(inner) + b"\xff", bytes(outline) + b"\xff"
+    reach = [(dx, dy) for dy in range(-ring, ring + 1) for dx in range(-ring, ring + 1)
+             if dx * dx + dy * dy <= ring * ring + ring]
+    for y in range(h):
+        for x in range(w):
+            if filled[y * w + x]:
+                out[(y * w + x) * 4:(y * w + x) * 4 + 4] = inner_px
+                continue
+            for dx, dy in reach:
+                xx, yy = x + dx, y + dy
+                if 0 <= xx < w and 0 <= yy < h and filled[yy * w + xx]:
+                    out[(y * w + x) * 4:(y * w + x) * 4 + 4] = outline_px
+                    break
+    return w, h, out
+
+
+def paste_rgba(canvas, cw, ch, image, left, top):
+    """Lay an RGBA image over a canvas (bytearray, cw x ch) at left, top."""
+    w, h, data = image
+    for y in range(h):
+        cy = top + y
+        if not 0 <= cy < ch:
+            continue
+        for x in range(w):
+            cx = left + x
+            if not 0 <= cx < cw:
+                continue
+            i, o = (y * w + x) * 4, (cy * cw + cx) * 4
+            alpha = data[i + 3]
+            if not alpha:
+                continue
+            if alpha == 255 or not canvas[o + 3]:
+                canvas[o:o + 4] = data[i:i + 4]
+                continue
+            under = canvas[o + 3]
+            out_a = alpha + under * (255 - alpha) // 255
+            for k in range(3):
+                canvas[o + k] = (data[i + k] * alpha + canvas[o + k] * under * (255 - alpha)
+                                 // 255) // max(1, out_a)
+            canvas[o + 3] = out_a
+
+
+def championship_picture(logo, inner, outline, width, height, cell_h):
+    """A conference title game's corner as (PNG, rows): its logo (RGBA) over
+    CHAMPIONSHIP - lettered in `inner`, outlined in `outline` - `width`
+    pixels wide and no taller than `height`, in whole rows of `cell_h`
+    pixels; a dark logo stands on a light plate. (b"", 0) when it is too
+    small, or the logo is missing."""
+    letters = lettering_rgba("CHAMPIONSHIP", inner, outline, width, max(8, height // 4))
+    if letters is None or logo is None:
+        return b"", 0
+    box = opaque_box(logo, 40)
+    if box is None:
+        return b"", 0
+    gap = max(3, cell_h // 3)
+    room = height - letters[1] - gap
+    x0, y0, x1, y1 = box
+    src_w, _, data = logo
+    crop = bytearray()
+    for y in range(y0, y1):
+        crop += data[(y * src_w + x0) * 4:(y * src_w + x1) * 4]
+    logo = (x1 - x0, y1 - y0, crop)
+    dark = _logo_dark(logo)
+    pad = max(2, min(width, room) // 24) if dark else 0
+    scale = min((width - 2 * pad) / logo[0], (room - 2 * pad) / logo[1])
+    lw, lh = int(logo[0] * scale), int(logo[1] * scale)
+    if lw < 8 or lh < 8:
+        return b"", 0
+    used = lh + 2 * pad + gap + letters[1]
+    rows = -(-used // cell_h)
+    height = rows * cell_h
+    canvas = bytearray(width * height * 4)
+    left = (width - lw) // 2
+    if dark:
+        plate = (lw + 2 * pad, lh + 2 * pad,
+                 bytearray(b"\xee\xee\xea\xff" * ((lw + 2 * pad) * (lh + 2 * pad))))
+        paste_rgba(canvas, width, height, _rounded(plate, 2 * pad), left - pad, 0)
+    paste_rgba(canvas, width, height, scale_rgba(logo, lw, lh), left, pad)
+    paste_rgba(canvas, width, height, letters, (width - letters[0]) // 2, lh + 2 * pad + gap)
+    return png_encode(width, height, canvas), rows
+
+
+def _logo_dark(image):
+    """Whether a logo is mostly too dark to read on a dark screen."""
+    _, _, data = image
+    seen = lit = 0
+    for i in range(0, len(data), 16):
+        if data[i + 3] > 128:
+            seen += 1
+            if 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] > 90:
+                lit += 1
+    return seen > 0 and lit < seen * 0.25
+
+
+def _rounded(image, radius):
+    """An RGBA image with its corners rounded off (clear)."""
+    w, h, data = image
+    data = bytearray(data)
+    for y in range(h):
+        for x in range(w):
+            dx = max(radius - x - 0.5, x + 0.5 - (w - radius), 0)
+            dy = max(radius - y - 0.5, y + 0.5 - (h - radius), 0)
+            if dx * dx + dy * dy > radius * radius:
+                data[(y * w + x) * 4 + 3] = 0
+    return w, h, data
+
+
+# -- the corner of a college football game's pane (7.6.0) -----------------------
+#
+# The Scoreboard's game pane puts a picture in its top right corner, in the
+# room its first lines leave, for three kinds of college football game: a
+# bowl (its logo), a conference title game (the conference's logo over
+# CHAMPIONSHIP, lettered in its colours) and a rivalry with a trophy (a photo
+# of the trophy where a free one exists, else a drawn one, its name under
+# it). Before, during and after the game alike. cfb_corner() says which;
+# App.corner_art() draws it; set_corner() lays it beside the text.
+
+# ESPN's conference id: (name, badge text, colour, second colour). The two
+# colours are the conference logo's own: CHAMPIONSHIP is filled with the
+# first and outlined with the second.
+CFB_CONFERENCES = {
+    "1": ("ACC", "ACC", "0038A9", "FFFFFF"),
+    "4": ("Big 12", "BIG12", "000000", "FFFFFF"),
+    "5": ("Big Ten", "B1G", "0085CA", "FFFFFF"),
+    "8": ("SEC", "SEC", "002D74", "FFD040"),
+    "9": ("Pac-12", "PAC12", "000000", "FFFFFF"),
+    "12": ("Conference USA", "CUSA", "002539", "E91A46"),
+    "15": ("MAC", "MAC", "0C2340", "009C4F"),
+    "17": ("Mountain West", "MW", "6A4C9E", "CDCDCD"),
+    "37": ("Sun Belt", "SBC", "F5A706", "0B2240"),
+    "151": ("American", "AAC", "041E41", "E2231A"),
+}
+# a title game's note names its conference when the two teams' ids do not
+CFB_CONFERENCE_NAMES = [
+    (r"\bacc\b|atlantic coast", "1"), (r"\bbig 12\b", "4"), (r"\bbig ten\b", "5"),
+    (r"\bsec\b|southeastern", "8"), (r"\bpac-12\b", "9"),
+    (r"conference usa|\bc-usa\b", "12"), (r"\bmac\b|mid-american", "15"),
+    (r"mountain west", "17"), (r"sun belt", "37"), (r"\bamerican\b|\baac\b", "151"),
+]
+CFB_CONFERENCE_LOGO = "https://a.espncdn.com/i/teamlogos/ncaa_conf/500/{}.png"
+
+# A bowl from the game's note (ESPN's, sponsor and all): its name and its
+# logo on Wikipedia ("en:" files live there, not on Commons). The six big
+# bowls come before the Playoff, whose games they host.
+CFB_BOWLS = [
+    (r"\brose bowl\b", "Rose Bowl", "en:Rose_Bowl_Game_logo.svg"),
+    (r"\bsugar bowl\b", "Sugar Bowl", "en:Sugar_Bowl_Logo.svg"),
+    (r"\borange bowl\b", "Orange Bowl", "en:Orange_Bowl_logo.svg"),
+    (r"\bcotton bowl\b", "Cotton Bowl", "en:Cotton_Bowl_logo.svg"),
+    (r"\bfiesta bowl\b", "Fiesta Bowl", "en:Fiesta_Bowl_Logo.svg"),
+    (r"\bpeach bowl\b", "Peach Bowl", "en:Peach_Bowl_logo.svg"),
+    (r"\bcitrus bowl\b", "Citrus Bowl", "en:Citrus_Bowl_logo_2026.png"),
+    (r"\breliaquest bowl\b|\boutback bowl\b", "ReliaQuest Bowl", "en:ReliaQuest_Bowl_logo.png"),
+    (r"\bgator bowl\b", "Gator Bowl", "en:TaxSlayer_Gator_Bowl_logo.svg"),
+    (r"\balamo bowl\b", "Alamo Bowl", "en:Valero_Alamo_Bowl_logo.svg"),
+    (r"\bholiday bowl\b", "Holiday Bowl", "en:Holiday_Bowl_26.png"),
+    (r"\blas vegas bowl\b", "Las Vegas Bowl", "en:Las_Vegas_Bowl_35.png"),
+    (r"\bsun bowl\b", "Sun Bowl", "en:Old_El_Paso_Sun_Bowl_logo.png"),
+    (r"\bliberty bowl\b", "Liberty Bowl", "en:AutoZone_Liberty_Bowl_logo.svg"),
+    (r"\bmusic city bowl\b", "Music City Bowl", "en:Music_City_Bowl_logo.png"),
+    (r"\btexas bowl\b", "Texas Bowl", "en:Texas_Bowl_Logo24.png"),
+    (r"\bpinstripe bowl\b", "Pinstripe Bowl", "en:BadBoyPinstripeBowl.png"),
+    (r"\bmayo bowl\b", "Duke's Mayo Bowl", "en:Duke's_Mayo_Bowl_logo.svg"),
+    (r"\bfenway bowl\b", "Fenway Bowl", "en:WasabiFenwayBowl.png"),
+    (r"\bmilitary bowl\b", "Military Bowl", "en:Military_Bowl_logo.png"),
+    (r"\bbirmingham bowl\b", "Birmingham Bowl", "en:JLab_Birmingham_Bowl_logo.png"),
+    (r"\bgasparilla bowl\b", "Gasparilla Bowl", "en:UnionGasparillaBowl.png"),
+    (r"\bfirst responder bowl\b", "First Responder Bowl",
+     "en:Servpro_First_Responder_Bowl_logo.svg"),
+    (r"\bindependence bowl\b", "Independence Bowl", "en:RadianceIndependenceBowl.png"),
+    (r"\barmed forces bowl\b", "Armed Forces Bowl",
+     "en:Lockheed_Martin_Armed_Forces_Bowl_logo.svg"),
+    (r"\barizona bowl\b", "Arizona Bowl", "en:Arizona_Bowl_Logo.svg"),
+    (r"\bhawai.?i bowl\b", "Hawai'i Bowl", "en:Hawaii_Bowl_logo.png"),
+    (r"\bla bowl\b", "LA Bowl", "en:LA_Bowl_Logo.png"),
+    (r"\bnew mexico bowl\b", "New Mexico Bowl", "en:New_Mexico_Bowl_logo.png"),
+    (r"\bfrisco bowl\b", "Frisco Bowl", "en:Frisco_Bowl_logo_26.png"),
+    (r"\bboca raton bowl\b", "Boca Raton Bowl", "en:Cure_Boca_Raton_Bowl_logo.png"),
+    (r"\bmyrtle beach bowl\b", "Myrtle Beach Bowl", "en:Myrtle_Beach_Bowl_logo_26.png"),
+    (r"\bcure bowl\b", "Cure Bowl", "en:CureBowlLogo24.svg"),
+    (r"\bpotato bowl\b", "Famous Idaho Potato Bowl", "en:Famous_Idaho_Potato_Bowl_Logo.svg"),
+    (r"\bcamellia bowl\b", "Camellia Bowl", ""),
+    (r"\bnew orleans bowl\b", "New Orleans Bowl", ""),
+    (r"\b68 ventures bowl\b", "68 Ventures Bowl", ""),
+    (r"\bbahamas bowl\b", "Bahamas Bowl", ""),
+    (r"\bsalute to veterans bowl\b", "Salute to Veterans Bowl", ""),
+    (r"\bxbox bowl\b", "Xbox Bowl", ""),
+    (r"\bgameabove sports bowl\b|\bquick lane bowl\b", "GameAbove Sports Bowl", ""),
+    (r"\brate bowl\b", "Rate Bowl", ""),
+    (r"\bpop-tarts bowl\b", "Pop-Tarts Bowl", ""),
+    (r"\bcelebration bowl\b", "Celebration Bowl", ""),
+    (r"\bnational championship\b", "National Championship", ""),
+    (r"\bcollege football playoff\b", "College Football Playoff", ""),
+]
+
+# A rivalry's trophy by its two teams' ESPN ids: its name and a free photo
+# of it on Wikimedia where there is one (each checked against its caption);
+# the rest are drawn (CFB_TROPHY_SHAPES, else a cup).
+CFB_TROPHIES = [
+    ("251", "201", "Golden Hat", ""),                                    # Texas-Oklahoma
+    ("8", "99", "Golden Boot", "en:The_boot_(lsu-arkansas).jpg"),       # Arkansas-LSU
+    ("145", "344", "Golden Egg", ""),                                    # Ole Miss-Miss St
+    ("99", "145", "Magnolia Bowl", "Magnolia_Bowl_trophy.jpg"),         # LSU-Ole Miss
+    ("57", "61", "Okefenokee Oar", ""),                                  # Florida-Georgia
+    ("61", "59", "Governor's Cup", ""),                                  # Georgia-Georgia Tech
+    ("96", "97", "Governor's Cup", ""),                                  # Kentucky-Louisville
+    ("228", "2579", "Palmetto Trophy", ""),                              # Clemson-South Carolina
+    ("8", "142", "Battle Line Trophy", ""),                              # Arkansas-Missouri
+    ("2305", "142", "Indian War Drum", ""),                              # Kansas-Missouri
+    ("201", "197", "Bedlam Bell", ""),                                   # Oklahoma-Oklahoma St
+    ("2305", "2306", "Governor's Cup", ""),                              # Kansas-Kansas St
+    ("2294", "66", "Cy-Hawk Trophy", ""),                                # Iowa-Iowa St
+    ("2628", "2641", "Saddle Trophy", "TCU-Texas-Tech-Saddle-Trophy.jpg"),  # TCU-Texas Tech
+    ("12", "9", "Territorial Cup", ""),                                  # Arizona-Arizona St
+    ("38", "36", "Centennial Cup", ""),                                  # Colorado-Colorado St
+    ("248", "242", "Bayou Bucket", ""),                                  # Houston-Rice
+    ("2132", "193", "Victory Bell", ""),                                 # Cincinnati-Miami (OH)
+    ("2132", "97", "Keg of Nails", ""),                                  # Cincinnati-Louisville
+    ("2567", "2628", "Iron Skillet", ""),                                # SMU-TCU
+    ("252", "328", "Old Wagon Wheel", ""),                               # BYU-Utah St
+    ("328", "2751", "Bridger Rifle", ""),                                # Utah St-Wyoming
+    ("130", "135", "Little Brown Jug", "LittleBrownJug.jpg"),           # Michigan-Minnesota
+    ("130", "127", "Paul Bunyan Trophy", "Paul-bunyan-at-msu.jpg"),     # Michigan-Michigan St
+    ("135", "275", "Paul Bunyan's Axe", "Original_1948_Paul_Bunyan's_Axe.jpg"),  # Minn-Wis
+    ("2294", "135", "Floyd of Rosedale", "en:Floyd_of_rosedale.jpg"),   # Iowa-Minnesota
+    ("84", "2509", "Old Oaken Bucket", ""),                              # Indiana-Purdue
+    ("356", "77", "Land of Lincoln Trophy", ""),                         # Illinois-Northwestern
+    ("356", "194", "Illibuck", "Illibuck.jpg"),                          # Illinois-Ohio St
+    ("2294", "158", "Heroes Trophy", ""),                                # Iowa-Nebraska
+    ("158", "275", "Freedom Trophy", "Freedom_Trophy.jpg"),              # Nebraska-Wisconsin
+    ("135", "158", "$5 Bits of Broken Chair", ""),                       # Minnesota-Nebraska
+    ("127", "213", "Land Grant Trophy", ""),                             # Michigan St-Penn St
+    ("84", "127", "Old Brass Spittoon", ""),                             # Indiana-Michigan St
+    ("2294", "275", "Heartland Trophy", ""),                             # Iowa-Wisconsin
+    ("356", "2509", "Purdue Cannon", ""),                                # Illinois-Purdue
+    ("135", "213", "Governor's Victory Bell", ""),                       # Minnesota-Penn St
+    ("127", "87", "Megaphone Trophy", ""),                               # Michigan St-Notre Dame
+    ("87", "2509", "Shillelagh Trophy", ""),                             # Notre Dame-Purdue
+    ("87", "30", "Jeweled Shillelagh", "Jeweledshillelagh.jpg"),         # Notre Dame-USC
+    ("87", "24", "Legends Trophy", "Legends_Trophy_reconditioned_in_2014.jpg"),  # ND-Stanford
+    ("26", "30", "Victory Bell", "Uscvictorybell.jpg"),                  # UCLA-USC
+    ("264", "265", "Apple Cup", ""),                                     # Washington-Wash St
+    ("2483", "204", "Platypus Trophy", "en:Platypustrophy.jpg"),         # Oregon-Oregon St
+    ("25", "24", "Stanford Axe", ""),                                    # California-Stanford
+    ("150", "153", "Victory Bell", ""),                                  # Duke-North Carolina
+    ("258", "259", "Commonwealth Cup", ""),                              # Virginia-Virginia Tech
+    ("52", "258", "Jefferson-Eppes Trophy", ""),                         # Florida St-Virginia
+    ("349", "2426", "Commander-in-Chief's Trophy", "en:Commander-in-Chief's_Trophy.jpg"),
+    ("2005", "349", "Commander-in-Chief's Trophy", "en:Commander-in-Chief's_Trophy.jpg"),
+    ("2005", "2426", "Commander-in-Chief's Trophy", "en:Commander-in-Chief's_Trophy.jpg"),
+    ("2440", "2439", "Fremont Cannon", "Fremont_Cannon_2013.JPG"),       # Nevada-UNLV
+    ("68", "278", "Milk Can", ""),                                       # Boise St-Fresno St
+    ("36", "2751", "Bronze Boot", ""),                                   # Colorado St-Wyoming
+    ("2005", "36", "Ram-Falcon Trophy", ""),                             # Air Force-Colorado St
+    ("62", "2751", "Paniolo Trophy", ""),                                # Hawai'i-Wyoming
+    ("278", "21", "Old Oil Can", ""),                                    # Fresno St-San Diego St
+    ("278", "23", "Valley Trophy", ""),                                  # Fresno St-San Jose St
+    ("167", "166", "Maloof Trophy", ""),                                 # New Mexico-NM State
+    ("166", "2638", "Silver Spade", ""),                                 # NM State-UTEP
+    ("189", "2649", "Battle of I-75 Trophy", ""),                        # Bowling Green-Toledo
+    ("2006", "2309", "Wagon Wheel", ""),                                 # Akron-Kent St
+    ("2050", "2459", "Bronze Stalk", ""),                                # Ball St-N Illinois
+    ("276", "195", "Battle for the Bell", ""),                           # Marshall-Ohio
+    ("2572", "2655", "Battle for the Bell", ""),                         # Southern Miss-Tulane
+    ("6", "2653", "Battle for the Belt", ""),                            # South Alabama-Troy
+    ("2226", "2229", "Shula Bowl", ""),                                  # FAU-FIU
+    ("259", "277", "Black Diamond Trophy", ""),                          # Virginia Tech-WVU
+    ("183", "277", "Schwartzwalder Trophy", ""),                         # Syracuse-WVU
+    ("66", "142", "Telephone Trophy", ""),                               # Iowa St-Missouri
+]
+CFB_TROPHY_PAIRS = {frozenset(row[:2]): row[2:] for row in CFB_TROPHIES}
+CFB_TROPHY_SHAPES = {"Golden Hat": "hat", "Golden Egg": "ball"}
+
+CORNER_GAP = 3            # columns kept clear between the text and the corner
+CORNER_MIN_ROWS = 4
+CORNER_MAX_ROWS = 14
+CORNER_MAX_COLS = 30
+CORNER_CAPTION = "@F5CE4E~b"   # a trophy's name, in its gold
+
+
+def _corner_slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def cfb_corner(event, league):
+    """What goes in the top right corner of a college football game's pane
+    (7.6.0): {"kind": "bowl" | "title" | "trophy", "id", "name", ...} - a
+    bowl from its note, then a conference title game (a note naming a
+    championship, the two teams of one conference), then a rivalry's trophy
+    from the two teams - or None. The same before, during and after it."""
+    if league != "cfb" or not event:
+        return None
+    away, home = event.get("away") or {}, event.get("home") or {}
+    note = " ".join(str(n) for n in (event.get("notes") or []) if n).lower()
+    for pattern, name, image in CFB_BOWLS:
+        if note and re.search(pattern, note):
+            return {"kind": "bowl", "id": "bowl-" + _corner_slug(name), "name": name,
+                    "image": image}
+    if "championship" in note and "fcs" not in note:
+        conference = str(away.get("conference") or "")
+        if conference != str(home.get("conference") or "") or \
+                conference not in CFB_CONFERENCES:
+            conference = next((ident for pattern, ident in CFB_CONFERENCE_NAMES
+                               if re.search(pattern, note)), "")
+        if conference in CFB_CONFERENCES:
+            name, badge, colour, second = CFB_CONFERENCES[conference]
+            return {"kind": "title", "id": "conf-" + conference, "name": name,
+                    "conference": conference, "badge": badge, "colour": colour,
+                    "second": second}
+    trophy = CFB_TROPHY_PAIRS.get(frozenset((str(away.get("id") or ""),
+                                             str(home.get("id") or ""))))
+    if trophy:
+        name, image = trophy
+        return {"kind": "trophy", "id": "trophy-" + _corner_slug(image or name),
+                "name": name, "image": image,
+                "shape": CFB_TROPHY_SHAPES.get(name, "cup")}
+    return None
+
+
+def corner_ref(item):
+    """The corner's picture as the logo store asks for it ("corner" league):
+    a Wikimedia file's thumbnail, then the file itself where it is not a
+    drawing (one smaller than the thumbnail has none); a conference's logo
+    from ESPN. None when it has no picture to fetch (a drawn trophy)."""
+    if not item:
+        return None
+    if item["kind"] == "title":
+        return {"id": item["id"], "logo": CFB_CONFERENCE_LOGO.format(item["conference"])}
+    image = item.get("image") or ""
+    if not image:
+        return None
+    urls = [wikimedia_url(image, 250)]
+    if not image.lower().endswith(".svg"):
+        urls.append(wikimedia_url(image))
+    return {"id": item["id"], "urls": urls}
+
+
+def corner_width(width):
+    """Columns for the corner of a pane `width` wide; 0 for none."""
+    if width < 40:
+        return 0
+    return max(14, min(CORNER_MAX_COLS, width * 2 // 5 - 4))
+
+
+def corner_rows(lines, start):
+    """How many of the pane's first lines end CORNER_GAP short of column
+    `start` (blank ones too) - the corner's height there."""
+    for index, line in enumerate(lines):
+        if sum(len(text) for text, _ in line) > start - CORNER_GAP:
+            return index
+    return CORNER_MAX_ROWS
+
+
+def set_corner(lines, corner, width, side):
+    """The pane's lines with `corner(cols, rows)` - Lines no wider than cols
+    - laid in their top right corner, `side` columns wide and as tall as the
+    first lines leave room; the lines as they were when there is not room
+    for CORNER_MIN_ROWS or the corner gives nothing."""
+    start = width - side
+    rows = min(CORNER_MAX_ROWS, corner_rows(lines, start))
+    if side < 8 or rows < CORNER_MIN_ROWS:
+        return lines
+    try:
+        art = corner(side, rows)
+    except Exception:  # noqa: BLE001 - the corner is a nicety, never a crash
+        art = []
+    if not art:
+        return lines
+    out = list(lines)
+    while len(out) < len(art):
+        out.append(blank())
+    for index, row in enumerate(art[:rows]):
+        line = Line(out[index])
+        line.pad(start)
+        line.extend_spans(row)
+        out[index] = line
+    return out
+
+
+def wrap_words(line, width):
+    """A Line word-wrapped to `width` columns, each word keeping its style
+    (7.6.0: the game pane's first lines, to leave its corner room); [line]
+    when it fits."""
+    if width < 8 or sum(len(text) for text, _ in line) <= width:
+        return [line]
+    words = []                       # [(spaces before, [(text, style)])]
+    spaces = ""
+    for text, style in line:
+        for piece in re.findall(r"\s+|\S+", text):
+            if piece.isspace():
+                spaces += piece
+            elif words and not spaces:
+                words[-1][1].append((piece, style))
+            else:
+                words.append((spaces, [(piece, style)]))
+                spaces = ""
+    out, current, used = [], Line(), 0
+    for gap, spans in words:
+        size = sum(len(text) for text, _ in spans)
+        if used and used + len(gap) + size > width:
+            # a line that would end in a separator (· —) ends before it
+            while current and current[-1][0].strip() in ("", "·", "—"):
+                current.pop()
+            out.append(current)
+            current, used = Line(), 0
+        if not used and out and "".join(text for text, _ in spans) in ("·", "—"):
+            continue                    # nor does the next one start with it
+        if used:
+            current.append((gap, current[-1][1]))
+            used += len(gap)
+        for text, style in spans:
+            current.append((text, style))
+            used += len(text)
+    if current:
+        out.append(current)
+    return out or [line]
+
+
+def corner_group(pieces, cols):
+    """Lines of the corner's pieces - each a list of Lines - one under
+    another, each centred on the widest, the group against the right edge
+    of `cols` columns."""
+    pieces = [piece for piece in pieces if piece]
+    wide = max((sum(len(t) for t, _ in line) for piece in pieces for line in piece),
+               default=0)
+    if not wide or wide > cols:
+        return []
+    out = []
+    for piece in pieces:
+        for line in piece:
+            used = sum(len(t) for t, _ in line)
+            left = cols - wide + (wide - used) // 2
+            row = Line([(" " * left, "normal")] if left else [])
+            row.extend_spans(line)
+            out.append(row)
+    return out
+
+
+def corner_caption(name, cols, rows=2):
+    """A trophy's or a bowl's name in capitals, in its gold, wrapped to
+    `cols`; [] when it does not fit in `rows` lines."""
+    lines = wrap_spans(name.upper(), cols, CORNER_CAPTION)
+    if len(lines) > rows or any(sum(len(t) for t, _ in line) > cols for line in lines):
+        return []
+    return lines
+
+
+def trophy_lines(shape, cols, rows):
+    """A drawn trophy in text, at most cols x rows cells, two pixels a cell."""
+    height = rows * 2
+    width = min(cols, int(height * TROPHY_ASPECT + 0.5))
+    if width < 6 or rows < 3:
+        return []
+    return pixel_lines(trim_trophy(trophy_grid(shape, width, height)))
+
+
+def trim_trophy(grid):
+    """A drawn trophy's pixel rows without the clear columns either side."""
+    used = [x for x in range(len(grid[0])) if any(row[x] is not None for row in grid)]
+    if not used:
+        return grid
+    left, right = used[0], used[-1] + 1
+    rows = [row[left:right] for row in grid]
+    if len(rows) % 2:
+        rows.append([None] * (right - left))
+    return rows
+
+
+def title_chip(item, cols):
+    """CHAMPIONSHIP in text: bold capitals in the conference's colour on its
+    second colour; [] when it does not fit."""
+    text = " CHAMPIONSHIP "
+    if len(text) > cols:
+        return []
+    return [Line([(text, "(@" + item["colour"] + ":" + item["second"] + "~b")])]
+
+
+def conference_badge(item, cols, rows):
+    """A conference's badge in its two colours, for text (its logo is a
+    picture); [] when it does not fit."""
+    if rows < 6:
+        return []
+    colours = badge_colours(item["colour"], item["second"])
+    for bold, pad in ((True, 2), (False, 2), (False, 1)):
+        grid = badge_pixels(item["badge"], colours, bold, pad)
+        if len(grid[0]) <= cols:
+            return pixel_lines(grid)
+    return []
+
+
 LOGO_MIN_ROWS = 6         # a badge is six rows
 # 6 colours + transparent: at most 6 x 7 fg/bg combinations; two logos and a
 # glow's light around one (7.5.0: 48 before)
@@ -10516,21 +11529,34 @@ def game_winner(event):
 
 
 def render_game_preview(event, league, width, favorites=None, height=None,
-                        logo=None, logo_style="sextants", art=None, leaders=True):
+                        logo=None, logo_style="sextants", art=None, leaders=True,
+                        corner=None):
     """The right-hand pane. With a height, the content is trimmed until it
     fits without scrolling, leaving room under it for the winner's logo -
     `art(cols, rows)` when given (a badge or a real picture), else `logo`
     drawn in `logo_style`. `leaders` False leaves the leaders out (the
-    Scoreboard draws its own table of them under a game under way)."""
+    Scoreboard draws its own table of them under a game under way).
+    `corner(cols, rows)` (7.6.0), Lines for the top right corner - a
+    college football game's trophy, title or bowl - is laid in the room the
+    first lines leave there; they wrap to leave it some."""
     winner = game_winner(event) if logo_style != "off" or art else None
     reserve = (LOGO_MIN_ROWS + 1) if winner else 0
-    lines = []
-    for trims in PREVIEW_TRIMS:
-        if not leaders:
-            trims = dict(trims, leaders=False)
-        lines = preview_lines(event, league, width, favorites, **trims)
-        if height is None or len(lines) + reserve <= height:
-            break
+    side = corner_width(width) if corner else 0
+
+    def fitted(prose):
+        lines = []
+        for trims in PREVIEW_TRIMS:
+            if not leaders:
+                trims = dict(trims, leaders=False)
+            lines = preview_lines(event, league, width, favorites, prose=prose, **trims)
+            if height is None or len(lines) + reserve <= height:
+                break
+        return lines
+    lines = fitted(width - side - CORNER_GAP if side else None)
+    if side:
+        placed = set_corner(lines, corner, width, side)
+        # no room for it after all: the first lines as wide as they like
+        lines = placed if placed is not lines else fitted(None)
     if winner and (logo or art):
         room = (height - len(lines) - 1) if height else LOGO_MAX_ROWS
         if art:
@@ -10545,10 +11571,16 @@ def render_game_preview(event, league, width, favorites=None, height=None,
 
 
 def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
-                  notes=True, compact=False):
+                  notes=True, compact=False, prose=None):
+    """The game pane's lines; `prose` (7.6.0), a narrower width the first
+    lines - the teams, the time, the venue - wrap to, leaving the top right
+    corner free."""
     favorites = favorites or {}
     away, home = event["away"], event["home"]
     lines = []
+
+    def add_prose(line):
+        lines.extend(wrap_words(line, prose) if prose else [line])
 
     title = Line()
     title.add(team_label(away, 30, league in RANKED_LEAGUES),
@@ -10556,12 +11588,12 @@ def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
     title.add("  at  ", "muted")
     title.add(team_label(home, 30, league in RANKED_LEAGUES),
               THEME.style(league, home, bold=True))
-    lines.append(title)
+    add_prose(title)
 
     meta = Line().add(event_when(event, with_zone=True), "dim")
     if event["broadcast"]:
         meta.add("  ·  ", "muted").add(event["broadcast"], "dim")
-    lines.append(meta)
+    add_prose(meta)
 
     where = event["venue"]
     if event["venue_city"]:
@@ -10569,7 +11601,7 @@ def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
     if event["neutral"]:
         where += " (neutral site)"
     if where and not compact:
-        lines.append(Line().add(where, "muted"))
+        add_prose(Line().add(where, "muted"))
     if not compact:
         lines.append(blank())
 
@@ -22990,6 +24022,14 @@ def info_scoreboard(league):
                   "Highlighting the game lights its outline for five seconds, pulsing "
                   "in the winner's two colours (7.5.0)"),
     ])]
+    if league == "cfb":
+        sections[-1][1].append(
+            ("corner", "top right, before, during and after the game (7.6.0): a rivalry's "
+                       "trophy over its name - a photo where a free one exists, else a "
+                       "drawn trophy; a conference title game's logo over CHAMPIONSHIP "
+                       "in its colours; a bowl's logo. In a terminal without pictures: "
+                       "a drawn trophy, the conference's badge, the bowl's name (its "
+                       "logo drawn when Team logos is drawn). Off with Team logos"))
     if league in WIRE_LEAGUES:
         length = {"nfl": "three and a half hours from the kickoff",
                   "cfb": "three and a half hours from the kickoff",
@@ -25775,6 +26815,8 @@ HELP_TEXT = [
     ("Scoreboard", ""),
     ("o", "the games being played only, a red ● before each (o again: every game); the "
           "● LIVE chip at the list's top does the same with a click"),
+    ("corner (CFB)", "top right of the game: its rivalry trophy, its conference and "
+                     "CHAMPIONSHIP, or its bowl's logo (7.6.0)"),
     ("", ""),
     ("Data", ""),
     ("R", "refresh now (in a Settings card, R puts the picked setting back)"),
@@ -40842,7 +41884,9 @@ SETTING_GROUPS = [
                  "drawn in blocks (Logo art says how; it needs room to read). Where the "
                  "terminal shows pictures (Pictures) the real logo takes their place, "
                  "and small logos run down the Scoreboard, the standings, a team's "
-                 "schedule and your teams on the Overview. off shows none."},
+                 "schedule and your teams on the Overview. It covers a college "
+                 "football game's corner on the Scoreboard too (its trophy, title "
+                 "game or bowl). off shows none."},
         {"key": "logo_art", "label": "Logo art", "kind": "choice",
          "choices": LOGO_CHOICES,
          "help": "How a logo drawn in blocks is built (Team logos: drawn in blocks). "
@@ -41120,13 +42164,16 @@ DATA_SOURCES = [
      "the whole story behind a Scouting headline, and the video behind a video one",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft"}),
     ("a.espncdn.com", "ESPN images", "team logos, players' headshots (the Boxscore's "
-     "cards and the roster's)",
+     "cards and the roster's), college football's conference logos (a title game's "
+     "corner on the Scoreboard)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft"}),
     (WIKIMEDIA_HOST, "Wikimedia Commons",
      "the caps' own marks of the college baseball programs that wear one (Arkansas's "
-     "A, LSU, Mississippi State's M-over-S ...), as their Wikipedia articles show them",
-     {"cbase"}),
+     "A, LSU, Mississippi State's M-over-S ...), as their Wikipedia articles show them; "
+     "college football's rivalry trophies (free photos) and bowl logos, for a game's "
+     "corner on the Scoreboard",
+     {"cbase", "cfb"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
      "clips, its recap and condensed game; and everything Minor League Baseball "
@@ -43981,6 +45028,103 @@ class App:
         self.graphics.underlay((key, cw, ch), lambda: maker(cw, ch), y + top, x + left,
                                cols, int(band), cw, ch)
 
+    def corner_art(self, item, cols, rows):
+        """The top right corner of a college football game's pane (7.6.0), at
+        most cols x rows cells: a bowl's logo, a title game's conference
+        over CHAMPIONSHIP, a rivalry's trophy over its name (cfb_corner) - a
+        picture where the terminal shows them, else drawn in text; [] while
+        its picture is on its way, and when Team logos or Logo art is off.
+        The caller has started the exact-colour block its text uses."""
+        if not item or self.team_logos == "off" or self.logo_style == "off":
+            return []
+        if self.graphics.enabled:
+            art = self.corner_picture(item, cols, rows)
+            if art is not None:
+                return art
+        return self.corner_text(item, cols, rows)
+
+    def corner_picture(self, item, cols, rows):
+        """The corner as a picture: the bowl's logo; the conference's logo
+        and CHAMPIONSHIP as one picture, made off the main thread; the
+        trophy's photo, or a drawn trophy, with its name in text under it.
+        [] while it is on its way; None to draw it in text instead."""
+        kind = item["kind"]
+        ref = corner_ref(item)
+        png = None
+        if ref:
+            png = self.logos.get("corner", ref, raw=True)
+            if png is None and not self.logos.missing("corner", ref, raw=True):
+                return [blank()]                    # on its way: its room kept
+        cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
+        tint = self.graphics.tint
+        if kind == "title":
+            if not png:
+                return None
+            inner = hex_to_rgb("#" + item["colour"]) or (255, 255, 255)
+            outline = hex_to_rgb("#" + item["second"]) or (0, 0, 0)
+            key = ("corner", item["id"], cols, rows, cell, self.crt_phosphor)
+
+            def make():
+                picture, used = championship_picture(png_decode(png), inner, outline,
+                                                     cols * cell[0], rows * cell[1],
+                                                     cell[1])
+                return ((tint(picture) if tint else picture), used) if picture else None
+            made = self.sheets.get(key, make)
+            if not made:
+                return None if self.sheets.ready(key) else [blank()]
+            image_id = self.graphics.place(key, made[0], cols, made[1], tinted=True)
+            return corner_group([image_cells(image_id, cols, made[1])], cols) \
+                if image_id else None
+        caption = corner_caption(item["name"], cols) if kind == "trophy" or not png else []
+        room = rows - len(caption)
+        if png:
+            c, r = fit_cells(png_size(png) or (1, 1), cols, room, self.cell)
+            image_id = self.graphics.place(("corner", item["id"]), png, c, r) \
+                if c and r else None
+            return corner_group([image_cells(image_id, c, r), caption], cols) \
+                if image_id else None
+        c, r = fit_cells((int(TROPHY_ASPECT * 100), 100), cols, room, self.cell)
+        if not (c and r) or r < 3:
+            return None
+        shape = item.get("shape") or "cup"
+        width, height = c * cell[0], r * cell[1]
+        key = ("trophy", shape, width, height, self.crt_phosphor)
+
+        def make():
+            picture = trophy_picture(shape, width, height)
+            return tint(picture) if picture and tint else picture
+        picture = self.sheets.get(key, make)
+        if not picture:
+            return None if self.sheets.ready(key) else [blank()]
+        image_id = self.graphics.place(key, picture, c, r, tinted=True)
+        return corner_group([image_cells(image_id, c, r), caption], cols) \
+            if image_id else None
+
+    def corner_text(self, item, cols, rows):
+        """The corner drawn in text: the conference's badge (its logo drawn
+        in blocks when Team logos is drawn) over CHAMPIONSHIP in its
+        colours; a bowl's logo drawn in blocks when Team logos is drawn;
+        otherwise a drawn trophy over the trophy's or the bowl's name."""
+        image = None
+        if self.team_logos == "drawn":
+            ref = corner_ref(item)
+            image = self.logos.get("corner", ref) if ref else None
+        if item["kind"] == "title":
+            chip = title_chip(item, cols)
+            if not chip:
+                return []
+            logo = render_logo(image, cols, rows - 2, self.logo_style) if image else []
+            logo = logo or conference_badge(item, cols, rows - 2) or \
+                [Line().add(item["name"].upper(), "title")]
+            return corner_group([logo, [blank()], chip], cols)
+        if item["kind"] == "bowl" and image is not None:
+            logo = render_logo(image, cols, rows, self.logo_style)
+            if logo:
+                return corner_group([logo], cols)
+        caption = corner_caption(item["name"], cols)
+        art = trophy_lines(item.get("shape") or "cup", cols, rows - len(caption))
+        return corner_group([art, caption], cols) if art else []
+
     def team_art(self, league, team, cols, rows, glow=None):
         """A team's logo for a box of at most cols x rows cells: the real logo
         where the terminal shows pictures, else its badge or its logo drawn in
@@ -44390,9 +45534,17 @@ class App:
         if event:
             winner = game_winner(event) if self.logo_style != "off" and \
                 self.team_logos != "off" else None
+            # 7.6.0: a college football game's trophy, title game or bowl in
+            # the pane's top right corner, before, during and after it
+            spot = cfb_corner(event, self.league) if self.logo_style != "off" and \
+                self.team_logos != "off" else None
             art = None
+            corner = (lambda cols, rows, item=spot: self.corner_art(item, cols, rows)) \
+                if spot else None
+            if winner or spot:
+                self.palette.logo_begin((self.league, winner.get("id") if winner else None,
+                                         self.team_logos, spot["id"] if spot else None))
             if winner:
-                self.palette.logo_begin((self.league, winner.get("id"), self.team_logos))
                 # picking a finished game lights its winner's logo for
                 # GLOW_FINAL seconds (7.5.0) - again each time it is picked,
                 # coming back to the Scoreboard too
@@ -44410,7 +45562,7 @@ class App:
             detail = render_game_preview(event, self.league, detail_width,
                                          self.favorites, height=height - 2,
                                          logo_style=self.logo_style, art=art,
-                                         leaders=not ours)
+                                         leaders=not ours, corner=corner)
             if self.league in WIRE_LEAGUES:
                 extra = game_detail_extras(event, self.league, detail_width)
                 if extra:
