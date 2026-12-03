@@ -755,7 +755,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.0.0"
+VERSION = "8.1.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2551,6 +2551,13 @@ class Fetcher:
             if entry is None:
                 return Result(None, None, pending, 0.0)
             return Result(entry.data, entry.error, pending, entry.stamp)
+
+    def peek(self, key):
+        """What the cache holds for `key`, fetching nothing (8.1.0); None
+        when it holds nothing."""
+        with self.lock:
+            entry = self.cache.get(key)
+            return entry.data if entry is not None else None
 
     def expire(self, predicate=None):
         with self.lock:
@@ -5205,7 +5212,9 @@ def chky_summary(event_id, timeout=15):
                     totals[index] += _int(values[label])
             full = name_of(p)
             first, _, last = full.partition(" ")
-            rows.append({"athlete": {"id": "", "jersey": clean(str(p.get("number") or "")),
+            rows.append({"athlete": {"id": chky_player_id(
+                (espn_team.get(side) or {}).get("id"), p.get("number"), full),
+                                     "jersey": clean(str(p.get("number") or "")),
                                      "displayName": full,
                                      "shortName": f"{first[:1]}. {last}" if last else full,
                                      "position": {"abbreviation": CHKY_POSITIONS.get(
@@ -5222,7 +5231,9 @@ def chky_summary(event_id, timeout=15):
             pct = f"{saves / shots:.3f}".lstrip("0") if shots else "-"
             full = name_of(p)
             first, _, last = full.partition(" ")
-            goalie_rows.append({"athlete": {"id": "", "jersey": clean(str(p.get("number") or "")),
+            goalie_rows.append({"athlete": {"id": chky_player_id(
+                (espn_team.get(side) or {}).get("id"), p.get("number"), full),
+                                            "jersey": clean(str(p.get("number") or "")),
                                             "displayName": full,
                                             "shortName": f"{first[:1]}. {last}" if last
                                             else full,
@@ -13965,7 +13976,7 @@ def short_name(name):
 # special-teams splits of ice time.
 EXPENDABLE_COLUMNS = ["YTDG", "SOG", "SOS", "SOSA", "SM", "ESTOI", "SHTOI", "PPTOI",
                       "PN", "FL", "FW", "ESSV", "PPSV", "SHSV", "GV", "TK", "QB HUR",
-                      "LONG", "AVG"]
+                      "LONG", "AVG", "FA", "FC"]
 
 
 def fitted_table(headers, rows, width, aligns, row_styles):
@@ -15394,9 +15405,15 @@ def hockey_shot_distance(summary, event, league, width):
     """WHERE THE SHOTS CAME FROM (7.0.0), a team a row: its shots on goal by
     distance from the net (from the play by play's spots: inside 20 feet, 20
     to 40, beyond 40), the average, and the goals' average."""
-    shots = [(p, side, goal) for p, side, goal in hockey_on_goal_plays(summary, event)
-             if isinstance(dig(p, "coordinate", "x"), (int, float)) and
-             isinstance(dig(p, "coordinate", "y"), (int, float))]
+    if chn_facts(summary):
+        # 8.1.0: a college game's from College Hockey News's chart, its spots
+        # turned like the play by play's (the rink's middle at 0, 0)
+        shots = [({"coordinate": {"x": shot["x"] - 100.0, "y": shot["y"] - 42.5}},
+                  shot["side"], shot["goal"]) for shot in hockey_shots(summary, event)]
+    else:
+        shots = [(p, side, goal) for p, side, goal in hockey_on_goal_plays(summary, event)
+                 if isinstance(dig(p, "coordinate", "x"), (int, float)) and
+                 isinstance(dig(p, "coordinate", "y"), (int, float))]
     if len(shots) < 4:
         return []
     data = {"away": [], "home": []}
@@ -15430,24 +15447,28 @@ def hockey_ice_time(summary, event, league, width, players=None):
     columns = []
     sums = {}
     for side in ("away", "home"):
-        totals = {"PPTOI": 0, "SHTOI": 0, "TOI": 0, "SHFT": 0, "seen": False}
+        totals = {"PPTOI": 0, "SHTOI": 0, "TOI": 0, "SHFT": 0, "seen": False, "pp": False}
         for player in players[side]:
             for column in ("PPTOI", "SHTOI", "TOI"):
                 seconds = _clock_seconds(player["stats"].get(column))
                 if seconds is not None:
                     totals[column] += seconds
                     totals["seen"] = True
+                    totals["pp"] = totals["pp"] or column == "PPTOI"
             totals["SHFT"] += _num(player["stats"].get("SHFT")) or 0
         sums[side] = totals
     if not (sums["away"]["seen"] and sums["home"]["seen"]):
         return []
     a, h = sums["away"], sums["home"]
-    columns.append(("Power play time", _clock_text(a["PPTOI"] / 5),
-                    _clock_text(h["PPTOI"] / 5), _better(a["PPTOI"], h["PPTOI"])))
+    if a["pp"] and h["pp"]:     # 8.1.0: a college box score has its ice time, not this
+        columns.append(("Power play time", _clock_text(a["PPTOI"] / 5),
+                        _clock_text(h["PPTOI"] / 5), _better(a["PPTOI"], h["PPTOI"])))
     if a["SHFT"] and h["SHFT"]:
         columns.append(("Shifts", f"{a['SHFT']:.0f}", f"{h['SHFT']:.0f}", None))
         columns.append(("Average shift", f"{a['TOI'] / a['SHFT']:.0f} s",
                         f"{h['TOI'] / h['SHFT']:.0f} s", None))
+    if not columns:
+        return []
     return team_columns_table("Special teams time", columns, event, league, width)
 
 
@@ -15941,6 +15962,9 @@ def game_stats_blocks(summary, event, league, extras=None):
         if stars:
             right.append(stat_block(lambda w: [heading("Three stars")] +
                                     star_lines(stars, league, w)))
+        if league == "chky":                    # 8.1.0
+            right += [stat_block(lambda w: hockey_top_lines(summary, event, league, w)),
+                      stat_block(lambda w: bball_win_prob_lines(summary, event, league, w))]
         right += [stat_block(lambda w: hockey_goalie_table(summary, event, league, w)),
                   stat_block(lambda w: hockey_bench_lines(summary, event, league, w, extras),
                              flex=True),
@@ -15977,6 +16001,12 @@ def game_stats_blocks(summary, event, league, extras=None):
         right += [stat_block(lambda w: football_top_lines(summary, event, league, w)),
                   stat_block(lambda w: bball_win_prob_lines(summary, event, league, w)),
                   stat_block(lambda w: bball_officials(summary, w), flex=True)]
+    elif sport_of(league) == "soccer" and event and not is_olympic(league):
+        # 8.1.0: what the play by play adds - the top performers, the
+        # biggest chances, sportst's win probability
+        right += [stat_block(lambda w: soccer_top_lines(summary, event, league, w)),
+                  stat_block(lambda w: soccer_chance_lines(summary, event, league, w)),
+                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w))]
     elif is_baseball(league) and event:
         trail = baseball_trail(summary)
         left += [stat_block(lambda w: baseball_inning_table(summary, event, league, w),
@@ -16001,6 +16031,75 @@ def game_stats_blocks(summary, event, league, extras=None):
                   stat_block(lambda w: baseball_pitch_mix(summary, event, league, w, trail),
                              wide=True, optional=1)]
     return left, right
+
+
+def soccer_top_lines(summary, event, league, width, count=6):
+    """The match's best by fantasy points, for the Game Stats tab (8.1.0)."""
+    ranked = soccer_ranked(summary, event)[:count]
+    if not ranked:
+        return []
+    lines = [heading("Top performers").add("  by fantasy points", "muted")]
+    name_w = min(22, max(len(p["short"] or p["name"]) for p in ranked))
+    for place, player in enumerate(ranked, 1):
+        team = event[player["side"]]
+        line = Line().add(f"{place:>2} ", "muted").add(f"{team.get('abbr', ''):<5}", THEME.style(
+            league, team, bold=True, fallback="accent"))
+        line.add(f"{(player['short'] or player['name'])[:name_w]:<{name_w + 1}}", "normal")
+        line.add(f"{player['points']:>3}  ", "bold")
+        parts = soccer_line_parts(player)            # whole items, as many as fit
+        while len(parts) > 1 and len(" · ".join(parts)) > width - len(line.text):
+            parts.pop()
+        lines.append(fit_line(line.add(" · ".join(parts), "dim"), width))
+    return lines
+
+
+def soccer_chance_lines(summary, event, league, width, count=6):
+    """The match's biggest chances by expected goals (8.1.0): the minute, the
+    team, who, how good a chance (xG) and what came of it."""
+    shots = (soccer_facts(summary) or {}).get("shots") or []
+    if not shots:
+        return []
+    names = {}
+    for block in summary.get("rosters") or []:
+        for entry in block.get("roster") or []:
+            athlete = entry.get("athlete") or {}
+            if athlete.get("id"):
+                names[str(athlete["id"])] = clean(athlete.get("shortName") or
+                                                  athlete.get("displayName") or "")
+    words = {"goal": "goal", "saved": "saved", "off": "off target", "blocked": "blocked",
+             "post": "hit the woodwork"}
+    totals = {}
+    for shot in shots:
+        side = side_of(event, shot.get("team"))
+        if side:
+            totals[side] = totals.get(side, 0.0) + float(shot.get("xg") or 0.0)
+    head = heading("Biggest chances").add("  expected goals", "muted")
+    lines = [head]
+    summary_line = Line()
+    for side in ("away", "home"):
+        if summary_line:
+            summary_line.add("  ·  ", "muted")
+        team = event[side]
+        summary_line.add(f"{team.get('abbr', '')} ", THEME.style(league, team, bold=True,
+                                                                  fallback="accent"))
+        summary_line.add(f"{totals.get(side, 0.0):.2f} xG", "bold")
+    lines.append(fit_line(summary_line, width))
+    best = sorted(shots, key=lambda s: -float(s.get("xg") or 0.0))[:count]
+    name_w = min(20, max([len(names.get(s.get("player"), "")) for s in best] + [4]))
+    for shot in best:
+        side = side_of(event, shot.get("team"))
+        team = event[side] if side else {}
+        line = Line().add(f"{shot.get('minute') or '':>7}  ", "muted")
+        line.add(f"{team.get('abbr', ''):<5}", THEME.style(league, team, bold=True,
+                                                           fallback="accent"))
+        line.add(f"{names.get(shot.get('player'), '?')[:name_w]:<{name_w + 1}}", "normal")
+        line.add(f"{float(shot.get('xg') or 0.0):.2f}  ", "bold")
+        what = words.get(shot.get("kind"), "")
+        if shot.get("pen"):
+            what = "penalty, " + what
+        line.add(what, "good" if shot.get("kind") == "goal" else "dim")
+        lines.append(fit_line(line, width))
+    return lines
 
 
 # -- football: the Game Stats tab's extras ------------------------------------
@@ -16491,6 +16590,8 @@ def winprob_chart(summary, away, home, league, width, height=9):
     away_style = THEME.style(league, away, fallback="away")
     home_style = THEME.style(league, home, fallback="home")
     lines = [Line().add("Win probability", "title")]
+    if winprob_own(summary):                                # 8.1.0
+        lines[0].add("  sportst's model", "muted")
     middle = height // 2
     for index, row in enumerate(grid):
         if index == 0:
@@ -16912,6 +17013,735 @@ def basketball_scoring_lines(summary, league, width, by_id):
     return lines
 
 
+# -- MLS built out (8.1.0): the match's play by play, sportst's win ------------
+# -- probability and the top performers ---------------------------------------
+#
+# ESPN's summary of an MLS match has no shot locations and no win
+# probability. Its core API's play by play (sports.core.api.espn.com, a
+# thousand plays a page, gzip) has every touch of the ball - who, where on
+# the pitch (Opta's 0-100 both ways, each team attacking to the right) and,
+# for every shot, its expected goals (xG) and expected goals on target
+# (xGOT). From it come the shot map, each player's minutes, key passes and
+# defensive actions for the top performers; the win probability is
+# sportst's own, from the betting line, the score, the time left and the
+# red cards.
+
+SOCCER_SHOT_KINDS = {
+    "goal": "goal", "goal---header": "goal", "goal---volley": "goal",
+    "goal---free-kick": "goal", "penalty---scored": "goal",
+    "shot-on-target": "saved", "penalty---saved": "saved",
+    "shot-off-target": "off", "penalty---missed": "off",
+    "shot-blocked": "blocked", "shot-hit-woodwork": "post"}
+# a player's defensive actions as Premier League fantasy counts them (CBIT:
+# clearances, blocks, interceptions, tackles won); a block is an outfield
+# player's 'save'
+SOCCER_DEFENDING = {"tackle": "TKL", "interception": "INT", "clear": "CLR"}
+
+
+def core_ref_id(node, kind):
+    """The id in a core API link ('…/athletes/152168?lang=en' -> '152168')."""
+    found = re.search(r"/%s/(\d+)" % kind, str((node or {}).get("$ref") or ""))
+    return found.group(1) if found else ""
+
+
+def soccer_match_plays(league, event_id, timeout=15):
+    """One match's play by play from ESPN's core API, every page of it, cut
+    down to what sportst draws and counts (soccer_play_facts)."""
+    meta = LEAGUES[league]
+    ident = urllib.parse.quote(str(event_id))
+    base = (f"https://sports.core.api.espn.com/v2/sports/{meta['sport']}/leagues/"
+            f"{meta['path']}/events/{ident}/competitions/{ident}/plays?limit=1000")
+    items, page = [], 1
+    while page <= 6:
+        data = json.loads(http_text(f"{base}&page={page}", timeout))
+        if not isinstance(data, dict):
+            break
+        items += [item for item in data.get("items") or [] if isinstance(item, dict)]
+        if page >= _int(data.get("pageCount"), 1):
+            break
+        page += 1
+    return soccer_play_facts(items)
+
+
+def soccer_clock(text):
+    """ESPN's match clock as (minute, added): "45'+3'" -> (45, 3), "67'" ->
+    (67, 0); None for anything else."""
+    found = re.match(r"\s*(\d+)'(?:\s*\+\s*(\d+)'?)?", clean(str(text or "")))
+    if not found:
+        return None
+    return int(found.group(1)), int(found.group(2) or 0)
+
+
+def soccer_play_facts(items):
+    """From a match's plays: {"shots": every shot but a shootout's kicks
+    (team, player, kind - goal, saved, off, blocked or post - minute, its
+    order, period, xG, xGOT, penalty, body part, situation, x and y on Opta's
+    pitch, the play's words), "players": {athlete id: {SHOT, SOT, xG, KP (key
+    passes), TKL, INT, CLR, SAVE (a keeper's saves, an outfield player's
+    blocks), PM (penalties missed)}}, "subs": [(period, minute, added, team,
+    on, off)], "pen_saves": [(period, minute, added, shooting team)],
+    "plays": how many}."""
+    shots, players, subs, pen_saves = [], {}, [], []
+
+    def count(who, key, amount=1):
+        if who:
+            row = players.setdefault(who, {})
+            row[key] = row.get(key, 0) + amount
+
+    def order(play):
+        return (_int(dig(play, "period", "number")),
+                (_num(dig(play, "clock", "value")) or 0.0) +
+                (_num(dig(play, "addedClock", "value")) or 0.0), _int(play.get("id")))
+    for play in sorted(items, key=order):
+        if play.get("shootout"):
+            continue                    # a shootout's kicks are not the match's shots
+        slug = str(dig(play, "type", "type", default="") or "")
+        team = core_ref_id(play.get("team"), "teams")
+        people = [p for p in play.get("participants") or [] if isinstance(p, dict)]
+        first = core_ref_id(people[0].get("athlete"), "athletes") if people else ""
+        period = _int(dig(play, "period", "number"))
+        clock = soccer_clock(dig(play, "clock", "displayValue")) or \
+            (int((_num(dig(play, "clock", "value")) or 0) // 60), 0)
+        kind = SOCCER_SHOT_KINDS.get(slug)
+        if kind:
+            penalty = bool(play.get("penaltyKick")) or slug.startswith("penalty")
+            shot = {"team": team, "player": first, "kind": kind,
+                    "minute": clean(dig(play, "clock", "displayValue", default="") or ""),
+                    "when": (period,) + clock, "xg": _num(play.get("expectedGoals")) or 0.0,
+                    "xgot": _num(play.get("expectedGoalsOnTarget")) or 0.0,
+                    "pen": penalty,
+                    "body": clean(dig(play, "contactType", "text", default="") or ""),
+                    "how": clean(dig(play, "shotInfo", "text", default="") or ""),
+                    "x": _num(play.get("fieldPositionX")),
+                    "y": _num(play.get("fieldPositionY")),
+                    "text": clean(play.get("text") or "")}
+            shots.append(shot)
+            count(first, "SHOT")
+            count(first, "xG", shot["xg"])
+            if kind in ("goal", "saved"):
+                count(first, "SOT")
+            if penalty and kind != "goal":
+                count(first, "PM")
+                if kind == "saved":
+                    pen_saves.append((period,) + clock + (team,))
+        elif slug == "assists-shot":
+            count(first, "KP")
+        elif slug in SOCCER_DEFENDING:
+            count(first, SOCCER_DEFENDING[slug])
+        elif slug == "save":
+            count(first, "SAVE")
+        elif slug == "substitution":
+            on = next((core_ref_id(p.get("athlete"), "athletes") for p in people
+                       if p.get("type") == "subbed-in"), "")
+            off = next((core_ref_id(p.get("athlete"), "athletes") for p in people
+                        if p.get("type") == "subbed-out"), "")
+            subs.append((period,) + clock + (team, on, off))
+    return {"shots": shots, "players": players, "subs": subs, "pen_saves": pen_saves,
+            "plays": len(items)}
+
+
+# -- sportst's win probability for soccer --------------------------------------
+#
+# Each side's goals still to come are Poisson: its expected goals for the
+# whole match (from the betting line's three prices and its total, or MLS's
+# averages without one) times the share of the match left. A red card takes
+# 30% off the side's rate and adds 30% to the other's. A draw stands in the
+# regular season; in MLS's first round (a best of three) it goes straight to
+# a shootout, in the later rounds to extra time and then a shootout, each
+# kick in three times out of four.
+
+SOCCER_HOME_RATE, SOCCER_AWAY_RATE = 1.6, 1.25    # MLS's goals a game, home and away
+SOCCER_ADDED = (3, 6)          # the minutes usually added to each half
+SOCCER_RED = (0.7, 1.3)        # a red card: the side's rate, the other side's
+EXTRA_PACE = 0.85              # extra time is a little slower
+PENALTY_SCORED = 0.75          # a shootout kick's chance
+
+
+def american_chance(odds):
+    """The chance a moneyline implies (+180 -> 0.357, -150 -> 0.6), vig and all."""
+    value = _num(str(odds if odds is not None else "").replace("+", ""))
+    if value is None or -100 < value < 100:
+        return None
+    return 100.0 / (value + 100.0) if value > 0 else -value / (-value + 100.0)
+
+
+def goal_poisson(rate, count=12):
+    """P(0), P(1) … P(count - 1) goals for a Poisson rate."""
+    rate = max(0.0, float(rate))
+    out = [math.exp(-rate)]
+    for k in range(1, count):
+        out.append(out[-1] * rate / k)
+    return out
+
+
+def score_chances(home_rate, away_rate, lead=0):
+    """(home win, draw, away win) for what is left of a game: each side's
+    goals still to come Poisson with these rates, the home side `lead`
+    goals up now."""
+    count = 12 + int(max(home_rate, away_rate) * 2)
+    home, away = goal_poisson(home_rate, count), goal_poisson(away_rate, count)
+    win = draw = loss = 0.0
+    for i, p in enumerate(home):
+        for j, q in enumerate(away):
+            diff = lead + i - j
+            if diff > 0:
+                win += p * q
+            elif diff == 0:
+                draw += p * q
+            else:
+                loss += p * q
+    total = (win + draw + loss) or 1.0
+    return win / total, draw / total, loss / total
+
+
+def soccer_market(summary):
+    """The betting line's three results with the bookmaker's margin taken
+    out, and the chance of over its total (line, chance) - None without a
+    line."""
+    for item in (summary or {}).get("pickcenter") or (summary or {}).get("odds") or []:
+        if not isinstance(item, dict):
+            continue
+        prices = []
+        for side in ("home", "draw", "away"):
+            price = dig(item, "moneyline", side, "close", "odds")
+            if price is None:
+                price = dig(item, "moneyline", side, "open", "odds")
+            if price is None:
+                price = dig(item, "drawOdds", "moneyLine") if side == "draw" else \
+                    dig(item, f"{side}TeamOdds", "moneyLine")
+            prices.append(american_chance(price))
+        if None in prices:
+            continue
+        total = sum(prices)
+        over = None
+        line = _num(item.get("overUnder"))
+        o_odds, u_odds = american_chance(item.get("overOdds")), \
+            american_chance(item.get("underOdds"))
+        if line and o_odds and u_odds:
+            over = (line, o_odds / (o_odds + u_odds))
+        return {"home": prices[0] / total, "draw": prices[1] / total,
+                "away": prices[2] / total, "over": over}
+    return None
+
+
+def soccer_rates(market):
+    """Each side's expected goals for the match (home, away) that best fit
+    the market's three chances and its total under Poisson scoring; MLS's
+    averages without a line."""
+    if not market:
+        return SOCCER_HOME_RATE, SOCCER_AWAY_RATE
+
+    def miss(h, a):
+        win, draw, loss = score_chances(h, a)
+        error = (win - market["home"]) ** 2 + (draw - market["draw"]) ** 2 + \
+            (loss - market["away"]) ** 2
+        if market.get("over"):
+            line, chance = market["over"]
+            goals = goal_poisson(h + a, 16)
+            error += 0.5 * ((1 - sum(goals[:int(math.floor(line)) + 1])) - chance) ** 2
+        return error
+    best = (miss(SOCCER_HOME_RATE, SOCCER_AWAY_RATE), SOCCER_HOME_RATE, SOCCER_AWAY_RATE)
+    step = 0.25
+    for _ in range(5):
+        h0, a0 = best[1], best[2]
+        for h in [h0 + step * k for k in range(-4, 5)]:
+            for a in [a0 + step * k for k in range(-4, 5)]:
+                if 0.05 <= h <= 5 and 0.05 <= a <= 5:
+                    error = miss(h, a)
+                    if error < best[0]:
+                        best = (error, h, a)
+        step /= 3
+    return best[1], best[2]
+
+
+def shootout_chance(home, away, home_taken, away_taken, chance=PENALTY_SCORED):
+    """The home side's chance of winning a penalty shootout from here: each
+    kick in with `chance`, five each and then sudden death, the sides taking
+    turns (the order does not change the odds)."""
+    memo = {}
+
+    def win(h, a, ht, at):
+        key = (h, a, ht, at)
+        if key in memo:
+            return memo[key]
+        if ht <= 5 and at <= 5 and (h + (5 - ht) < a or a + (5 - at) < h):
+            result = 1.0 if h > a else 0.0          # out of reach
+        elif ht >= 5 and ht == at and h != a:
+            result = 1.0 if h > a else 0.0          # a round of sudden death settled it
+        elif ht >= 30:
+            result = 0.5
+        elif at <= ht:
+            result = chance * win(h, a + 1, ht, at + 1) + (1 - chance) * win(h, a, ht, at + 1)
+        else:
+            result = chance * win(h + 1, a, ht + 1, at) + (1 - chance) * win(h, a, ht + 1, at)
+        memo[key] = result
+        return result
+    return win(int(home), int(away), int(home_taken), int(away_taken))
+
+
+def soccer_rules(summary):
+    """'league' where a draw stands (the regular season), 'pens' where a
+    draw goes straight to a shootout (MLS's first round, a best of three),
+    'extra' where it goes to extra time and then a shootout (the later
+    rounds and the final)."""
+    low = str(dig(summary, "header", "season", "name", default="") or "").lower()
+    if "playoff" in low or "cup" in low or "final" in low:
+        return "pens" if "round one" in low else "extra"
+    return "league"
+
+
+def soccer_key_moments(summary, event):
+    """(goals, reds, added): [(period, minute, added, side)] for the goals
+    (an own goal to the side credited; a shootout's kicks left out) and
+    [(period, minute, added, side, athlete id)] for the red cards (a second
+    yellow among them), in order; and the added time each half has had so
+    far {1: 3, 2: 6}."""
+    goals, reds, added = [], [], {}
+    for item in dig(summary, "keyEvents", default=[]) or []:
+        kind = clean(dig(item, "type", "text", default="")).lower()
+        clock = soccer_clock(dig(item, "clock", "displayValue"))
+        period = _int(dig(item, "period", "number"))
+        if not clock or not period:
+            continue
+        if clock[1]:
+            added[period] = max(added.get(period, 0), clock[1])
+        side = side_of(event, dig(item, "team", "id"))
+        if not side or item.get("shootout"):
+            continue
+        moment = (period,) + clock + (side,)
+        if (kind.startswith("goal") or kind in ("own goal", "penalty - scored")) and \
+                "disallowed" not in kind:
+            goals.append(moment)
+        elif "red card" in kind or "second yellow" in kind:
+            who = next((str(dig(p, "athlete", "id", default="") or "")
+                        for p in item.get("participants") or [] if isinstance(p, dict)), "")
+            reds.append(moment + (who,))
+    goals.sort()
+    reds.sort()
+    return goals, reds, added
+
+
+def soccer_left(period, minute, added, extra_added=None):
+    """Minutes of play left in the match (its 90 and added time; extra
+    time's 30 from the 91st) at a moment."""
+    first, second = SOCCER_ADDED
+    if extra_added:
+        first, second = extra_added.get(1, first), extra_added.get(2, second)
+    if period <= 1:
+        return max(0, 45 - minute) + max(0.3, first - added if minute >= 45 else first) + \
+            45 + second
+    if period == 2:
+        return max(0, 90 - minute) + max(0.3, second - added if minute >= 90 else second)
+    return max(0.3, 120 - minute + max(0.0, 1.5 - added))
+
+
+def soccer_moment_chances(rates, moment, goals, reds, rules, added=None, kicks=None):
+    """(home win, draw, away win) at a moment (period, minute, added): the
+    goals and red cards up to it count. The draw folds into the two wins in
+    the playoffs (soccer_rules) - extra time and a shootout, `kicks` (home,
+    away, home taken, away taken) the shootout so far."""
+    period = moment[0]
+    lead = sum(1 if g[3] == "home" else -1 for g in goals if g[:3] <= moment)
+    rate_h, rate_a = rates
+    for red in reds:
+        if red[:3] <= moment:
+            down, up = SOCCER_RED
+            if red[3] == "home":
+                rate_h, rate_a = rate_h * down, rate_a * up
+            else:
+                rate_h, rate_a = rate_h * up, rate_a * down
+    length = 90.0 + sum(SOCCER_ADDED)
+    pens = shootout_chance(*kicks) if kicks else 0.5
+    if period >= 5:                             # the shootout
+        if lead:
+            return (1.0, 0.0, 0.0) if lead > 0 else (0.0, 0.0, 1.0)
+        return pens, 0.0, 1 - pens
+    if period >= 3:                             # extra time
+        left = soccer_left(period, moment[1], moment[2])
+        win, draw, loss = score_chances(rate_h * EXTRA_PACE * left / length,
+                                        rate_a * EXTRA_PACE * left / length, lead)
+        return win + draw * pens, 0.0, loss + draw * (1 - pens)
+    left = soccer_left(period, moment[1], moment[2], added)
+    win, draw, loss = score_chances(rate_h * left / length, rate_a * left / length, lead)
+    if rules == "league":
+        return win, draw, loss
+    if rules == "pens":
+        return win + draw * pens, 0.0, loss + draw * (1 - pens)
+    ew, ed, el = score_chances(rate_h * EXTRA_PACE * 31 / length,
+                               rate_a * EXTRA_PACE * 31 / length, 0)
+    return win + draw * (ew + ed * pens), 0.0, loss + draw * (el + ed * (1 - pens))
+
+
+def soccer_winprob(summary, event):
+    """sportst's win probability through a match, a minute at a time from
+    kick-off to now (or the end): {"points": [home win + half the draw]
+    for the chart, "home", "draw", "away": the chances now, "rules",
+    "rates": the expected goals it started from, "market": whether a line
+    set them} - None before kick-off."""
+    state = dig(summary, "header", "competitions", 0, "status", "type", "state",
+                default=event.get("state"))
+    if state == "pre":
+        return None
+    market = soccer_market(summary)
+    rates = soccer_rates(market)
+    rules = soccer_rules(summary)
+    goals, reds, added = soccer_key_moments(summary, event)
+    status = dig(summary, "header", "competitions", 0, "status", default={}) or {}
+    period_now = _int(status.get("period"), 0)
+    clock_now = soccer_clock(status.get("displayClock")) or soccer_clock(event.get("clock"))
+    if state == "post":
+        period_now = max([2] + [g[0] for g in goals] + [r[0] for r in reds] +
+                         [p for p in added])
+        clock_now = None
+    # the moments to plot: every minute of each half, its added time after it
+    halves = [(1, 0, 45), (2, 45, 90), (3, 90, 105), (4, 105, 120)]
+    moments = []
+    for period, start, end in halves:
+        if period > max(1, period_now) and not (state == "post" and period <= 2):
+            break
+        if period >= 3 and rules == "league":
+            break
+        top = end
+        extra = added.get(period, 0)
+        if clock_now and period == period_now:
+            top = min(end, clock_now[0])
+            extra = clock_now[1] if clock_now[0] >= end else 0
+        for minute in range(start, top + 1):
+            moments.append((period, minute, 0))
+        for more in range(1, extra + 1):
+            moments.append((period, end, more))
+    kicks = soccer_kick_tally(summary, event)
+    shootout = period_now >= 5 or bool(kicks and (kicks[2] or kicks[3]))
+    points, now = [], None
+    for moment in moments:
+        now = soccer_moment_chances(rates, moment, goals, reds, rules, added)
+        points.append(now[0] + now[1] * 0.5)
+    if shootout and rules != "league":
+        now = soccer_moment_chances(rates, (5, 120, 0), goals, reds, rules, added, kicks)
+        points.append(now[0])
+    if state == "post":
+        away, home = summary_teams(summary)
+        a_score, h_score = _int((away or {}).get("score")), _int((home or {}).get("score"))
+        won = (home or {}).get("winner")
+        lost = (away or {}).get("winner")
+        if won or h_score > a_score:
+            now = (1.0, 0.0, 0.0)
+        elif lost or a_score > h_score:
+            now = (0.0, 0.0, 1.0)
+        else:
+            now = (0.0, 1.0, 0.0)
+        points.append(now[0] + now[1] * 0.5)
+    if not points or now is None:
+        return None
+    return {"points": points, "home": now[0], "draw": now[1], "away": now[2],
+            "rules": rules, "rates": rates, "market": bool(market)}
+
+
+def soccer_kick_tally(summary, event):
+    """A shootout so far as (home scored, away scored, home taken, away
+    taken), or None."""
+    kicks = soccer_kicks(summary)
+    if not kicks:
+        return None
+    home_id = str(event["home"].get("id"))
+    tally = [0, 0, 0, 0]
+    for _, team, _, scored in kicks:
+        if team == home_id:
+            tally[0] += int(scored)
+            tally[2] += 1
+        else:
+            tally[1] += int(scored)
+            tally[3] += 1
+    return tuple(tally)
+
+
+# -- the top performers: Premier League fantasy points ----------------------------
+#
+# Fantasy Premier League's 2025/26 scoring, as it publishes it: 1 point for
+# playing, 2 for 60 minutes; a goal 10 for a goalkeeper, 6 for a defender, 5
+# for a midfielder, 4 for a forward; an assist 3; a clean sheet (60 minutes
+# and none conceded while on the pitch) 4 for a goalkeeper or defender, 1
+# for a midfielder; 1 for every 3 saves; 5 for a penalty saved, -2 for one
+# missed; -1 for every 2 goals a goalkeeper or defender lets in; -1 for a
+# yellow card, -3 for a red, -2 for an own goal; 2 for 10 clearances,
+# blocks, interceptions and tackles by a defender (12 by anyone else, who
+# may count ball recoveries - ESPN's feed has none). Its bonus points (the
+# match's three best by its BPS) are left out.
+
+FANTASY_GOAL = {"GK": 10, "DEF": 6, "MID": 5, "FWD": 4}
+FANTASY_CLEAN = {"GK": 4, "DEF": 4, "MID": 1, "FWD": 0}
+
+
+def soccer_role(abbreviation):
+    """ESPN's position (G, CD-L, LB, DM, AM-R, CF-L …) as GK, DEF, MID or
+    FWD; '' for a substitute's 'SUB'."""
+    pos = clean(abbreviation or "").upper()
+    if pos in ("G", "GK"):
+        return "GK"
+    if pos in ("SUB", "", "-", "UN"):
+        return ""
+    if pos in ("D", "SW", "LB", "RB", "LWB", "RWB", "WB") or pos.startswith("CD") or \
+            pos.endswith("B"):
+        return "DEF"
+    if pos in ("M", "DM", "CM", "AM", "LM", "RM", "RCM") or pos.startswith(("CM", "AM", "DM")):
+        return "MID"
+    if pos in ("F", "FW", "ST", "CF", "LF", "RF", "FCF", "RCF", "LW", "RW") or \
+            pos.startswith("CF"):
+        return "FWD"
+    return "MID"
+
+
+def soccer_minutes(entries, facts, event, end_moment):
+    """{athlete id: (minutes on the pitch, (on), (off))} for the players who
+    played: a starter from kick-off, a substitute from his minute, each until
+    taken off, sent off or the end (end_moment: (period, minute, added))."""
+    subs = (facts or {}).get("subs") or []
+    on_at, off_at = {}, {}
+    for period, minute, added, _, on, off in subs:
+        if on:
+            on_at.setdefault(on, (period, minute, added))
+        if off:
+            off_at.setdefault(off, (period, minute, added))
+    out = {}
+    for ident, entry in entries.items():
+        if entry.get("starter"):
+            start = (1, 0, 0)
+        elif ident in on_at:
+            start = on_at[ident]
+        elif entry.get("subbedIn"):
+            start = None
+        else:
+            continue
+        stop = off_at.get(ident) or entry.get("sent_off") or end_moment
+        if start is None:
+            out[ident] = (0, None, stop)
+            continue
+        out[ident] = (max(0, min(stop[1], 120) - start[1]) if stop[0] >= start[0] else 0,
+                      start, stop)
+    return out
+
+
+def soccer_performers(summary, event, facts=None):
+    """Every player who played, with his fantasy points (Premier League's
+    scoring, soccer_role), best first: [dict(id, name, short, jersey, pos,
+    role, side, team, headshot, minutes, points, parts: [(points, what)],
+    stats: G, A, SHOT, SOT, xG, KP, SV, CBIT, line)]."""
+    goals, reds, added = soccer_key_moments(summary, event)
+    status = dig(summary, "header", "competitions", 0, "status", default={}) or {}
+    state = dig(status, "type", "state", default=event.get("state"))
+    if state == "pre":
+        return []
+    period_now = _int(status.get("period"), 2)
+    clock_now = soccer_clock(status.get("displayClock"))
+    if state == "post" or not clock_now:
+        last = max([2] + [g[0] for g in goals] + list(added)) if state == "post" \
+            else max(1, period_now)
+        # past every added minute, so a save or a substitution then counts
+        end_moment = (min(last, 4), 120 if last >= 3 else 90, 99)
+    else:
+        end_moment = (period_now,) + clock_now
+    facts = facts or {}
+    numbers = facts.get("players") or {}
+    entries, roles, by_side = {}, {}, {}
+    for block in summary.get("rosters") or []:
+        side = "home" if block.get("homeAway") == "home" else "away"
+        for entry in block.get("roster") or []:
+            ident = str(dig(entry, "athlete", "id", default="") or "")
+            if not ident or not (entry.get("starter") or entry.get("subbedIn")):
+                continue
+            entries[ident] = dict(entry, side=side)
+            roles[ident] = soccer_role(dig(entry, "position", "abbreviation"))
+            by_side[ident] = side
+    # a substitute plays where the man he replaced did
+    for _, _, _, _, on, off in facts.get("subs") or []:
+        if on in roles and not roles[on]:
+            roles[on] = roles.get(off) or "MID"
+    for ident in roles:
+        roles[ident] = roles[ident] or "MID"
+    # sent off: on the pitch until then
+    for red in reds:
+        if red[4] in entries:
+            entries[red[4]]["sent_off"] = red[:3]
+    minutes = soccer_minutes(entries, facts, event, end_moment)
+    keeper_on = {}
+    out = []
+    for ident, entry in entries.items():
+        side = entry["side"]
+        stats = {s.get("abbreviation") or s.get("name"): _num(s.get("value"))
+                 if s.get("value") is not None else _num(s.get("displayValue"))
+                 for s in entry.get("stats") or [] if isinstance(s, dict)}
+        g, a = int(stats.get("G") or 0), int(stats.get("A") or 0)
+        yellow, red = int(stats.get("YC") or 0), int(stats.get("RC") or 0)
+        own, saves = int(stats.get("OG") or 0), int(stats.get("SV") or 0)
+        played, start, stop = minutes.get(ident, (0, None, end_moment))
+        role = roles.get(ident, "MID")
+        mine = numbers.get(ident) or {}
+        conceded = 0
+        if start:
+            for goal in goals:
+                if goal[3] != side and start <= goal[:3] <= stop:
+                    conceded += 1
+        cbit = int(mine.get("TKL", 0) + mine.get("INT", 0) + mine.get("CLR", 0) +
+                   (mine.get("SAVE", 0) if role != "GK" else 0))
+        parts = []
+        if played > 0 or start:
+            parts.append((2 if played >= 60 else 1,
+                          f"{played}'" if played else "played"))
+        if g:
+            parts.append((g * FANTASY_GOAL[role], f"{g} G"))
+        if a:
+            parts.append((3 * a, f"{a} A"))
+        if played >= 60 and not conceded and FANTASY_CLEAN[role]:
+            parts.append((FANTASY_CLEAN[role], "clean sheet"))
+        if role == "GK" and saves >= 3:
+            parts.append((saves // 3, f"{saves} saves"))
+        if role in ("GK", "DEF") and conceded >= 2:
+            parts.append((-(conceded // 2), f"{conceded} conceded"))
+        missed = int(mine.get("PM", 0))
+        if missed:
+            parts.append((-2 * missed, f"{missed} pen missed"))
+        if red:
+            parts.append((-3, "red card"))
+        elif yellow:
+            parts.append((-1 * yellow, "yellow card"))
+        if own:
+            parts.append((-2 * own, "own goal"))
+        if cbit >= (10 if role == "DEF" else 12) and role != "GK":
+            parts.append((2, f"{cbit} def. actions"))
+        athlete = entry.get("athlete") or {}
+        out.append({
+            "id": ident, "name": clean(athlete.get("displayName") or ""),
+            "short": clean(athlete.get("shortName") or athlete.get("displayName") or ""),
+            "jersey": clean(str(entry.get("jersey") or "")),
+            "pos": clean(dig(entry, "position", "abbreviation", default="") or ""),
+            "role": role, "side": side, "team": event[side],
+            "headshot": clean(dig(athlete, "headshot", "href", default="") or ""),
+            "minutes": played, "conceded": conceded,
+            "points": sum(p for p, _ in parts), "parts": parts,
+            "stats": {"G": g, "A": a, "SHOT": int(mine.get("SHOT", stats.get("SHOT") or 0)),
+                      "SOT": int(mine.get("SOT", stats.get("SOG") or 0)),
+                      "xG": round(float(mine.get("xG", 0.0)), 2), "KP": int(mine.get("KP", 0)),
+                      "SV": saves, "CBIT": cbit, "YC": yellow, "RC": red}})
+        if role == "GK" and start:
+            keeper_on.setdefault(side, []).append((start, stop, len(out) - 1))
+    # a penalty saved: 5 for the goalkeeper on the pitch then
+    for period, minute, added_, shooter_team in facts.get("pen_saves") or []:
+        side = "away" if str(shooter_team) == str(event["home"].get("id")) else "home"
+        for start, stop, index in keeper_on.get(side, []):
+            if start <= (period, minute, added_) <= stop:
+                out[index]["parts"].append((5, "pen saved"))
+                out[index]["points"] += 5
+                break
+    out.sort(key=lambda p: (-p["points"], -(p["stats"]["G"] + p["stats"]["A"]),
+                            -p["stats"]["xG"], -p["stats"]["KP"], -p["minutes"]))
+    return out
+
+
+def soccer_line_parts(player):
+    """What a top performer did, as whole items: ['1 G', '1 A', '3 shots',
+    '0.23 xG'] or ['4 saves', 'clean sheet']."""
+    s = player["stats"]
+    parts = []
+    if s["G"]:
+        parts.append(f"{s['G']} G")
+    if s["A"]:
+        parts.append(f"{s['A']} A")
+    if player["role"] == "GK":
+        parts.append(f"{s['SV']} save{'s' if s['SV'] != 1 else ''}")
+    elif s["SHOT"]:
+        parts.append(f"{s['SHOT']} shot{'s' if s['SHOT'] != 1 else ''}")
+    if s["xG"] >= 0.05 and player["role"] != "GK":
+        parts.append(f"{s['xG']:.2f} xG")
+    if any(what == "pen saved" for _, what in player["parts"]):
+        parts.append("pen saved")
+    if any(what == "clean sheet" for _, what in player["parts"]):
+        parts.append("clean sheet")
+    if s["KP"] >= 2:
+        parts.append(f"{s['KP']} key passes")
+    if s["CBIT"] >= 6 and player["role"] != "GK":
+        parts.append(f"{s['CBIT']} def. actions")
+    if s["RC"]:
+        parts.append("sent off")
+    return parts or [f"{player['minutes']}'"]
+
+
+def soccer_line_text(player):
+    """soccer_line_parts as one line: '1 G · 1 A · 3 shots · 0.23 xG'."""
+    return " · ".join(soccer_line_parts(player))
+
+
+def summary_event(summary):
+    """A summary's two teams and its state, as the small event the soccer
+    model and the top performers need (8.1.0)."""
+    away, home = summary_teams(summary)
+    status = dig(summary, "header", "competitions", 0, "status", default={}) or {}
+    return {"away": away or {}, "home": home or {},
+            "state": dig(status, "type", "state", default="pre") or "pre",
+            "clock": clean(str(status.get("displayClock") or "")),
+            "period": _int(status.get("period"))}
+
+
+def soccer_facts(summary):
+    """The match's play by play as soccer_play_facts has it, once the App has
+    put it in (soccer_attach); None before."""
+    extra = (summary or {}).get("sportst") if isinstance(summary, dict) else None
+    return extra.get("soccer") if isinstance(extra, dict) else None
+
+
+def soccer_ranked(summary, event):
+    """soccer_performers for a match, kept on its summary until the play by
+    play under it changes."""
+    if not isinstance(summary, dict):
+        return []
+    extra = summary.setdefault("sportst", {})
+    facts = extra.get("soccer")
+    kept = extra.get("_ranked")
+    if kept and kept[0] is facts:
+        return kept[1]
+    try:
+        ranked = soccer_performers(summary, event, facts)
+    except Exception:  # noqa: BLE001 - a nicety, never a crash
+        ranked = []
+    extra["_ranked"] = (facts, ranked)
+    return ranked
+
+
+def soccer_attach(summary, facts):
+    """8.1.0: an MLS match's play by play (soccer_match_plays) put into its
+    summary, once: the shots for the shot map, each player's numbers for the
+    top performers, and the Boxscore's minutes and expected goals."""
+    if not isinstance(summary, dict) or not isinstance(facts, dict):
+        return
+    extra = summary.setdefault("sportst", {})
+    if extra.get("soccer") is facts:
+        return
+    extra["soccer"] = facts
+    extra.pop("_ranked", None)
+    if extra.get("box"):
+        ranked = soccer_ranked(summary, summary_event(summary))
+        blocks = soccer_box_blocks(summary, ranked)
+        if blocks:
+            summary.setdefault("boxscore", {})["players"] = blocks
+
+
+def soccer_attach_winprob(summary):
+    """8.1.0: sportst's win probability for a soccer match in ESPN's shape
+    where ESPN has none: summary["winprobability"] each minute's home share
+    (a draw counted half), and the chances now in summary["sportst"]
+    ["winprob"]."""
+    if dig(summary, "winprobability", default=None):
+        return
+    try:
+        found = soccer_winprob(summary, summary_event(summary))
+    except Exception:  # noqa: BLE001 - no chart rather than a crash
+        found = None
+    if not found:
+        return
+    summary["winprobability"] = [{"homeWinPercentage": round(p, 4)} for p in found["points"]]
+    summary.setdefault("sportst", {})["winprob"] = {
+        key: found[key] for key in ("home", "draw", "away", "rules", "market")}
+
+
 SOCCER_BOX = [("G", "totalGoals"), ("A", "goalAssists"), ("SH", "totalShots"),
               ("ST", "shotsOnTarget"), ("FC", "foulsCommitted"), ("FA", "foulsSuffered"),
               ("YC", "yellowCards"), ("RC", "redCards"), ("SV", "saves")]
@@ -16938,32 +17768,57 @@ def prepare_summary(summary, league):
                 if value is not None and 0 <= value <= 1:
                     stat["displayValue"] = f"{value * 100:.0f}"
     if sport_of(league) == "soccer" and not dig(summary, "boxscore", "players"):
-        blocks = []
-        for roster in summary.get("rosters") or []:
-            starters, subs = [], []
-            for entry in roster.get("roster") or []:
-                if not (entry.get("starter") or entry.get("subbedIn")):
-                    continue
-                stats = {s.get("name"): s.get("displayValue") or clean(str(s.get("value", "")))
-                         for s in entry.get("stats") or []}
-                position = clean(dig(entry, "position", "abbreviation", default=""))
-                row = {"athlete": {"displayName": clean(dig(entry, "athlete", "displayName",
-                                                            default="?")),
-                                   "shortName": clean(dig(entry, "athlete", "shortName",
-                                                          default="")),
-                                   "position": {"abbreviation": position}},
-                       "stats": [clean(stats.get(key, "0") or "0").split(".")[0]
-                                 for _, key in SOCCER_BOX],
-                       "starter": bool(entry.get("starter"))}
-                (starters if entry.get("starter") else subs).append(row)
-            if starters or subs:
-                blocks.append({"team": roster.get("team") or {},
-                               "homeAway": roster.get("homeAway"),
-                               "statistics": [{"text": "Players",
-                                               "labels": [l for l, _ in SOCCER_BOX],
-                                               "athletes": starters + subs}]})
-        summary.setdefault("boxscore", {})["players"] = blocks
+        summary.setdefault("boxscore", {})["players"] = soccer_box_blocks(summary)
+        summary.setdefault("sportst", {})["box"] = True
+    if sport_of(league) == "soccer" and not is_olympic(league):
+        soccer_attach_winprob(summary)              # 8.1.0
+    if league == "chky":
+        chky_attach_winprob(summary)                # 8.1.0
     return summary
+
+
+def soccer_box_blocks(summary, ranked=None):
+    """The Boxscore's tables for a soccer match, from its line-ups (ESPN's
+    summary keeps no box score for these): each team's starters, then the
+    substitutes who came on, with their ids, numbers and photos (8.1.0, for
+    the players' cards); with the play by play in (`ranked`, from
+    soccer_performers), each one's minutes and expected goals too."""
+    by_id = {p["id"]: p for p in ranked or []}
+    labels = [label for label, _ in SOCCER_BOX]
+    if by_id:
+        labels = ["MIN"] + labels[:4] + ["xG"] + labels[4:]
+    blocks = []
+    for roster in summary.get("rosters") or []:
+        starters, subs = [], []
+        for entry in roster.get("roster") or []:
+            if not (entry.get("starter") or entry.get("subbedIn")):
+                continue
+            stats = {s.get("name"): s.get("displayValue") or clean(str(s.get("value", "")))
+                     for s in entry.get("stats") or [] if isinstance(s, dict)}
+            athlete = entry.get("athlete") or {}
+            ident = str(athlete.get("id") or "")
+            position = clean(dig(entry, "position", "abbreviation", default=""))
+            values = [clean(stats.get(key, "0") or "0").split(".")[0] for _, key in SOCCER_BOX]
+            if by_id:
+                mine = by_id.get(ident)
+                xg = mine["stats"]["xG"] if mine else 0.0
+                values = [str(mine["minutes"]) if mine else "-"] + values[:4] + \
+                    [f"{xg:.2f}" if xg else "0"] + values[4:]
+            row = {"athlete": {"id": ident,
+                               "displayName": clean(athlete.get("displayName") or "?"),
+                               "shortName": clean(athlete.get("shortName") or ""),
+                               "jersey": clean(str(entry.get("jersey") or "")),
+                               "headshot": clean(dig(athlete, "headshot", "href",
+                                                     default="") or ""),
+                               "position": {"abbreviation": position}},
+                   "stats": values, "starter": bool(entry.get("starter"))}
+            (starters if entry.get("starter") else subs).append(row)
+        if starters or subs:
+            blocks.append({"team": roster.get("team") or {},
+                           "homeAway": roster.get("homeAway"),
+                           "statistics": [{"text": "Players", "labels": labels,
+                                           "athletes": starters + subs}]})
+    return blocks
 
 
 def game_strip(summary, league, width):
@@ -27895,6 +28750,74 @@ def info_player_card(league):
                            "0.4 fouls - turnovers. 10 is a solid night, 20 a great one, "
                            "40 a historic one"),
         ])
+    if sport_of(league) == "soccer":                         # 8.1.0
+        return ("A player's card (j / k)", [
+            _p("j / k pick a player and his card fills the bottom of the screen; the "
+               "profile, his season and his games come from ESPN's player pages. Enter "
+               "makes it bigger (more of his games), W opens his page in your browser, "
+               "esc lets go."),
+            ("photo", "his headshot where the terminal shows pictures (Kitty, Ghostty, "
+                      "WezTerm); drawn in blocks when Settings, Team logos is drawn; "
+                      "otherwise his number on a badge in his team's colours"),
+            ("Tonight", "his match: MIN minutes, G A, SH shots, ST on target, xG "
+                        "expected goals (each of his shots' chance of going in, added "
+                        "up), FC fouls committed, FA fouls suffered, YC RC cards - a "
+                        "keeper's SV saves - and his fantasy points"),
+            ("Season", "his regular season: GP games, START starts, G A, SHOT shots, "
+                       "SOG on target, YC RC; a keeper's CS clean sheets, SV saves, GA "
+                       "goals against"),
+            ("Last 10", "a bar a game, oldest to newest: his goals (a keeper's saves)"),
+            ("the table", "his games, newest first, the playoffs' with the rest: date, "
+                          "opponent (@ away, vs home), the result and his line"),
+            ("Top performers", "with nobody picked, the match's top three by fantasy "
+                               "points fill the room the tables leave: each with his "
+                               "line, his season and his last games; a click opens his "
+                               "card"),
+            ("fantasy points", "the Premier League's fantasy game's scoring (2025-26): 1 "
+                               "for playing, 2 for 60 minutes; a goal 10 for a keeper, 6 "
+                               "a defender, 5 a midfielder, 4 a forward; 3 an assist; a "
+                               "clean sheet (60 minutes, none let in while he was on) 4 "
+                               "for a keeper or a defender, 1 a midfielder; a keeper 1 "
+                               "every three saves and 5 a penalty saved; 2 for 10 "
+                               "clearances, blocks, interceptions and tackles (12 for a "
+                               "midfielder or a forward); less 1 every two goals a "
+                               "keeper or a defender lets in, 2 a penalty missed, 1 a "
+                               "yellow, 3 a red, 2 an own goal. The bonus points and "
+                               "the ball recoveries (ESPN does not count them) are left "
+                               "out. 6 is a good match, 10 a great one"),
+        ])
+    if league == "chky":                                       # 8.1.0
+        return ("A player's card (j / k)", [
+            _p("j / k pick a player and his card fills the bottom of the screen; who he "
+               "is comes from his team's roster at College Hockey News, his season and "
+               "his games from his career page there. Enter makes it bigger (more of "
+               "his games), W opens his page in your browser, esc lets go."),
+            ("photo", "his number on a badge in his team's colours (College Hockey "
+                      "News's photos are a kind of JPEG sportst does not draw)"),
+            ("Tonight", "his line in this game, from NCAA.com's box score: G A PTS, +/-, "
+                        "S shots on goal, FO faceoffs won-lost, BS blocked shots, PIM "
+                        "and TOI, his time on ice (College Hockey News's). A goalie's: SA "
+                        "shots against, GA, SV saves, SV%, TOI"),
+            ("Season", "his season so far: GP games, G A PTS, +/-, S, PPG, PIM and TOI/G "
+                       "his average time on ice; a goalie's W-L-OT (OT here is a tie), "
+                       "GAA, SV%, SO shutouts, SA and his minutes a game"),
+            ("class", "Freshman, Sophomore, Junior, Senior or Graduate student"),
+            ("Last 10", "a bar a game, oldest to newest: his points (a goalie's save "
+                        "percentage), the tallest his best"),
+            ("the table", "his games, newest first: date, opponent (@ away, vs home or "
+                          "neutral), a goalie's decision, and his line"),
+            ("Top performers", "with nobody picked, the game's top three by game score "
+                               "fill the room the tables leave: each with his line "
+                               "tonight, his season and his last ten; a click opens his "
+                               "card"),
+            ("game score", "Dom Luszczyszyn's one-number hockey box score, as far as a "
+                           "college box score goes: 0.75 a goal, 0.7 a first assist and "
+                           "0.55 a second, 0.075 a shot on goal, 0.05 a blocked shot, "
+                           "0.15 a goal for less 0.15 a goal against while he was on "
+                           "(his +/-), 0.01 a faceoff won less 0.01 one lost, less 0.15 "
+                           "a penalty taken; a goalie 0.1 a save less 0.75 a goal "
+                           "against. 1 is a good night, 2 a big one"),
+        ])
     source = "ESPN's player pages" if league == "nhl" else \
         "HockeyTech's player pages (the AHL's own stats)"
     return ("A player's card (j / k)", [
@@ -28055,17 +28978,46 @@ def info_game_stats(league):
         ]))
     if league == "chky":
         sections.append(("College hockey: around the team stats", [
-            _p("From NCAA.com's box score and play by play (8.0.0) - the parts "
-               "its numbers allow (no shot locations, ice time or hits):"),
+            _p("From NCAA.com's box score and play by play (8.0.0) and, once the game "
+               "is over, College Hockey News's box score (8.1.0): its shot chart, each "
+               "team's expected goals and each skater's time on ice (no hits):"),
             ("By period", "goals and shots on goal in each period, both teams"),
+            ("Shot attempts", "from College Hockey News's chart: on goal, missed the net "
+                              "(wide or off a post), blocked (a blocked shot counts for "
+                              "the team that took it), all attempts and each team's "
+                              "share of them; then shooting % and save %"),
             ("How the goals came", "at even strength, on the power play, short-handed, "
                                    "into an empty net"),
+            ("Where the shots came from", "a team a row: its shots on goal by distance "
+                                          "from the net, from the chart's spots - inside "
+                                          "20 feet, 20 to 40, beyond 40 - their average "
+                                          "and the goals' average"),
             ("Goaltending", "each goalie who played: SA shots against, SV saves, SV%, "
                             "TOI"),
-            ("More leaders", "a team a row: its leader in shots on goal, faceoffs "
-                             "(won-lost) and plus-minus, where the box score keeps them"),
+            ("More leaders", "a team a row: its leader in shots on goal, ice time, "
+                             "faceoffs (won-lost) and plus-minus, where the box score "
+                             "keeps them"),
             ("Penalties", "a team a row: its minors and majors, who took the most (when "
                           "someone had two) and what it was called for (×2: twice)"),
+            ("Top performers", "the game's best six by game score (the Boxscore's "
+                               "measure), each with his line"),
+            ("Win probability", "sportst's own model minute by minute, as the Game "
+                                "Center's: from the two records, the score and the time "
+                                "left"),
+        ]))
+    if sport == "soccer" and not is_olympic(league):
+        sections.append(("MLS: under the leaders (8.1.0)", [
+            _p("From ESPN's play by play, once it has come in (a moment after the "
+               "rest):"),
+            ("Top performers", "the match's best six by fantasy points (the Boxscore's "
+                               "measure), each with his points and his match"),
+            ("Biggest chances", "both teams' expected goals, then the match's best "
+                                "chances by xG - the minute, the team, who took it, its "
+                                "xG and what came of it (a goal, saved, off target, "
+                                "blocked; a penalty says so)"),
+            ("Win probability", "sportst's own model minute by minute, as the Game "
+                                "Center's: from the betting line, the score, the minutes "
+                                "left and red cards"),
         ]))
     if sport == "basketball" and not is_olympic(league):
         period = "quarter" if quarters(league) else "half"
@@ -28366,10 +29318,12 @@ def _info_plays(league):
                 ] + ([] if college else [
                     ("Three stars", "the game's three best players, as named by the home "
                      "broadcaster"),
-                ]))] + ([("Shot map and game flow (NHL, AHL)", [
+                ]))] + ([("Shot map and game flow (NHL, AHL, college)", [
                     _p("With no goal picked, the room the lists leave holds two boxes "
                        "side by side; on a narrow or short screen they follow the "
-                       "lists instead (J / K reach them)."),
+                       "lists instead (J / K reach them). College hockey (8.1.0): "
+                       "the shot map alone, from College Hockey News's chart once the "
+                       "game is over (no flow: its chart has no times)."),
                     ("Shot map", "the rink from above with every shot on goal (•) and "
                                  "goal (●) in the shooting team's colour; the away team "
                                  "shoots at the left net, as on ESPN's game page. Since "
@@ -28387,10 +29341,12 @@ def _info_plays(league):
                                   "top count. Since 7.0.0 in Kitty, Ghostty and WezTerm a smooth "
                                   "line chart drawn as a picture, each line over a fill "
                                   "that fades to the floor"),
-                ]), ("The goal's card (NHL, AHL)", [
+                ]), ("The goal's card (NHL, AHL, college)", [
                     _p("j / k pick a goal and its card fills the bottom of the screen, "
                        "each part in a box of its own (since 7.1.0); esc lets go. The "
-                       "card's keys are in its bottom border."),
+                       "card's keys are in its bottom border. A college goal is ringed "
+                       "where it was its team's only one in the period (College Hockey "
+                       "News's chart has the period, not the time)."),
                     ("WHERE IT CAME FROM", "the rink: ◉ the picked goal among the game's "
                                            "other shots (•) and goals (●); the key under "
                                            "it says which way each team shoots (the away "
@@ -28410,7 +29366,7 @@ def _info_plays(league):
                     ("GAME FLOW", "the game's flow with ◉ on the goals row at this goal: "
                                   "under THE GOAL where it fits, beside it on a wide card "
                                   "that is short"),
-                ])] if league in ("nhl", "ahl") else [])
+                ])] if league in ("nhl", "ahl", "chky") else [])
     if sport == "basketball":
         return [("This screen", head + [_p("The game's flow, its biggest runs and "
                                            "the game on the left, the shot chart on the "
@@ -30607,14 +31563,15 @@ HELP_TEXT = [
     ("n / N, F", "the next / previous game day · your teams' next game"),
     ("enter, T, esc", "go to that day · today · close (C or Q too)"),
     ("", ""),
-    ("Boxscore tab: NHL, AHL, NBA, WNBA, CBB, WCBB, NFL, CFB and MLB players", ""),
+    ("Boxscore tab: NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB and MLS players",
+     ""),
     ("j / k", "pick a player: his (her) card along the bottom (photo, profile, this game, "
               "his season, his last ten and his games; in basketball his night, "
               "basket by basket, and his shots; in baseball his playoffs too)"),
     ("enter", "make his card bigger, then smaller again (a click on his row too)"),
-    ("W", "open his page (ESPN, theahl.com) in your browser"),
-    ("esc", "let go of him: the game's three stars (basketball, football and "
-            "baseball: its top three) fill the room again"),
+    ("W", "open his page (ESPN, theahl.com, College Hockey News) in your browser"),
+    ("esc", "let go of him: the game's three stars (basketball, football, baseball, "
+            "MLS and college hockey: its top three) fill the room again"),
     ("J / K, PgDn", "scroll the box score"),
     ("", ""),
     ("Plays tab: clips", ""),
@@ -35670,17 +36627,40 @@ def winprob_png(spec, cw, ch):
     return png_encode(width, height, buf)
 
 
-def winprob_tags(event, p_home):
+def winprob_tags(event, p_home, chances=None):
     """The labels before the win probability chart's top and bottom rows:
     each team's chance now before its abbreviation, the away team's first
     ('38% NYG') and the home team's ('62% IND'), the chances right-aligned
     in four columns (room for 100%) and the abbreviations in the width of
-    the longer one, so both rows start the chart in the same column."""
+    the longer one, so both rows start the chart in the same column.
+    `chances` (away, home), 8.1.0: where a draw can happen, each side's own."""
     away, home = event["away"], event["home"]
     abbr_a, abbr_h = str(away.get("abbr") or "")[:5], str(home.get("abbr") or "")[:5]
     abbr_w = max(len(abbr_a), len(abbr_h))
-    return (f"{100 * (1 - p_home):.0f}%".rjust(4) + f" {abbr_a:<{abbr_w}} ",
+    p_away, p_home = chances if chances else (1 - p_home, p_home)
+    return (f"{100 * p_away:.0f}%".rjust(4) + f" {abbr_a:<{abbr_w}} ",
             f"{100 * p_home:.0f}%".rjust(4) + f" {abbr_h:<{abbr_w}} ")
+
+
+def winprob_own(summary):
+    """sportst's own win probability's chances now (8.1.0: MLS and college
+    hockey, where ESPN keeps none): {home, draw, away, …}; None where the
+    summary's chart is ESPN's."""
+    extra = (summary or {}).get("sportst") if isinstance(summary, dict) else None
+    own = extra.get("winprob") if isinstance(extra, dict) else None
+    return own if isinstance(own, dict) else None
+
+
+def winprob_caption(summary):
+    """The WIN PROBABILITY card's title: whose model, and a draw's (or a
+    tie's) chance where one can happen."""
+    own = winprob_own(summary)
+    if not own:
+        return [("WIN PROBABILITY", "title"), ("  ESPN's model", "muted")]
+    note = "  sportst's model"
+    if own.get("draw", 0) >= 0.005:
+        note += f" · {own.get('tie_word') or 'draw'} {100 * own['draw']:.0f}%"
+    return [("WIN PROBABILITY", "title"), (note, "muted")]
 
 
 def render_winbar(summary, event, league, width, rows=3):
@@ -35696,10 +36676,13 @@ def render_winbar(summary, event, league, width, rows=3):
     if not points:
         return []
     away, home = event["away"], event["home"]
-    top_tag, bottom_tag = winprob_tags(event, points[-1])
+    own = winprob_own(summary)
+    top_tag, bottom_tag = winprob_tags(event, points[-1], (own["away"], own["home"])
+                                       if own else None)
     gutter = len(top_tag)
-    out = [Line().add("WIN PROBABILITY", "title").add("  ESPN's model, the whole game",
-                                                     "muted")]
+    out = [Line().add("WIN PROBABILITY", "title").add(
+        "  sportst's model, the whole game" if own else "  ESPN's model, the whole game",
+        "muted")]
     curve = braille_curve(points, max(10, width - 2 - gutter), max(1, rows))
     for index, row in enumerate(curve):
         if index == 0:
@@ -36327,8 +37310,7 @@ def compose_basketball(canvas, y, event, summary, league, width, height, corners
                         [("TOP PERFORMERS", "title"), ("  by game score", "muted")],
                         performers, corners)
     if win:
-        canvas.card(y + top_h, 0, win_h, width,
-                    [("WIN PROBABILITY", "title"), ("  ESPN's model", "muted")], win, corners)
+        canvas.card(y + top_h, 0, win_h, width, winprob_caption(summary), win, corners)
     # the bottom row: the team stats (the score by quarter over them when it
     # is not up top) beside the last plays
     if low_h < 3:
@@ -36775,10 +37757,11 @@ def soccer_center_parts(summary, event, league, width):
         share = float(possession[0]) / max(1.0, float(possession[0]) + float(possession[1]))
     except (TypeError, ValueError):
         share = None
+    label_w = 14 if width >= 60 else 11
     if share is not None:
-        bar_w = clamp(width - 40, 10, 50)
+        bar_w = clamp(width - 26 - label_w, 8, 50)
         cut = int(round(share * bar_w))
-        line = Line().add(f"{'POSSESSION':<14}", "muted")
+        line = Line().add(f"{'POSSESSION':<{label_w}}", "muted")
         line.add(f"{away.get('abbr', '')} {float(possession[0]):.0f}% ",
                  THEME.style(league, away, bold=True))
         line.add("█" * cut, "@" + team_hex(league, away))
@@ -36786,20 +37769,24 @@ def soccer_center_parts(summary, event, league, width):
         line.add(f" {float(possession[1]):.0f}% {home.get('abbr', '')}",
                  THEME.style(league, home, bold=True))
         numbers.append(line)
-    for label, stat, extra in (("SHOTS", "totalShots", "shotsOnTarget"),
-                               ("CORNERS", "wonCorners", None),
-                               ("FOULS", "foulsCommitted", None), ("SAVES", "saves", None),
-                               ("OFFSIDES", "offsides", None)):
-        values = []
-        for team in (away, home):
-            value = box_stat(summary, team.get("id"), stat)
-            if extra and value:
-                on = box_stat(summary, team.get("id"), extra)
-                value = f"{value} ({on} on target)" if on else value
-            values.append(value)
+    # 8.1.0: on target a line of its own, and the expected goals from the
+    # play by play under them
+    xg = {}
+    for shot in (soccer_facts(summary) or {}).get("shots") or []:
+        side = side_of(event, shot.get("team"))
+        if side:
+            xg[side] = xg.get(side, 0.0) + float(shot.get("xg") or 0.0)
+    for label, stat in (("SHOTS", "totalShots"), ("ON TARGET", "shotsOnTarget"),
+                        ("xG", None), ("CORNERS", "wonCorners"),
+                        ("FOULS", "foulsCommitted"), ("SAVES", "saves"),
+                        ("OFFSIDES", "offsides")):
+        if stat is None:
+            values = [f"{xg[side]:.2f}" if side in xg else "" for side in ("away", "home")]
+        else:
+            values = [box_stat(summary, team.get("id"), stat) for team in (away, home)]
         if any(values):
             numbers.append(_stat_line(label, event, league, values[0] or "0",
-                                      values[1] or "0"))
+                                      values[1] or "0", label_width=label_w))
     goals, cards = [], []
     for _, minute_text, side, mark, who in items:
         team = event[side]
@@ -36824,6 +37811,986 @@ def soccer_center_parts(summary, event, league, width):
                     line.add("✓ " if scored else "✗ ", "good" if scored else "bad")
             goals.append(line)
     return timeline, numbers, goals, cards
+
+
+# -- soccer: the shot map (8.1.0) ----------------------------------------------
+
+PITCH_LENGTH, PITCH_WIDTH = 105.0, 68.0      # metres, as FIFA's standard pitch
+PITCH_MARGIN = 2.5                           # metres behind each goal line (the nets)
+PITCH_GRASS = ("2F7A3B", "3A8A46")           # the mown stripes, in text
+PITCH_LINE = "EEF3EC"
+
+
+def soccer_shots(summary, event):
+    """Every shot of a match with a place on the pitch, each turned so the
+    away team attacks the left goal and the home team the right (as the rink
+    and the court have it): dicts of side, x (0-105 m along the pitch), y
+    (0-68 m, the top touchline 0), kind (goal, saved, off, blocked, post),
+    xG, penalty, the minute and the player's id. From ESPN's core play by
+    play (soccer_play_facts), whose spots are Opta's: 0-100 toward the goal
+    attacked, 0 the attacker's right touchline."""
+    out = []
+    for shot in (soccer_facts(summary) or {}).get("shots") or []:
+        x, y = shot.get("x"), shot.get("y")
+        side = side_of(event, shot.get("team"))
+        if not side or not isinstance(x, (int, float)) or not isinstance(y, (int, float)) \
+                or not (0 <= x <= 100 and 0 <= y <= 100):
+            continue
+        if side == "home":
+            mx, my = x / 100.0 * PITCH_LENGTH, (1 - y / 100.0) * PITCH_WIDTH
+        else:
+            mx, my = (1 - x / 100.0) * PITCH_LENGTH, y / 100.0 * PITCH_WIDTH
+        out.append({"side": side, "x": mx, "y": my, "kind": shot.get("kind") or "off",
+                    "goal": shot.get("kind") == "goal", "xg": float(shot.get("xg") or 0.0),
+                    "pen": bool(shot.get("pen")), "minute": shot.get("minute") or "",
+                    "player": shot.get("player") or "", "text": shot.get("text") or ""})
+    return out
+
+
+def pitch_map_rows(cols):
+    """How many rows pitch_lines draws at `cols` columns (the pitch and the
+    nets behind its goal lines; a braille dot is about square)."""
+    metres_per_px = (PITCH_LENGTH + 2 * PITCH_MARGIN) / (cols * 2)
+    return int(math.ceil(PITCH_WIDTH / metres_per_px / 4))
+
+
+def _on_grass(rgb):
+    """A team's colour as it reads on a green pitch: a dark one, or a green
+    one, lightened."""
+    r, g, b = rgb
+    if luminance(rgb) < 0.32 or (g > r + 40 and g > b + 25):
+        return _mix(rgb, (255, 255, 255), 0.5)
+    return rgb
+
+
+def soccer_shot_radius(xg, scale):
+    """A shot's dot on the picture, by its expected goals: a tap-in's big,
+    a hopeful one from 30 metres small."""
+    return max(1.8, 0.62 * scale) * (0.8 + 1.7 * math.sqrt(max(0.0, min(1.0, xg))))
+
+
+def pitch_png(spec, cw, ch):
+    """A real pitch from above, as a picture under pitch_lines' cells: the
+    mown stripes, the white lines - touchlines and goal lines, halfway line,
+    centre circle and spot, the penalty and goal areas, the penalty spots
+    and arcs, the corner arcs - and the goals with their nets; then every
+    shot in the shooting team's colour, sized by its expected goals: off
+    target or blocked a ring, on target a dot, a goal a ringed disc; a
+    picked one ringed in gold."""
+    cw, ch = max(4, int(cw)), max(8, int(ch))
+    W, H = spec["cols"] * cw, spec["rows"] * ch
+    buf = bytearray(W * H * 4)
+    pad = 3.0
+    full = PITCH_LENGTH + 2 * PITCH_MARGIN
+    scale = min((W - 2 * pad) / full, (H - 2 * pad) / PITCH_WIDTH)
+    ox = (W - full * scale) / 2.0 + PITCH_MARGIN * scale
+    oy = (H - PITCH_WIDTH * scale) / 2.0
+
+    def X(m):
+        return ox + m * scale
+
+    def Y(m):
+        return oy + m * scale
+    # the grass round the pitch, then the pitch in stripes
+    raster_shape(buf, W, 0, 0, W, H, ((34, 92, 44), (28, 78, 37)), radius=6, replace=True)
+    stripes = 12
+    for index in range(stripes):
+        x0 = X(index * PITCH_LENGTH / stripes)
+        x1 = X((index + 1) * PITCH_LENGTH / stripes)
+        tone = ((58, 138, 70), (52, 126, 63)) if index % 2 == 0 else \
+            ((49, 122, 60), (44, 112, 55))
+        raster_shape(buf, W, x0, int(round(Y(0))), x1, int(round(Y(PITCH_WIDTH))), tone,
+                     replace=True)
+    white = (242, 246, 240)
+    thin = max(1.1, 0.12 * scale)
+
+    def seg(x0, y0, x1, y1):
+        _aa_segment(buf, W, H, X(x0), Y(y0), X(x1), Y(y1), thin, white, alpha=0.95)
+    L, Wd = PITCH_LENGTH, PITCH_WIDTH
+    mid = Wd / 2.0
+    for y in (0.0, Wd):
+        seg(0, y, L, y)
+    for x in (0.0, L):
+        seg(x, 0, x, Wd)
+    seg(L / 2, 0, L / 2, Wd)
+    _aa_ring(buf, W, H, X(L / 2), Y(mid), 9.15 * scale, thin, white, alpha=0.95)
+    _aa_disc(buf, W, H, X(L / 2), Y(mid), max(1.2, 0.3 * scale), white)
+    for goal_x, inward in ((0.0, 1), (L, -1)):
+        box = goal_x + inward * 16.5
+        small = goal_x + inward * 5.5
+        seg(goal_x, mid - 20.16, box, mid - 20.16)
+        seg(goal_x, mid + 20.16, box, mid + 20.16)
+        seg(box, mid - 20.16, box, mid + 20.16)
+        seg(goal_x, mid - 9.16, small, mid - 9.16)
+        seg(goal_x, mid + 9.16, small, mid + 9.16)
+        seg(small, mid - 9.16, small, mid + 9.16)
+        spot = goal_x + inward * 11.0
+        _aa_disc(buf, W, H, X(spot), Y(mid), max(1.2, 0.28 * scale), white)
+        _aa_ring(buf, W, H, X(spot), Y(mid), 9.15 * scale, thin, white, alpha=0.95,
+                 keep=lambda dx, dy, b=X(box), s=X(spot), t=inward:
+                 (s + dx - b) * t > 0)
+        # the goal and its net behind the line
+        back = goal_x - inward * 2.0
+        x0, x1 = sorted((X(goal_x), X(back)))
+        raster_shape(buf, W, x0, int(round(Y(mid - 3.66))), x1, int(round(Y(mid + 3.66))),
+                     (214, 222, 216), alpha=0.55)
+        for gy in (mid - 3.66, mid + 3.66):
+            seg(goal_x, gy, back, gy)
+        seg(back, mid - 3.66, back, mid + 3.66)
+    for cx, cy in ((0, 0), (L, 0), (0, Wd), (L, Wd)):
+        _aa_ring(buf, W, H, X(cx), Y(cy), max(2.0, 1.0 * scale), thin, white, alpha=0.95,
+                 keep=lambda dx, dy, sx=(1 if cx == 0 else -1), sy=(1 if cy == 0 else -1):
+                 dx * sx >= 0 and dy * sy >= 0)
+    # the shots, the goals over them, then the picked one
+    colours = [_on_grass(hex_to_rgb("#" + spec["away"]) or (200, 200, 200)),
+               _on_grass(hex_to_rgb("#" + spec["home"]) or (230, 230, 230))]
+    if spec.get("clash"):
+        colours[0] = _mix(colours[0], (255, 255, 255), 0.55)
+    ink = (20, 26, 22)
+    order = {"blocked": 0, "off": 1, "post": 1, "saved": 2, "goal": 3}
+    for x_m, y_m, side, kind, xg, focus in sorted(
+            spec["shots"], key=lambda s: (s[5], order.get(s[3], 1), -s[4])):
+        cx, cy = X(x_m), Y(y_m)
+        rgb = colours[side]
+        r = soccer_shot_radius(xg, scale)
+        if focus:
+            _aa_ring(buf, W, H, cx, cy, r + 4.0, 2.4, (255, 176, 40))
+        if kind == "goal":
+            r = max(r, 3.4)
+            _aa_disc(buf, W, H, cx, cy, r + 1.8, ink, alpha=0.8)
+            _aa_disc(buf, W, H, cx, cy, r + 1.0, white)
+            _aa_disc(buf, W, H, cx, cy, r, rgb)
+            _aa_disc(buf, W, H, cx, cy, max(1.0, r * 0.3), white, alpha=0.9)
+        elif kind == "saved":
+            _aa_disc(buf, W, H, cx, cy, r + 0.9, ink, alpha=0.55)
+            _aa_disc(buf, W, H, cx, cy, r, rgb)
+        else:
+            _aa_ring(buf, W, H, cx, cy, r, max(1.3, 0.3 * r + 0.8), ink, alpha=0.45)
+            _aa_ring(buf, W, H, cx, cy, r, max(1.1, 0.25 * r + 0.6), rgb)
+    return png_encode(W, H, buf)
+
+
+def pitch_lines(shots, event, league, cols):
+    """A pitch from above with every shot in the shooting team's colour - a
+    goal ●, on target •, off target or blocked ∘ - the away team attacking
+    the left goal. Where the terminal shows pictures, a real pitch drawn
+    under blank cells (pitch_png), each shot sized by its expected goals;
+    elsewhere in braille, white lines on mown stripes."""
+    rows = pitch_map_rows(cols)
+    if UNDER["on"]:
+        spec = {"cols": cols, "rows": rows,
+                "away": team_hex(league, event["away"]), "home": team_hex(league, event["home"]),
+                "clash": teams_clash(league, event["away"], event["home"]),
+                "shots": tuple((round(float(s["x"]), 1), round(float(s["y"]), 1),
+                                0 if s["side"] == "away" else 1, s.get("kind") or "off",
+                                round(float(s.get("xg") or 0.0), 2),
+                                int(bool(s.get("focus")))) for s in shots)}
+        number = underlay_number(("pitch", repr(spec)),
+                                 lambda cw, ch, sp=spec: pitch_png(sp, cw, ch), cols, rows)
+        return underlay_lines([Line().add(" " * cols, "normal") for _ in range(rows)],
+                              number)
+    full = PITCH_LENGTH + 2 * PITCH_MARGIN
+    per_px = full / (cols * 2)
+    height_px = rows * 4
+    top = (height_px * per_px - PITCH_WIDTH) / 2.0     # metres above the top touchline
+    dots = set()
+
+    def dot(x_m, y_m):
+        px = int(round((x_m + PITCH_MARGIN) / per_px))
+        py = int(round((y_m + top) / per_px))
+        if 0 <= px < cols * 2 and 0 <= py < height_px:
+            dots.add((px, py))
+
+    def segment(x0, y0, x1, y1):
+        steps = int(max(abs(x1 - x0), abs(y1 - y0)) / per_px * 2) + 1
+        for i in range(steps + 1):
+            t = i / steps
+            dot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+
+    def arc(cx, cy, radius, start, end):
+        steps = int(radius * abs(end - start) / per_px * 2) + 4
+        for i in range(steps + 1):
+            angle = start + (end - start) * i / steps
+            dot(cx + radius * math.cos(angle), cy + radius * math.sin(angle))
+    L, Wd = PITCH_LENGTH, PITCH_WIDTH
+    mid = Wd / 2.0
+    edge = per_px * 0.5
+    segment(0, edge, L, edge)
+    segment(0, Wd - edge, L, Wd - edge)
+    segment(edge, 0, edge, Wd)
+    segment(L - edge, 0, L - edge, Wd)
+    segment(L / 2, 0, L / 2, Wd)
+    arc(L / 2, mid, 9.15, 0, 2 * math.pi)
+    dot(L / 2, mid)
+    for goal_x, inward in ((0.0, 1), (L, -1)):
+        box = goal_x + inward * 16.5
+        small = goal_x + inward * 5.5
+        segment(goal_x, mid - 20.16, box, mid - 20.16)
+        segment(goal_x, mid + 20.16, box, mid + 20.16)
+        segment(box, mid - 20.16, box, mid + 20.16)
+        segment(goal_x, mid - 9.16, small, mid - 9.16)
+        segment(goal_x, mid + 9.16, small, mid + 9.16)
+        segment(small, mid - 9.16, small, mid + 9.16)
+        dot(goal_x + inward * 11.0, mid)
+        reach = math.acos(5.5 / 9.15)
+        centre = 0.0 if inward > 0 else math.pi
+        arc(goal_x + inward * 11.0, mid, 9.15, centre - reach, centre + reach)
+        back = goal_x - inward * 2.0
+        segment(back, mid - 3.66, back, mid + 3.66)
+        segment(goal_x, mid - 3.66, back, mid - 3.66)
+        segment(goal_x, mid + 3.66, back, mid + 3.66)
+    cells = {}
+    for px, py in dots:
+        key = (py // 4, px // 2)
+        cells[key] = cells.get(key, 0) | BRAILLE_BITS[py % 4][px % 2]
+    marks = {}
+    ring = None
+    rank = {"blocked": 0, "off": 1, "post": 1, "saved": 2, "goal": 3}
+    for shot in shots:
+        key = (min(rows - 1, int((shot["y"] + top) / per_px / 4)),
+               min(cols - 1, int((shot["x"] + PITCH_MARGIN) / per_px / 2)))
+        if shot.get("focus"):
+            ring = key
+            continue
+        kind = shot.get("kind") or "off"
+        had = marks.get(key)
+        if had is None or rank.get(kind, 1) >= rank.get(had[0], 1):
+            marks[key] = (kind, shot["side"])
+    team_ink = {}
+    for side in ("away", "home"):
+        rgb = _on_grass(hex_to_rgb("#" + team_hex(league, event[side])) or (220, 220, 220))
+        team_ink[side] = "%02X%02X%02X" % rgb
+    if teams_clash(league, event["away"], event["home"]):
+        rgb = hex_to_rgb("#" + team_ink["away"]) or (220, 220, 220)
+        team_ink["away"] = "%02X%02X%02X" % _mix(rgb, (255, 255, 255), 0.55)
+    stripe_w = L / 12.0
+    lines = []
+    for row in range(rows):
+        line = Line()
+        y_m = (row * 4 + 2) * per_px - top
+        for col in range(cols):
+            x_m = (col * 2 + 1) * per_px - PITCH_MARGIN
+            on_pitch = 0 <= x_m <= L and -per_px <= y_m <= Wd + per_px
+            ground = PITCH_GRASS[int(x_m // stripe_w) % 2] if on_pitch else None
+            back = f":{ground}" if ground else ""
+            if (row, col) == ring:
+                line.add("◉", f"@FFB028{back}~b" if ground else "warn")
+            elif (row, col) in marks:
+                kind, side = marks[(row, col)]
+                glyph = "●" if kind == "goal" else "•" if kind == "saved" else "∘"
+                line.add(glyph, f"@{team_ink[side]}{back}" + ("~b" if kind == "goal" else ""))
+            elif (row, col) in cells:
+                line.add(chr(0x2800 + cells[(row, col)]), f"@{PITCH_LINE}{back}")
+            else:
+                line.add(" ", f"@{PITCH_LINE}:{ground}" if ground else "normal")
+        lines.append(merge_spans(line))
+    return lines
+
+
+def soccer_map_lines(shots, event, league, cols, pictures=False):
+    """The shot map's card: each side's shots and expected goals over the
+    pitch (pitch_lines), the key under it."""
+    parts = {}
+    for side in ("away", "home"):
+        mine = [s for s in shots if s["side"] == side]
+        parts[side] = (len(mine), sum(1 for s in mine if s["kind"] in ("goal", "saved")),
+                       sum(s["xg"] for s in mine))
+    head = Line()
+    for form in ("long", "mid", "tight", "short"):
+        head = Line()
+        for side in ("away", "home"):
+            team = event[side]
+            count, on, xg = parts[side]
+            if head:
+                head.add("   ", "normal")
+            head.add(f"{team.get('abbr', '')} ", THEME.style(league, team, bold=True))
+            arrow = "◀ " if side == "away" else "▶ "
+            if form == "long":
+                text = f"{count} shots, {on} on target · {xg:.2f} xG"
+            elif form == "mid":
+                text = f"{count} shots · {xg:.2f} xG"
+            elif form == "tight":
+                text = f"{count} shots · {xg:.1f} xG"
+            else:
+                text = f"{count} · {xg:.1f} xG"
+            head.add(arrow + text, "dim")
+        if len(head.text) <= cols:
+            break
+    key = "∘ off target or blocked  • on target  ● goal"
+    if pictures and len(key) + 14 <= cols:
+        key += "  · size: xG"
+    return [fit_line(head, cols)] + pitch_lines(shots, event, league, cols) + \
+        [fit_line(Line().add(key, "muted"), cols)]
+
+
+def soccer_center_performers(summary, event, league, width, count=3, face=None, blink=None):
+    """The Game Center's TOP PERFORMERS card for a soccer match (8.1.0): each
+    team's best by fantasy points (soccer_performers), a line each - his
+    name, his points and what earned them - with, where the terminal shows
+    pictures, each team's best in his photo beside them. `blink`
+    (LeaderBlinks): a player's new numbers blink, as basketball's do."""
+    ranked = soccer_ranked(summary, event)
+    best = {side: [p for p in ranked if p["side"] == side][:count] for side in ("away", "home")}
+    shown = best["away"] + best["home"]
+    if not shown:
+        return []
+    name_w = min(16, max([len(p["short"] or p["name"]) for p in shown] + [6]))
+    compact = width < 36
+    out = []
+    for side in ("away", "home"):
+        team = event[side]
+        mine = best[side]
+        if not mine:
+            continue
+        if out:
+            out.append(blank())
+        photo = []
+        top = {"id": mine[0]["id"], "headshot": mine[0]["headshot"]}
+        if face and width >= 56 and top["headshot"]:
+            try:
+                photo = face(top, 12, len(mine) + 1) or []
+            except Exception:  # noqa: BLE001 - a photo is a nicety
+                photo = []
+        photo_w = max((len(line.text) for line in photo), default=0)
+        room = width - (photo_w + 2 if photo_w else 0)
+        block = [Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
+            league, team, bold=True, fallback="accent")).add(clean(team.get("name") or ""),
+                                                             "dim")]
+        for index, player in enumerate(mine):
+            name = (player["short"] or player["name"])[:name_w]
+            line = Line().add(f"{name:<{name_w}} ", "normal")
+            line.add(f"{player['points']:>2} " if compact else f"{player['points']:>3}  ",
+                     "bold")
+            parts = soccer_line_parts(player)
+            joint = " " if compact else " · "
+            left = room - len(line.text)
+            while len(parts) > 1 and len(joint.join(parts)) > left:
+                parts.pop()
+            line.add(joint.join(parts), "dim")
+            line = fit_line(line, room)
+            if blink is not None:
+                ident = str(player["id"] or player["name"])
+                line = blink.line(ident, "line", room, line)
+                lit = blink.lit(ident)
+                if lit is not None and photo and index == 0:
+                    try:
+                        photo = face(dict(top, outline=lit), 12, len(mine) + 1) or photo
+                    except Exception:  # noqa: BLE001 - a photo is a nicety
+                        pass
+                elif lit:
+                    line = blink.name(line, ident, len(name))
+            block.append(line)
+        for row in range(max(len(photo), len(block))):
+            line = Line()
+            if photo_w:
+                line.extend(photo[row] if row < len(photo) else
+                            Line().add(" " * photo_w, "normal"))
+                line.add("  ", "normal")
+            if row < len(block):
+                line.extend(block[row])
+            out.append(line)
+    return out
+
+
+# -- college hockey built out (8.1.0) -------------------------------------------
+#
+# ESPN keeps next to nothing for a college hockey game and NCAA.com no spots
+# on the ice. College Hockey News's final box score has its shot chart -
+# every attempt's spot, by period - each team's expected goals and each
+# skater's time on ice; its team rosters and players' career pages have who
+# they are, their seasons and this season's games. The win probability is
+# sportst's own, from the two teams' records, the score and the time left;
+# the top performers are ranked by game score.
+
+# where College Hockey News's rink picture has its lines (0-100 across it)
+# and where a 200-foot rink has them: its end zones are drawn short
+CHN_RINK_X = ((0.0, 0.0), (9.2, 11.0), (33.3, 75.0), (50.0, 100.0), (66.7, 125.0),
+              (90.8, 189.0), (100.0, 200.0))
+
+
+def chn_rink_feet(x):
+    """A spot across College Hockey News's rink picture (0-100) as feet along
+    a 200-foot rink, by the lines its picture has."""
+    x = max(0.0, min(100.0, float(x)))
+    for (x0, f0), (x1, f1) in zip(CHN_RINK_X, CHN_RINK_X[1:]):
+        if x <= x1:
+            return f0 + (f1 - f0) * (x - x0) / ((x1 - x0) or 1.0)
+    return 200.0
+
+
+def chn_text(fragment):
+    """A piece of College Hockey News's HTML as plain words."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment or "")).replace(
+        "\u2011", "-")).strip()
+
+
+def chn_rows(table):
+    """A College Hockey News table's rows as lists of plain cells."""
+    return [[chn_text(cell) for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, re.S)]
+            for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S)]
+
+
+def chn_box_link(day, away_name, home_name, timeout=15):
+    """College Hockey News's final box score for a day's game between two
+    schools (by its names for them, CHKY_SCHOOLS): (link, whether its home
+    team is ours) - None while it has none."""
+    page = http_text(f"https://{CHN_HOST}/schedules/{day.isoformat()}", timeout)
+    wanted = {norm_name(away_name), norm_name(home_name)}
+    for body in re.split(r'<div id="game-\d+" class="game"', page)[1:]:
+        teams = re.findall(r'<div class="game-team[^"]*">\s*<span>\s*(?:<img[^>]*>)?\s*'
+                           r'<strong>([^<]+)</strong>', body)[:2]
+        names = [norm_name(html.unescape(team)) for team in teams]
+        if len(names) != 2 or set(names) != wanted:
+            continue
+        link = re.search(r'href="(/box/final/[^"]+)"', body)
+        if link:
+            return link.group(1), names[1] == norm_name(home_name)
+    return None
+
+
+def chky_chn_box(event, timeout=15):
+    """8.1.0: a finished college hockey game's box score at College Hockey
+    News: {"shots": every attempt (side, x and y in feet with the home team
+    attacking the right net, kind - shot, goal, wide, pipe or blocked -
+    period), "xg": {side: expected goals}, "toi": {side: {name: 'mm:ss'}},
+    "link"}. Raises LookupError while it has no final box for the game."""
+    away_row = CHKY_SCHOOLS.get(str(event["away"].get("id")))
+    home_row = CHKY_SCHOOLS.get(str(event["home"].get("id")))
+    day = us_eastern_day(event.get("date"))
+    if not (away_row and home_row and day):
+        raise LookupError("not a game College Hockey News keeps")
+    found = chn_box_link(day, away_row[3], home_row[3], timeout)
+    if not found:
+        raise LookupError("no final box score at College Hockey News yet")
+    link, same = found
+    page = http_text(f"https://{CHN_HOST}{link}", timeout)
+    ours = {"home": "home" if same else "away", "away": "away" if same else "home"}
+    orient = re.search(r"shotxy_container\s+(home_starts_\w+)", page)
+    starts_right = not orient or orient.group(1) == "home_starts_right"
+    shots = []
+    start = page.find("shotxy_container")
+    chart = page[start:] if start >= 0 else ""
+    for chn_side, body in re.findall(r'<div class="shotxy_team (home|away)">(.*?)</div>',
+                                     chart, re.S):
+        for x, y, kind, period in re.findall(
+                r'--x:\s*([\d.]+);\s*--y:\s*([\d.]+);"\s*data-type="(\w+)"\s*'
+                r'data-period="(\d+)"', body):
+            x, y, period = float(x), float(y), int(period)
+            # CHN's spots are where on the ice they were, the teams changing
+            # ends each period: turned so its home team attacks the right net
+            if (period % 2 == 1) != starts_right:
+                x, y = 100 - x, 100 - y
+            if not same:                    # its home team is our away team
+                x, y = 100 - x, 100 - y
+            shots.append({"side": ours[chn_side], "x": round(chn_rink_feet(x), 1),
+                          "y": round(max(0.0, min(100.0, y)) * 0.85, 1), "kind": kind,
+                          "period": period, "goal": kind == "goal"})
+    xg = {}
+    table = re.search(r'<div id="pp">(.*?)</table>', page, re.S)
+    if table:
+        rows = chn_rows(table.group(1))
+        head = next((row for row in rows if "xG" in row), None)
+        if head:
+            at = head.index("xG")
+            body = [row for row in rows if row is not head and len(row) > at]
+            for chn_side, row in zip(("away", "home"), body[:2]):
+                value = _num(row[at])
+                if value is not None:
+                    xg[ours[chn_side]] = value
+    toi = {}
+    names = {norm_name(away_row[3]): "away", norm_name(home_row[3]): "home"}
+    for table in re.findall(r'<div class="playersum">(.*?)</table>', page, re.S):
+        rows = chn_rows(table)
+        if not rows or "TOI" not in rows[0]:
+            continue
+        side = names.get(norm_name(rows[0][0]))
+        if not side:
+            continue
+        at = rows[0].index("TOI")
+        toi[side] = {norm_name(row[0]): row[at] for row in rows[1:]
+                     if len(row) > at and re.fullmatch(r"\d{1,2}:\d\d", row[at])}
+    return {"shots": shots, "xg": xg, "toi": toi, "link": f"https://{CHN_HOST}{link}"}
+
+
+def chky_attach(summary, facts):
+    """8.1.0: College Hockey News's box score put into a college hockey
+    game's summary, once: the shot chart for the rink, each team's expected
+    goals for THE GAME and each skater's time on ice for the Boxscore."""
+    if not isinstance(summary, dict) or not isinstance(facts, dict):
+        return
+    extra = summary.setdefault("sportst", {})
+    if extra.get("chn") is facts:
+        return
+    extra["chn"] = facts
+    extra.pop("_ranked", None)
+    away, home = summary_teams(summary)
+    for block in dig(summary, "boxscore", "players", default=[]) or []:
+        side = block.get("homeAway") or ("home" if home and str(dig(
+            block, "team", "id", default="")) == str(home.get("id")) else "away")
+        times = (facts.get("toi") or {}).get(side) or {}
+        for section in block.get("statistics") or []:
+            if section.get("name") != "skaters" or "TOI" in (section.get("labels") or []) \
+                    or not times:
+                continue
+            section["labels"] = list(section.get("labels") or []) + ["TOI"]
+            for entry in section.get("athletes") or []:
+                name = clean(dig(entry, "athlete", "displayName", default=""))
+                value = times.get(norm_name(name), "")
+                if not value:
+                    last = norm_name(name.split(" ")[-1]) if name else ""
+                    found = [v for k, v in times.items() if last and k.endswith(last)]
+                    value = found[0] if len(found) == 1 else ""
+                entry["stats"] = list(entry.get("stats") or []) + [value]
+            if section.get("totals"):
+                section["totals"] = list(section["totals"]) + [""]
+
+
+# -- the top performers: game score --------------------------------------------
+#
+# Dom Luszczyszyn's game score, as far as a college box score goes: a goal
+# 0.75, a first assist 0.7 and a second 0.55, a shot on goal 0.075, a
+# blocked shot 0.05, a penalty taken -0.15, a faceoff won 0.01 and lost
+# -0.01, and the plus-minus 0.15 a goal (for his on-ice goals for and
+# against); a goalie -0.75 a goal against and 0.1 a save.
+
+
+def hockey_game_scores(summary, event):
+    """Every player of a hockey game by game score, best first: [dict(name,
+    short, id, jersey, pos, side, team, goalie, score, line, stats)]."""
+    people = []                     # (side, goalie, athlete, stats)
+    names = {"away": set(), "home": set()}
+    for block in dig(summary, "boxscore", "players", default=[]) or []:
+        side = side_of(event, dig(block, "team", "id")) or block.get("homeAway")
+        if side not in ("away", "home"):
+            continue
+        for section in block.get("statistics") or []:
+            labels = [clean(label) for label in section.get("labels") or []]
+            goalie = section.get("name") == "goalies" or "SV" in labels and "SA" in labels
+            for entry in section.get("athletes") or []:
+                athlete = entry.get("athlete") or {}
+                stats = dict(zip(labels, [clean(str(s)) for s in entry.get("stats") or []]))
+                people.append((side, goalie, athlete, stats))
+                names[side].add(norm_name(clean(athlete.get("displayName") or "")))
+
+    def who(name, side):
+        """A name from a goal or a penalty as the box score has it: the
+        same, or the one player of his side with that last name."""
+        key = norm_name(clean(name or ""))
+        mine = names.get(side) or set()
+        if key in mine or not key:
+            return key
+        last = key.split(" ")[-1]
+        found = [k for k in mine if k.split(" ")[-1] == last]
+        return found[0] if len(found) == 1 else key
+
+    a1, a2, taken = {}, {}, {}
+    goals_listed = False
+    for play in dig(summary, "plays", default=[]) or []:
+        kind = clean(dig(play, "type", "text", default="")).lower()
+        side = side_of(event, dig(play, "team", "id"))
+        if kind == "goal":
+            goals_listed = True
+            helpers = [who(dig(p, "athlete", "displayName", default=""), side)
+                       for p in play.get("participants") or []
+                       if "assist" in str(p.get("type") or "").lower()]
+            for number, key in enumerate(helpers[:2]):
+                bucket = a1 if number == 0 else a2
+                bucket[key] = bucket.get(key, 0) + 1
+        elif kind == "penalty":
+            key = who(clean(play.get("text") or "").split(" - ")[0], side)
+            if key and key != "team":
+                taken[key] = taken.get(key, 0) + 1
+    out = []
+    for side, goalie, athlete, stats in people:
+        name = clean(athlete.get("displayName") or "")
+        key = norm_name(name)
+        if goalie:
+            saves, against = _int(stats.get("SV")), _int(stats.get("GA"))
+            if not saves and not against:
+                continue
+            score = -0.75 * against + 0.1 * saves
+            shots = saves + against
+            line = f"{saves} saves on {shots}" + (
+                f" · {saves / shots:.3f}".replace(" 0.", " .") if shots else "")
+        else:
+            g, a = _int(stats.get("G")), _int(stats.get("A"))
+            first, second = (a1.get(key, 0), a2.get(key, 0)) if goals_listed \
+                else (a / 2.0, a / 2.0)
+            shots = _int(stats.get("SOG") or stats.get("S"))
+            plus = _int(str(stats.get("+/-") or "0").replace("+", ""))
+            pens = taken.get(key, _int(stats.get("PIM")) // 2)
+            score = (0.75 * g + 0.7 * first + 0.55 * second + 0.075 * shots +
+                     0.05 * _int(stats.get("BLK")) - 0.15 * pens +
+                     0.01 * _int(stats.get("FW")) - 0.01 * _int(stats.get("FL")) +
+                     0.15 * plus)
+            parts = [f"{g} G" if g else "", f"{a} A" if a else "",
+                     f"{shots} SOG" if shots else "", f"{plus:+d}" if plus else ""]
+            line = " · ".join(part for part in parts if part)
+        position = clean(dig(athlete, "position", "abbreviation", default="") or "")
+        out.append({"name": name, "short": clean(athlete.get("shortName") or name),
+                    "id": str(athlete.get("id") or ""),
+                    "jersey": clean(str(athlete.get("jersey") or "")),
+                    "pos": "G" if goalie else position, "side": side,
+                    "team": event[side], "goalie": goalie,
+                    "score": round(score, 2), "line": line, "stats": stats,
+                    "headshot": ""})
+    out.sort(key=lambda p: (-p["score"], p["name"]))
+    return out
+
+
+def hockey_ranked(summary, event):
+    """hockey_game_scores, kept on the summary until it changes."""
+    if not isinstance(summary, dict):
+        return []
+    extra = summary.setdefault("sportst", {})
+    kept = extra.get("_ranked")
+    if kept and kept[0] is extra.get("chn"):
+        return kept[1]
+    try:
+        ranked = hockey_game_scores(summary, event)
+    except Exception:  # noqa: BLE001 - a nicety, never a crash
+        ranked = []
+    extra["_ranked"] = (extra.get("chn"), ranked)
+    return ranked
+
+
+def hockey_center_performers(summary, event, league, width, count=3):
+    """The Game Center's TOP PERFORMERS card for a college hockey game: each
+    team's best by game score, a line each - his name, his score and his
+    line (8.1.0)."""
+    ranked = hockey_ranked(summary, event)
+    best = {side: [p for p in ranked if p["side"] == side][:count] for side in ("away", "home")}
+    shown = best["away"] + best["home"]
+    if not shown:
+        return []
+    name_w = min(18, max([len(p["short"] or p["name"]) for p in shown] + [6]))
+    out = []
+    for side in ("away", "home"):
+        team = event[side]
+        if not best[side]:
+            continue
+        if out:
+            out.append(blank())
+        out.append(Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
+            league, team, bold=True, fallback="accent")).add(clean(team.get("name") or ""),
+                                                             "dim"))
+        for player in best[side]:
+            name = (player["short"] or player["name"])[:name_w]
+            line = Line().add(f"{name:<{name_w}} ", "normal")
+            line.add(f"{player['score']:5.2f}  ", "bold")
+            parts = player["line"].split(" · ")      # whole items, as many as fit
+            while len(parts) > 1 and len(" · ".join(parts)) > width - len(line.text):
+                parts.pop()
+            out.append(fit_line(line.add(" · ".join(parts), "dim"), width))
+    return out
+
+
+def hockey_top_lines(summary, event, league, width, count=6):
+    """A college hockey game's best by game score, for the Game Stats tab."""
+    ranked = hockey_ranked(summary, event)[:count]
+    if not ranked:
+        return []
+    lines = [heading("Top performers").add("  by game score", "muted")]
+    name_w = min(22, max(len(p["short"] or p["name"]) for p in ranked))
+    for place, player in enumerate(ranked, 1):
+        team = player["team"]
+        line = Line().add(f"{place:>2} ", "muted").add(f"{team.get('abbr', ''):<5}", THEME.style(
+            league, team, bold=True, fallback="accent"))
+        line.add(f"{(player['short'] or player['name'])[:name_w]:<{name_w + 1}}", "normal")
+        line.add(f"{player['score']:5.2f}  ", "bold")
+        parts = player["line"].split(" · ")          # whole items, as many as fit
+        while len(parts) > 1 and len(" · ".join(parts)) > width - len(line.text):
+            parts.pop()
+        lines.append(fit_line(line.add(" · ".join(parts), "dim"), width))
+    return lines
+
+
+# -- sportst's win probability for college hockey ------------------------------
+#
+# Each side's goals still to come are Poisson: 2.9 a game each on average
+# (Division I's scoring), split between the two by their records (each
+# record's points share, two wins and two losses added so a few games say
+# little, set against each other and a home edge) and scaled by the time
+# left. A regular-season tie goes to five minutes of three on three
+# (scoring about twice as fast) and then stands as a tie; a postseason one to
+# sudden death until a goal.
+
+CHKY_GOALS = 5.8               # both teams' goals in a game, on average
+CHKY_HOME_EDGE = 1.2           # the home team's odds of winning, times this
+CHKY_3V3 = 2.0                 # three on three's scoring, against five on five
+
+
+def record_share(record):
+    """A W-L-T record's points share, two wins and two losses added."""
+    found = re.match(r"\s*(\d+)-(\d+)(?:-(\d+))?", str(record or ""))
+    if not found:
+        return 0.5
+    wins, losses, ties = (int(found.group(i) or 0) for i in (1, 2, 3))
+    return (wins + 0.5 * ties + 2) / (wins + losses + ties + 4)
+
+
+def chky_rates(event, neutral=False):
+    """Each side's goals a game (home, away) from the two records."""
+    home_p, away_p = record_share(event["home"].get("record")), \
+        record_share(event["away"].get("record"))
+    chance = (home_p - home_p * away_p) / max(1e-6, home_p + away_p - 2 * home_p * away_p)
+    if not neutral:
+        odds = chance / max(1e-6, 1 - chance) * CHKY_HOME_EDGE
+        chance = odds / (1 + odds)
+    low, high = 0.05, 0.95
+    for _ in range(40):                         # the split that gives that chance
+        share = (low + high) / 2
+        win, tie, _ = score_chances(CHKY_GOALS * share, CHKY_GOALS * (1 - share))
+        if win + tie / 2 < chance:
+            low = share
+        else:
+            high = share
+    share = (low + high) / 2
+    return CHKY_GOALS * share, CHKY_GOALS * (1 - share)
+
+
+def chky_moment_chances(rates, minute, lead, postseason, ot_left=None):
+    """(home win, tie, away win) with `minute` of sixty played and the home
+    side `lead` goals up; in overtime (`ot_left` minutes of it to go) the
+    first goal wins."""
+    rate_h, rate_a = rates
+    share = rate_h / max(1e-6, rate_h + rate_a)
+    if ot_left is not None:
+        if lead:
+            return (1.0, 0.0, 0.0) if lead > 0 else (0.0, 0.0, 1.0)
+        if postseason:
+            return share, 0.0, 1 - share
+        scored = 1 - math.exp(-(rate_h + rate_a) * CHKY_3V3 * ot_left / 60.0)
+        return share * scored, 1 - scored, (1 - share) * scored
+    left = max(0.0, 60.0 - minute) / 60.0
+    win, tie, loss = score_chances(rate_h * left, rate_a * left, lead)
+    if postseason:
+        return win + tie * share, 0.0, loss + tie * (1 - share)
+    scored = 1 - math.exp(-(rate_h + rate_a) * CHKY_3V3 * 5 / 60.0)
+    return win + tie * share * scored, tie * (1 - scored), loss + tie * (1 - share) * scored
+
+
+def chky_winprob(summary, event):
+    """sportst's win probability through a college hockey game, a minute at
+    a time: {"points", "home", "draw", "away"} as soccer_winprob has them -
+    None before the start, or when the goals listed do not add up to the
+    score."""
+    state = event.get("state")
+    if state not in ("in", "post"):
+        return None
+    postseason = dig(summary, "header", "season", "type", default=2) == 3
+    rates = chky_rates(event, bool(dig(summary, "header", "competitions", 0, "neutralSite",
+                                       default=False)))
+    overtime = 20.0 if postseason else 5.0      # a postseason game plays on to a goal
+    goals = []
+    for play in dig(summary, "plays", default=[]) or []:
+        if clean(dig(play, "type", "text", default="")).lower() != "goal":
+            continue
+        period = _int(dig(play, "period", "number"))
+        if period >= 5 and not postseason:
+            continue                            # a regular-season tie's shootout
+        side = side_of(event, dig(play, "team", "id"))
+        found = re.match(r"(\d+):(\d\d)", clean(dig(play, "clock", "displayValue",
+                                                     default="") or ""))
+        if not side or not period or not found:
+            return None
+        goals.append(((period - 1) * 20 + int(found.group(1)) + int(found.group(2)) / 60.0,
+                      side))
+    scores = (_int(event["away"].get("score")), _int(event["home"].get("score")))
+    if (sum(1 for _, s in goals if s == "away"), sum(1 for _, s in goals if s == "home")) \
+            != scores:
+        return None
+    status = dig(summary, "header", "competitions", 0, "status", default={}) or {}
+    period_now = max(1, _int(status.get("period"), 1))
+    last = max([0.0] + [moment for moment, _ in goals])
+    if state == "post":
+        end = max(60.0, last)
+        if period_now >= 4 and scores[0] == scores[1]:
+            end = 60.0 + overtime               # a tie after its overtime
+    elif period_now >= 5 and not postseason:
+        end = 60.0 + overtime                   # the shootout
+    else:
+        length = 20.0 if period_now <= 3 or postseason else overtime
+        clock = re.match(r"(\d+):(\d\d)", clean(str(status.get("displayClock") or "")))
+        left = int(clock.group(1)) + int(clock.group(2)) / 60.0 if clock else length
+        end = max(last, (period_now - 1) * 20 + max(0.0, length - min(left, length)))
+    points, now, minute = [], None, 0.0
+    while True:
+        lead = sum(1 if side == "home" else -1 for moment, side in goals if moment <= minute)
+        now = chky_moment_chances(rates, min(minute, 60.0), lead, postseason,
+                                  None if minute < 60.0 else
+                                  max(0.0, 60.0 + overtime - minute))
+        points.append(now[0] + now[1] * 0.5)
+        if minute >= end:
+            break
+        minute = min(end, minute + 1.0)
+    if state == "post":
+        # the result as it stands: a tie stays one whoever won its shootout
+        now = (1.0, 0.0, 0.0) if scores[1] > scores[0] else \
+            (0.0, 0.0, 1.0) if scores[0] > scores[1] else (0.0, 1.0, 0.0)
+        points.append(now[0] + now[1] * 0.5)
+    return {"points": points, "home": now[0], "draw": now[1], "away": now[2],
+            "rules": "postseason" if postseason else "regular", "rates": rates,
+            "market": False}
+
+
+def chky_attach_winprob(summary):
+    """8.1.0: sportst's win probability for a college hockey game in ESPN's
+    shape (soccer_attach_winprob's)."""
+    if dig(summary, "winprobability", default=None):
+        return
+    try:
+        found = chky_winprob(summary, summary_event(summary))
+    except Exception:  # noqa: BLE001 - no chart rather than a crash
+        found = None
+    if not found:
+        return
+    summary["winprobability"] = [{"homeWinPercentage": round(p, 4)} for p in found["points"]]
+    summary.setdefault("sportst", {})["winprob"] = dict(
+        {key: found[key] for key in ("home", "draw", "away", "rules", "market")},
+        tie_word="tie")
+
+
+# -- a college hockey player's card: College Hockey News --------------------------
+
+CHN_POSITIONS = {"D": "Defense", "F": "Forward", "G": "Goalie", "C": "Center",
+                 "LW": "Left Wing", "RW": "Right Wing", "W": "Wing"}
+CHN_YEARS = {"Fr": "Freshman", "So": "Sophomore", "Jr": "Junior", "Sr": "Senior",
+             "Gr": "Graduate student"}
+CHN_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+              "dec")
+
+
+def chn_day(text):
+    """College Hockey News's 'Oct. 2' or 'Sept. 27' as the card's '10/2'."""
+    found = re.match(r"([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2})", clean(text or ""))
+    if not found or found.group(1).lower() not in CHN_MONTHS:
+        return clean(text or "")
+    return f"{CHN_MONTHS.index(found.group(1).lower()) + 1}/{int(found.group(2))}"
+
+
+def chn_player_profile(team_id, name, jersey="", timeout=15):
+    """A college hockey player's card from College Hockey News (8.1.0): who
+    he is from his team's roster (number, class, position, height, weight,
+    birthday, hometown, NHL draft), then his career page's season so far and
+    this season's games, newest first."""
+    row = CHKY_SCHOOLS.get(str(team_id))
+    if not row:
+        raise LookupError("not a Division I school")
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", row[3]).strip("-")
+    page = http_text(f"https://{CHN_HOST}/reports/roster/{slug}/{row[2]}", timeout)
+    wanted = norm_name(name)
+    found = None
+    for body in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        link = re.search(r'<a href="(/players/career/[^"]+/(\d+))">([^<]+)</a>', body)
+        if not link:
+            continue
+        last, _, first = html.unescape(link.group(3)).partition(",")
+        cells = [chn_text(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", body, re.S)]
+        full = f"{first.strip()} {last.strip()}".strip()
+        if norm_name(full) == wanted or (jersey and len(cells) > 1 and cells[1] == str(jersey)
+                                        and norm_name(last) in wanted):
+            found = (link.group(1), link.group(2), full, cells)
+            break
+    if not found:
+        raise LookupError(f"{name} is not on College Hockey News's roster")
+    path, ident, full, cells = found
+    cells += [""] * 11
+    goalie = cells[4].upper().startswith("G")
+    born = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", cells[7])      # month/day/year
+    born = f"{born.group(3)}-{int(born.group(1)):02d}-{int(born.group(2)):02d}" if born else ""
+    height = cells[5]
+    if re.fullmatch(r"\d-\d{1,2}", height):
+        feet, inches = height.split("-")
+        height = f"{feet}' {inches}\""
+    draft = re.fullmatch(r"(\d{4})-([A-Z]{2,3})-(\d+)", cells[10])
+    profile = {
+        "id": ident, "sport": "hockey", "goalie": goalie, "name": full,
+        "jersey": cells[1], "position": CHN_POSITIONS.get(cells[4].upper(), cells[4]),
+        "age": years_since(born) if born else None, "height": height,
+        "weight": f"{cells[6]} lbs" if cells[6].isdigit() else cells[6],
+        "hand": "", "born": birth_day(born) if born else "", "birthplace": cells[8],
+        "draft": f"{draft.group(1)}: Rd {draft.group(3)} ({draft.group(2)})" if draft
+        else cells[10],
+        "experience": CHN_YEARS.get(cells[3], cells[3]),
+        "photo": "", "url": f"https://{CHN_HOST}{path}", "season_label": "",
+        "ranks": [], "totals": {}, "games": [],
+    }
+    try:
+        career = http_text(f"https://{CHN_HOST}{path}", timeout)
+    except Exception:  # noqa: BLE001 - the card shows what it has
+        return profile
+    table = re.search(r"Year-by-Year Summary.*?<table[^>]*>(.*?)</table>", career, re.S)
+    if table:
+        rows = chn_rows(table.group(1))
+        head = next((r for r in rows if "GP" in r), None)
+        seasons = [r for r in rows if r and re.match(r"\d{4}-\d{2}", r[0])]
+        if head and seasons:
+            current = seasons[-1]
+            labels = {"Pts.": "PTS", "Shots": "S", "TOI/G": "TOI"}
+            if goalie:
+                labels = {"SH": "SO", "T": "OTL"}
+            profile["totals"] = {labels.get(label, label): value
+                                 for label, value in zip(head, current)
+                                 if label and label != "Season"}
+            profile["season_label"] = current[0]
+            if goalie:
+                t = profile["totals"]
+                t["W-L-OT"] = "-".join(t.get(k) or "0" for k in ("W", "L", "OTL"))
+    table = re.search(r'<table id="gbgtable"[^>]*>(.*?)</table>', career, re.S)
+    if table:
+        rows = chn_rows(table.group(1))
+        head = rows[0] if rows else []
+        labels = [{"Pts.": "PTS", "SOG.": "S", "Min.": "TOI", "Saves": "SV"}.get(label, label)
+                  for label in head]
+        for row in rows[1:]:
+            if len(row) < 3 or not re.fullmatch(r"\d{1,2}/\d{1,2}", chn_day(row[0])):
+                continue                        # the TOTALS row
+            stats = dict(zip(labels, row))
+            opponent = stats.get("Opponent", "")
+            where = "@" if opponent.startswith("at ") else "vs"
+            opponent = opponent[3:] if opponent.startswith("at ") else opponent
+            school = next((r[5] for r in CHKY_SCHOOLS.values()
+                           if norm_name(r[3]) == norm_name(opponent)), opponent[:10])
+            if goalie and stats.get("SV", "") != "":
+                saves, against = _int(stats.get("SV")), _int(stats.get("GA"))
+                stats["SA"] = str(saves + against)
+                if saves + against:
+                    stats["SV%"] = f"{saves / (saves + against):.3f}".lstrip("0")
+            profile["games"].append({
+                "date": chn_day(stats.get("Date", "")), "opp": f"{where} {school}",
+                "result": stats.get("Dec.", "") if goalie else "",
+                "stats": {k: v for k, v in stats.items()
+                          if k not in ("Date", "Opponent", "Scoring details", "Dec.")}})
+        profile["games"].reverse()
+    t = profile["totals"]
+    if profile["games"] and "GP" not in t:
+        t["GP"] = str(len(profile["games"]))
+    if goalie and profile["games"]:
+        # his shots against and minutes a game, from this season's games
+        t.setdefault("SA", str(sum(_int(g["stats"].get("SA")) for g in profile["games"])))
+        seconds = [_int(m.group(1)) * 60 + _int(m.group(2)) for m in (
+            re.fullmatch(r"(\d+):(\d\d)", g["stats"].get("TOI") or "")
+            for g in profile["games"]) if m]
+        if seconds and "TOI" not in t:
+            each = sum(seconds) // len(seconds)
+            t["TOI"] = f"{each // 60}:{each % 60:02d}"
+    return profile
+
+
+def chky_player_id(team_id, number, full):
+    """A college hockey player's id for the Boxscore's card (NCAA.com's box
+    score has none): his team's, his number and his name (8.1.0)."""
+    return f"{team_id or ''}-{clean(str(number or ''))}-" + \
+        re.sub(r"[^a-z]", "", norm_name(full or ""))
+
+
+def chn_facts(summary):
+    """College Hockey News's box score once the App has put it in a college
+    hockey game's summary (chky_attach); None before."""
+    extra = (summary or {}).get("sportst") if isinstance(summary, dict) else None
+    facts = extra.get("chn") if isinstance(extra, dict) else None
+    return facts if isinstance(facts, dict) else None
 
 
 def hockey_rink_lines(shots, event, league, cols):
@@ -36945,9 +38912,34 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
             columns.append((cols + 4, [("SHOTS ON GOAL", hockey_rink_lines(
                 shots, event, league, cols))]))
         rest_w = width - (cols + 4 if cols else 0)
+        if league == "chky":
+            # 8.1.0: the top performers by game score over the goals and the
+            # goalies, as many a side as leaves the cards no taller than
+            # the rink (one a side at least, where the screen has the room)
+            side_w = rest_w - (44 if rest_w >= 90 else 42) if rest_w >= 82 else rest_w
+            if rest_w >= 82 and keepers:            # the goalies under THE GAME
+                mid = mid + [("GOALIES", keepers)]
+                side_cards = [card for card in side_cards if card[0] != "GOALIES"]
+            mid_h = sum(len(lines) + 2 for _, lines in mid)
+            others = sum(len(lines) + 2 for _, lines in side_cards)
+            if rest_w < 82:
+                others += mid_h
+            budget = max(rink_rows(cols) + 4 if cols else 0, mid_h if rest_w >= 82 else 0)
+            performers = []
+            for count in (3, 2, 1):
+                performers = hockey_center_performers(summary, event, league, side_w - 4,
+                                                      count)
+                if len(performers) + 2 + others <= budget:
+                    break
+            if performers and len(performers) + 2 + others > max(budget, room - 5):
+                performers = []
+            if performers:
+                side_cards = [([("TOP PERFORMERS", "title"), ("  by game score", "muted")],
+                               performers)] + side_cards
         if side_cards and rest_w >= 82:
-            columns.append((42, mid))
-            columns.append((rest_w - 42, side_cards))
+            mid_w = 44 if league == "chky" and rest_w >= 90 else 42   # its goalies' lines
+            columns.append((mid_w, mid))
+            columns.append((rest_w - mid_w, side_cards))
         else:
             columns.append((rest_w, mid + side_cards))
         if not shots and width >= 60:
@@ -36970,19 +38962,58 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
         if pitching:
             columns.append((right_w, [("PITCHING", pitching)]))
     else:                       # soccer
-        right_w = clamp(width * 34 // 100, 40, 60) if width >= 100 else 0
+        # 8.1.0: the shot map on the left, THE MATCH in the middle, the top
+        # performers over the goals and the cards on the right; on a
+        # narrower screen the map and the right-hand cards, THE MATCH left
+        # to the team stats under them
+        shots = soccer_shots(summary, event)
+        right_w = clamp(width * 33 // 100, 40, 58) if width >= 100 else 0
+        three = width >= 126
+        cols = 0
+        if shots and width >= 96:
+            cols = min(56, width - (right_w if three else 0) - 46)
+            while cols >= 36 and (pitch_map_rows(cols) > 15 or pitch_map_rows(cols) + 4 > room):
+                cols -= 2
+            if cols < 36:
+                cols = 0
+        map_w = cols + 4 if cols else 0
+        if map_w and not three:
+            right_w = width - map_w
+        mid_w = width - map_w - right_w if (three or not map_w) else 0
         timeline, numbers, goals, cards = soccer_center_parts(
-            summary, event, league, width - right_w - 4)
-        side_cards = ([("GOALS", goals)] if goals else []) +             ([("CARDS", cards)] if cards else [])
-        if not side_cards:
-            right_w = 0
-        left_w = width - right_w
+            summary, event, league, max(30, (mid_w or right_w or width) - 4))
+        tall = pitch_map_rows(cols) + 4 if cols else room
+        side_w = right_w or width
+        performers = []
+        for count in (3, 2, 1):
+            performers = soccer_center_performers(summary, event, league, side_w - 4, count,
+                                                  face, blink)
+            if len(performers) + 2 + (len(goals) + 2 if goals else 0) <= tall:
+                break
+        budget = tall
+        side_cards = []
+        if performers and len(performers) + 2 <= budget:
+            side_cards.append(([("TOP PERFORMERS", "title"), ("  by fantasy points", "muted")],
+                               performers))
+            budget -= len(performers) + 2
+        if goals and budget >= 3:
+            side_cards.append(("GOALS", goals[:budget - 2]))
+            budget -= min(len(goals), budget - 2) + 2
+        if cards and budget >= 3:
+            side_cards.append(("CARDS", cards[:budget - 2]))
         match = timeline + ([blank()] if timeline and numbers else []) + numbers
-        columns.append((left_w, quarters_card + ([("THE MATCH", match)] if match else [])))
-        if right_w:
+        mid_cards = quarters_card + ([("THE MATCH", match)] if match else [])
+        if cols:
+            columns.append((map_w, [("SHOT MAP", soccer_map_lines(shots, event, league, cols,
+                                                                  pictures))]))
+        if not right_w or not side_cards:
+            columns.append((width - map_w, mid_cards + side_cards))
+        else:
+            if mid_w and mid_cards:
+                columns.append((mid_w, mid_cards))
+            else:
+                right_w += mid_w
             columns.append((right_w, side_cards))
-        elif side_cards:
-            columns[-1] = (left_w, columns[-1][1] + side_cards)
     natural = max([sum(len(lines) + (0 if title is None else 2) for title, lines in cards)
                    for _, cards in columns if cards] + [0])
     banner_h = len(banner[1]) + 2 if banner else 0
@@ -37010,8 +39041,7 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
             break
     win_h = len(win) + 2 if win else 0
     if win:
-        canvas.card(y + used, 0, win_h, width,
-                    [("WIN PROBABILITY", "title"), ("  ESPN's model", "muted")], win, corners)
+        canvas.card(y + used, 0, win_h, width, winprob_caption(summary), win, corners)
     low_h = rest - used - win_h
     if low_h < 3:
         return
@@ -37106,7 +39136,11 @@ def basketball_panel(summary, event, league, width, height):
 def hockey_shots(summary, event):
     """Shots on goal and goals with a location, each turned so the away team
     attacks the left net and the home team the right: dicts of side, x
-    (0-200 ft) and y (0-85 ft), goal."""
+    (0-200 ft) and y (0-85 ft), goal. 8.1.0: a college hockey game's from
+    College Hockey News's shot chart."""
+    chn = chn_facts(summary)
+    if chn:
+        return [shot for shot in chn.get("shots") or [] if shot.get("kind") in ("shot", "goal")]
     out = []
     for play in hockey_shot_plays(summary):
         kind = clean(dig(play, "type", "text", default="")).lower()
@@ -37491,6 +39525,9 @@ def hockey_story(summary, event, league, goalies=True):
              box_stat(summary, home.get("id"), "shotsTotal"))
     if any(shots):
         lines.append(_stat_line("SHOTS", event, league, shots[0] or "0", shots[1] or "0"))
+    xg = (chn_facts(summary) or {}).get("xg") or {}
+    if xg.get("away") is not None and xg.get("home") is not None:      # 8.1.0
+        lines.append(_stat_line("xG", event, league, f"{xg['away']:.1f}", f"{xg['home']:.1f}"))
     if event["state"] == "in":
         side = hockey_strength(summary, event)
         line = Line().add(f"{'STRENGTH':<14}", "muted")
@@ -37505,11 +39542,18 @@ def hockey_story(summary, event, league, goalies=True):
     for team in (away, home):
         goals = box_stat(summary, team.get("id"), "powerPlayGoals")
         chances = box_stat(summary, team.get("id"), "powerPlayOpportunities")
-        pp.append(f"{goals}/{chances}" if chances else "")
+        # 8.1.0: a college box score has them together ('1/5')
+        pp.append(f"{goals}/{chances}" if chances else (goals if "/" in goals else ""))
     if tracked(*pp):
         lines.append(_stat_line("POWER PLAYS", event, league, pp[0] or "-", pp[1] or "-"))
     faceoffs = (box_stat(summary, away.get("id"), "faceoffPercent"),
                 box_stat(summary, home.get("id"), "faceoffPercent"))
+    if not tracked(*faceoffs):
+        # 8.1.0: a college box score counts the faceoffs won
+        won = [_int(box_stat(summary, team.get("id"), "faceoffsWon")) for team in (away, home)]
+        if sum(won):
+            share = round(won[0] / sum(won) * 100)
+            faceoffs = (str(share), str(100 - share))
     if tracked(*faceoffs):
         lines.append(_stat_line("FACEOFFS", event, league, f"{faceoffs[0] or '-'}%",
                                 f"{faceoffs[1] or '-'}%"))
@@ -37967,7 +40011,8 @@ def hockey_timeline(summary, event, league, width):
 # extras for a game (NHL and AHL)
 
 ESPN_HOCKEY_ATHLETE = "https://site.web.api.espn.com/apis/common/v3/sports/hockey/nhl/athletes/{}"
-CARD_LEAGUES = ("nhl", "ahl", "nba", "cbb", "nfl", "cfb", "mlb", "wnba", "wcbb")   # a Boxscore player's card
+CARD_LEAGUES = ("nhl", "ahl", "nba", "cbb", "nfl", "cfb", "mlb", "wnba", "wcbb",
+                "mls", "chky")   # a Boxscore player's card
 AHL_PLAYER_PAGE = "https://theahl.com/stats/player/{}"
 SPARK_BARS = "▁▂▃▄▅▆▇█"
 # the stats a skater's or a goalie's lines show, in order, under one name
@@ -38980,6 +41025,13 @@ def player_profile_source(league, ref):
     if sport_of(league) == "baseball":
         return (("player", league, ref["id"]),
                 Loader("site.web.api.espn.com", espn_baseball_profile, ref["id"], league))
+    if sport_of(league) == "soccer":
+        return (("player", league, ref["id"]),
+                Loader("site.web.api.espn.com", espn_soccer_profile, ref["id"], league))
+    if league == "chky":                                    # 8.1.0
+        return (("player", league, ref["id"]),
+                Loader(CHN_HOST, chn_player_profile, (ref.get("team") or {}).get("id") or "",
+                       ref.get("name") or "", ref.get("jersey") or ""))
     return (("player", league, ref["id"]),
             Loader("site.web.api.espn.com", espn_hockey_profile, ref["id"]))
 
@@ -39050,6 +41102,14 @@ def tonight_pairs(ref):
         return football_tonight_pairs(ref)
     if ref.get("sport") == "baseball":
         return baseball_tonight_pairs(ref)
+    if ref.get("sport") == "soccer":
+        keeper = ref.get("pos") in ("G", "GK")
+        order = ("MIN", "SV", "G", "A", "FC", "FA", "YC", "RC") if keeper else \
+            ("MIN", "G", "A", "SH", "ST", "xG", "FC", "FA", "YC", "RC")
+        pairs = [(label, stats.get(label)) for label in order]
+        if ref.get("fantasy") is not None:
+            pairs.append(("fantasy pts", ref["fantasy"]))
+        return pairs
     if ref.get("sport") == "basketball":
         plus = stats.get("+/-")
         if plus not in (None, "") and _int(plus) > 0 and not str(plus).startswith("+"):
@@ -39079,7 +41139,8 @@ def tonight_pairs(ref):
     won, lost = stats.get("FW"), stats.get("FL")
     if won not in (None, "") and lost not in (None, "") and _int(won) + _int(lost):
         pairs.append(("FO", f"{won}-{lost}"))
-    pairs += [("HT", stats.get("HT")), ("BS", stats.get("BS")), ("TK", stats.get("TK")),
+    pairs += [("HT", stats.get("HT")), ("BS", stats.get("BS") or stats.get("BLK")),
+              ("TK", stats.get("TK")),
               ("GV", stats.get("GV")), ("PIM", stats.get("PIM")), ("TOI", stats.get("TOI"))]
     if stats.get("PPTOI") not in (None, "", "0:00"):
         pairs.append(("PP TOI", stats.get("PPTOI")))
@@ -39091,6 +41152,11 @@ def tonight_pairs(ref):
 def season_pairs(profile):
     if (profile or {}).get("sport") == "football":
         return football_season_pairs(profile)
+    if (profile or {}).get("sport") == "soccer":
+        t = profile.get("totals") or {}
+        names = ("GP", "START", "CS", "SV", "GA", "G", "A") if profile.get("goalie") else \
+            ("GP", "START", "G", "A", "SHOT", "SOG", "YC", "RC")
+        return [(name, t.get(name)) for name in names]
     if (profile or {}).get("sport") == "baseball":
         return baseball_season_pairs(profile)
     t = (profile or {}).get("totals") or {}
@@ -39120,6 +41186,8 @@ def card_games_table(profile, width, rows):
         return []
     if profile.get("sport") == "baseball":
         wanted = BASEBALL_PITCH_GAME if profile.get("pitcher") else BASEBALL_HIT_GAME
+    elif profile.get("sport") == "soccer":
+        wanted = CARD_SOCCER_KEEPER if profile.get("goalie") else CARD_SOCCER_GAME
     else:
         wanted = CARD_GOALIE_GAME if profile.get("goalie") else (
             CARD_HOOPS_GAME if profile.get("sport") == "basketball" else CARD_SKATER_GAME)
@@ -39144,6 +41212,76 @@ def card_games_table(profile, width, rows):
         lines = build_table(headers, table_rows, aligns=aligns, header_style="muted",
                             sep="  ")
     return [fit_line(line, width) for line in lines]
+
+
+CARD_SOCCER_GAME = ("G", "A", "SHOT", "SOG", "FC", "FA", "OFF", "YC", "RC")
+CARD_SOCCER_KEEPER = ("SV", "GA", "CS", "FC", "YC", "RC")
+
+
+def espn_soccer_profile(player_id, league="mls", timeout=15):
+    """An MLS player's card from ESPN (8.1.0): who he is, his season so far
+    (the regular season's matches added up) and his matches, newest first,
+    the playoffs' with them."""
+    base = ESPN_ATHLETE.format("soccer", LEAGUES[league]["path"],
+                               urllib.parse.quote(str(player_id)))
+    athlete = http_json(base, timeout).get("athlete") or {}
+    try:
+        log = http_json(base + "/gamelog", timeout)
+    except Exception:  # noqa: BLE001 - the card shows what it has
+        log = {}
+    position = athlete.get("position") or {}
+    keeper = clean(position.get("abbreviation") or "") in ("G", "GK")
+    profile = {
+        "id": str(player_id), "sport": "soccer", "goalie": keeper,
+        "name": clean(athlete.get("displayName") or ""),
+        "jersey": clean(athlete.get("jersey") or ""),
+        "position": clean(position.get("displayName") or ""),
+        "age": athlete.get("age") if isinstance(athlete.get("age"), int) else None,
+        "height": clean(athlete.get("displayHeight") or ""),
+        "weight": clean(athlete.get("displayWeight") or ""),
+        "hand": clean(athlete.get("citizenship") or ""),
+        "born": birth_day(athlete.get("displayDOB")),
+        "birthplace": "", "draft": "", "experience": "",
+        "photo": clean(dig(athlete, "headshot", "href", default="") or ""),
+        "url": next((clean(link.get("href") or "") for link in athlete.get("links") or []
+                     if "playercard" in (link.get("rel") or [])), ""),
+        "season_label": "", "ranks": [], "totals": {}, "games": [],
+        "spark": ("SV",) if keeper else ("G",),
+    }
+    labels = [clean(label) for label in log.get("labels") or []]
+    events = log.get("events") or {}
+    games = []
+    for season in log.get("seasonTypes") or []:
+        regular = "regular" in clean(season.get("displayName") or "").lower()
+        for block in season.get("categories") or []:
+            for entry in block.get("events") or []:
+                game = events.get(str(entry.get("eventId"))) or {}
+                stats = dict(zip(labels, [clean(s) for s in entry.get("stats") or []]))
+                where = clean(game.get("atVs") or "")
+                opponent = clean(dig(game, "opponent", "abbreviation", default="") or "")
+                result = " ".join(part for part in (clean(game.get("gameResult") or ""),
+                                                    clean(game.get("score") or "")) if part)
+                games.append((clean(game.get("gameDate") or ""), regular, {
+                    "date": card_day(game.get("gameDate")),
+                    "opp": f"{where} {opponent}".strip(), "result": result,
+                    "stats": stats}))
+    games.sort(key=lambda item: item[0], reverse=True)
+    profile["games"] = [game for _, _, game in games]
+    regular = [game for _, is_regular, game in games if is_regular]
+    if regular:
+        totals = {"GP": str(len(regular))}
+        for label in labels:
+            values = [_int(game["stats"].get(label)) for game in regular]
+            totals[label] = str(sum(values))
+        profile["totals"] = totals
+    for stat in dig(athlete, "statsSummary", "statistics", default=[]) or []:
+        if stat.get("name") == "starts-subIns":
+            found = re.match(r"\s*(\d+)\s*\((\d+)\)", clean(stat.get("displayValue") or ""))
+            if found:
+                profile["totals"]["START"] = found.group(1)
+                profile["totals"].setdefault("GP", str(int(found.group(1)) +
+                                                       int(found.group(2))))
+    return profile
 
 
 def season_caption(profile):
@@ -39400,6 +41538,23 @@ def hockey_attempts(summary, event):
     plays have no shots in them."""
     counts = {side: {"goals": 0, "sog": 0, "missed": 0, "blocked": 0}
               for side in ("away", "home")}
+    chn = chn_facts(summary)
+    if chn and chn.get("shots"):
+        # 8.1.0: College Hockey News's chart, each attempt under the team
+        # that took it (a blocked one too)
+        for shot in chn["shots"]:
+            mine = counts.get(shot.get("side"))
+            kind = shot.get("kind")
+            if mine is None:
+                continue
+            if kind in ("goal", "shot"):
+                mine["sog"] += 1
+                mine["goals"] += kind == "goal"
+            elif kind in ("wide", "pipe"):
+                mine["missed"] += 1
+            elif kind == "blocked":
+                mine["blocked"] += 1
+        return counts
     found = False
     for play in hockey_shot_plays(summary):
         kind = clean(dig(play, "type", "text", default="")).lower()
@@ -40234,6 +42389,14 @@ def goal_focus(play, summary, event):
     """The goal as a mark for rink_lines: turned like hockey_shots turns
     them, ringed."""
     side = side_of(event, dig(play, "team", "id"))
+    chn = chn_facts(summary)
+    if chn and side:
+        # 8.1.0: College Hockey News's chart gives a goal's period, not its
+        # time: ringed where it is the team's only goal in the period
+        period = _int(dig(play, "period", "number"))
+        found = [shot for shot in chn.get("shots") or [] if shot.get("goal")
+                 and shot.get("side") == side and shot.get("period") == period]
+        return dict(found[0], focus=True) if len(found) == 1 else None
     x, y = dig(play, "coordinate", "x"), dig(play, "coordinate", "y")
     if not side or not isinstance(x, (int, float)) or not isinstance(y, (int, float)) \
             or abs(x) > 100 or abs(y) > 43:
@@ -43717,7 +45880,9 @@ def bball_win_prob_lines(summary, event, league, width, rows=6):
             key = (py // 4, x // 2)
             cells[key] = cells.get(key, 0) | BRAILLE_BITS[py % 4][x % 2]
         previous = y
-    lines = [heading("Win probability").add("  ESPN's, play by play", "muted")]
+    lines = [heading("Win probability").add(
+        "  sportst's model, minute by minute" if winprob_own(summary) else
+        "  ESPN's, play by play", "muted")]
     middle = (px_h // 2) // 4
     for row in range(rows):
         if row == 0:
@@ -43754,7 +45919,8 @@ def bball_win_prob_lines(summary, event, league, width, rows=6):
     plays = {str(p.get("id")): p for p in game_plays(summary)}
     swing, turn, base = 0.0, None, probs[0]["homeWinPercentage"]
     for entry in probs[1:]:
-        play = plays.get(str(entry.get("playId")))
+        # 8.1.0: sportst's own chart (MLS, college hockey) names no plays
+        play = plays.get(str(entry["playId"])) if entry.get("playId") is not None else None
         if play is None or BBALL_QUIET.search(clean(play.get("text") or "")):
             continue        # a substitution or a timeout swings nothing itself
         change = entry["homeWinPercentage"] - base
@@ -45994,7 +48160,16 @@ INFO_GAME_CENTER = [
                         "abbreviation (38% NYG at the top, 62% IND at the bottom). Where "
                         "the terminal shows pictures (Kitty, Ghostty, WezTerm) the line "
                         "is smooth, over the share of whoever led, shaded in that "
-                        "team's colours from the dashed 50% line"),
+                        "team's colours from the dashed 50% line. MLS and college "
+                        "hockey (8.1.0), where ESPN keeps none: sportst's own model, "
+                        "minute by minute, the title saying so with the chance of a "
+                        "draw (a tie) now - MLS's from the betting line before kickoff "
+                        "(each side's goals to come as the moneylines and the total "
+                        "price them), the score, the minutes left with the added time, "
+                        "and red cards; college hockey's from the two records (a home "
+                        "edge off neutral ice), the score and the time left, with "
+                        "five minutes of three on three before a regular-season tie "
+                        "and sudden death in the postseason. A draw counts half"),
     ("DRIVE CHART", "football: every drive on the field, a row each, the oldest at the "
                     "top - the offense, a bar in its colours from where the drive began "
                     "to where it ended with the yards in it (▶ the away team's way, ◀ "
@@ -46052,19 +48227,42 @@ INFO_GAME_CENTER = [
     ("GOALS, GOALIES", "hockey, under the home team's logo: every goal - period, time, "
                        "team, scorer, PP, SH or EN, the assists where they fit - and "
                        "each goalie's saves; BY PERIOD and THE GAME (shots, the strength, "
-                       "power plays, faceoffs, hits) beside them"),
+                       "power plays, faceoffs, hits) beside them. College hockey "
+                       "(8.1.0): TOP PERFORMERS over the goals - each team's best by "
+                       "game score (the Boxscore's measure) with his line, as many as "
+                       "keep the cards no taller than the rink - the goalies under THE "
+                       "GAME, and its xG, each team's expected goals"),
     ("the rink", "hockey, SHOTS ON GOAL: every shot on goal (•) and goal (●), each team "
                  "shooting at "
                  "its own net (◀ away, ▶ home) - since 7.0.0 a real rink, a picture in "
                  "Kitty and Ghostty, white ice in text; beside it shots, the strength (who is "
                  "on the power play), power plays, faceoffs, hits, the goalies' saves "
                  "and the goals (the AHL's from its own play by play since 6.2.0). "
-                 "Without shot locations (the Olympics) the goals go on a "
-                 "period-by-period timeline instead"),
+                 "College hockey's (8.1.0) from College Hockey News's shot chart once "
+                 "the game is over (it has none while it is played): its spots are "
+                 "drawn on a rink of its own, put on sportst's by the goal and blue "
+                 "lines. Without shot locations (the Olympics, a college game being "
+                 "played) the goals go on a period-by-period timeline instead"),
     ("the timeline", "soccer, THE MATCH (GOALS and CARDS under the home team's logo): "
                      "the match from kick-off to the final whistle, goals (●) "
                      "and cards (▮) above it for the away side and below it for the "
-                     "home side; possession, shots, corners, fouls and the scorers"),
+                     "home side; possession, shots, on target, xG, corners, fouls, "
+                     "saves and offsides, and the scorers"),
+    ("SHOT MAP", "MLS (8.1.0), from ESPN's play by play: the pitch with every shot, the "
+                 "away team shooting at the left goal and the home team at the right "
+                 "(◀ ▶ in the heading, with each side's shots and xG): ∘ off target or "
+                 "blocked, • on target, ● a goal; in Kitty, Ghostty and WezTerm a "
+                 "picture of a real pitch, each shot's size its expected goals (xG, "
+                 "the chance a shot like it goes in) and each goal ringed in white. "
+                 "On a narrower screen the map and the cards on the right, THE MATCH "
+                 "left to the team stats"),
+    ("TOP PERFORMERS (MLS)", "MLS (8.1.0), over the goals and the cards: each team's "
+                             "best by fantasy points (the Boxscore's measure, the "
+                             "Premier League fantasy game's scoring) with his points "
+                             "and his match - goals, assists, saves, shots, xG, a clean "
+                             "sheet, key passes, defensive actions; each side's best in "
+                             "his photo in Kitty, Ghostty or WezTerm. Numbers that "
+                             "change blink five times"),
     ("after the final", "football: the drive chart stays and SCORING SUMMARY takes the "
                         "last drive's place beside the team stats (in the field's place "
                         "when there is no chart); baseball: SCORING PLAYS in the "
@@ -46569,15 +48767,19 @@ DATA_SOURCES = [
       "chky", "mls"}),
     ("site.web.api.espn.com", "ESPN web API",
      "the spare ESPN host; team and player stats, Olympic tournaments, an NHL, NBA, "
-     "college basketball, NFL, college football or MLB player's profile, season and game "
-     "log for his Boxscore card, and every roster player's card on a team's page (who "
+     "college basketball, NFL, college football, MLB or MLS player's profile, season "
+     "and game log for his Boxscore card, and every roster player's card on a team's "
+     "page (who "
      "he is, the latest "
      "note, his numbers now and season by season, his last games, awards, teams)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft", "chky", "mls"}),
     ("sports.core.api.espn.com", "ESPN core API",
      "each game's line from every book ESPN lists, sportsbook championship futures, "
-     "postseason dates, MLS team stats (shots, possession, passing, corners, cards)",
+     "postseason dates, MLS team stats (shots, possession, passing, corners, cards), "
+     "and an MLS match's play by play (8.1.0): every shot's spot and expected goals "
+     "for the shot map, each player's minutes, chances made, tackles and saves for "
+     "the top performers",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "mls"}),
     ("cdn.espn.com", "ESPN CDN", "standings fallback",
@@ -46629,7 +48831,10 @@ DATA_SOURCES = [
      {"cfb", "cbb", "cbase", "csoft", "chky"}),
     (CHN_HOST, "College Hockey News",
      "college hockey's conference standings (with the 3-2-1-0 points ESPN leaves out) "
-     "and the NPI, the ranking the NCAA tournament field is picked by",
+     "and the NPI, the ranking the NCAA tournament field is picked by; a finished "
+     "game's box score (8.1.0) - its shot chart for the rink, each team's expected "
+     "goals and each skater's time on ice - and the teams' rosters and players' "
+     "career pages for the Boxscore's cards",
      {"chky"}),
     ("api.actionnetwork.com", "Action Network",
      "every sportsbook's lines and prices, public betting splits, and the closing "
@@ -47715,7 +49920,46 @@ class App:
                                   fallbacks=fallbacks)
         if result.data:
             prepare_summary(result.data, self.league)
+            if selected and selected["id"] == event_id:
+                self.game_extras(self.league, selected, result.data)
         return result
+
+    def game_extras(self, league, event, summary):
+        """8.1.0: what sportst adds to a game's summary from elsewhere: an MLS
+        match's play by play from ESPN's core API (every shot with its spot
+        and expected goals, each player's minutes, key passes and defending),
+        asked for again each minute while it is played; a finished college
+        hockey game's box score from College Hockey News (its shot chart,
+        expected goals and times on ice). Fetched quietly; until it comes
+        the summary shows what it has."""
+        if not isinstance(summary, dict) or not event or event.get("state") == "pre":
+            return
+        try:
+            if league == "mls":
+                state = event.get("state")
+                key = ("soccerplays", league, event["id"], state)
+                result = self.fetcher.get(
+                    key, Loader("sports.core.api.espn.com", soccer_match_plays, league,
+                                event["id"]),
+                    ttl=60 if state == "in" else 6 * 3600, background=True, retry=120)
+                facts = result.data
+                if facts is None and state == "post":
+                    # just over: the last look while it was played, until
+                    # the whole match's comes
+                    facts = self.fetcher.peek(("soccerplays", league, event["id"], "in"))
+                if facts:
+                    soccer_attach(summary, facts)
+            elif league == "chky" and event.get("state") == "post":
+                # College Hockey News's final box score: its shot chart,
+                # expected goals and times on ice, there once the game is
+                # over; asked for again every ten minutes until it is
+                result = self.fetcher.get(("chnbox", event["id"]),
+                                          Loader(CHN_HOST, chky_chn_box, event),
+                                          ttl=6 * 3600, background=True, retry=600)
+                if result.data:
+                    chky_attach(summary, result.data)
+        except Exception:  # noqa: BLE001 - a nicety, never a crash
+            return
 
     def load_standings(self):
         primary, fallbacks = self.api.standings(self.league)
@@ -52698,7 +54942,7 @@ class App:
             snaps = len(football_drive_snaps(football_drive_of(summary, play))) or 1
             card = min(max(6, snaps + 3), max(6, height * 2 // 3), height - 8)
             card = card if card >= 5 else 0
-        elif self.league in ("nhl", "ahl"):
+        elif self.league in ("nhl", "ahl", "chky"):      # 8.1.0: college hockey's chart
             card = self.goal_card_height(panes, height, width, event, summary)
             if not card and self.play_sel.get(event["id"]) is None:
                 # no room for the box at the bottom: the shot map and the game's
@@ -53082,6 +55326,12 @@ class App:
             night = player_night_lines(summary, league, ref, inner_w,
                                        max(11, inner_h // 2) - 1)
         text_rows = max(len(art), inner_h - len(night) - 1) if night else inner_h
+        if sport_of(league) == "soccer" and summary is not None:
+            event = self.current_event()
+            mine = next((p for p in soccer_ranked(summary, event) if p["id"] == ref.get("id")),
+                        None) if event else None
+            if mine:
+                ref = dict(ref, fantasy=mine["points"])
         lines = player_card_text(ref, profile, league, text_w, text_rows, loading=loading,
                                  error=error if not profile else None)
         self.draw_lines(lines, top + 1, text_x, inner_h, text_w, 0)
@@ -53103,9 +55353,42 @@ class App:
     def box_stars(self, event, summary):
         """The players the Boxscore shows when nobody is picked: hockey's
         three stars; basketball's top three by game score; football's by
-        fantasy points."""
+        fantasy points; soccer's by Premier League fantasy points and
+        college hockey's by game score (8.1.0)."""
+        if self.league == "chky":
+            stars = []
+            at = {ref.get("id"): index for index, ref in enumerate(self._box_refs)}
+            for player in hockey_ranked(summary, event):
+                if player["id"] not in at:
+                    continue
+                place = len(stars) + 1
+                stars.append({"star": place, "ref": at[player["id"]], "name": player["name"],
+                              "jersey": player["jersey"], "team": event[player["side"]],
+                              "pos": player["pos"], "photo": "", "player_id": player["id"],
+                              "line": player["line"],
+                              "label": f"{('1st', '2nd', '3rd')[place - 1]} · game score "
+                                       f"{player['score']:.2f}"})
+                if place == 3:
+                    break
+            return stars
         if sport_of(self.league) == "hockey":
             return self.hockey_extras(event, summary).get("stars") or []
+        if sport_of(self.league) == "soccer":
+            stars = []
+            at = {ref.get("id"): index for index, ref in enumerate(self._box_refs)}
+            for player in soccer_ranked(summary, event):
+                if player["id"] not in at:
+                    continue
+                place = len(stars) + 1
+                stars.append({"star": place, "ref": at[player["id"]], "name": player["name"],
+                              "jersey": player["jersey"], "team": event[player["side"]],
+                              "pos": player["pos"], "photo": player["headshot"],
+                              "player_id": player["id"], "line": soccer_line_text(player),
+                              "label": f"{('1st', '2nd', '3rd')[place - 1]} · "
+                                       f"{player['points']} fantasy pts"})
+                if place == 3:
+                    break
+            return stars
         if sport_of(self.league) in ("football", "baseball"):
             stars = []
             ranked = (football_performers if sport_of(self.league) == "football"
@@ -53147,9 +55430,9 @@ class App:
         his season and his last ten, and a click opens his own card."""
         stars = self.box_stars(event, summary)[:3]
         hoops = sport_of(self.league) == "basketball"
-        title = "Top performers · by game score" if hoops else (
-            "Top performers · by fantasy points" if sport_of(self.league) == "football"
-            else "Three stars")
+        title = "Top performers · by game score" if hoops or self.league == "chky" else (
+            "Top performers · by fantasy points" if sport_of(self.league) in
+            ("football", "soccer") else "Three stars")
         self.draw_box(top, 0, height, width, title if stars else "Players", "accent")
         inner_w, inner_h = width - 4, height - 2
         hint = f"j / k pick a player for {their(self.league)} photo, profile, season and " \
@@ -53211,7 +55494,7 @@ class App:
                 if games:
                     last = list(reversed(games[:10]))
                     key = (profile.get("spark") or ("PTS",))[0] if \
-                        profile.get("sport") == "football" else \
+                        profile.get("sport") in ("football", "soccer") else \
                         ("SV%" if profile.get("goalie") else "PTS")
                     bars = spark([_number(str(g["stats"].get(key) or "").replace(",", ""))
                                   for g in last])
@@ -53278,10 +55561,12 @@ class App:
             profile = self.fetcher.get(*player_profile_source(self.league, ref),
                                        ttl=6 * 3600).data if ref.get("id") else None
             web = {"nhl": "nhl", "nba": "nba", "cbb": "mens-college-basketball",
-                   "nfl": "nfl", "cfb": "college-football",
-                   "mlb": "mlb"}.get(self.league, "nhl")
+                   "nfl": "nfl", "cfb": "college-football", "mlb": "mlb",
+                   "wnba": "wnba", "wcbb": "womens-college-basketball",
+                   "mls": "soccer"}.get(self.league, "nhl")
             url = (profile or {}).get("url") or (
                 AHL_PLAYER_PAGE.format(ref["id"]) if self.league == "ahl" else
+                "" if self.league == "chky" else    # 8.1.0: his College Hockey News page
                 f"https://www.espn.com/{web}/player/_/id/{ref['id']}") if ref.get("id") else ""
             if not url:
                 self.status_message = "No page for this player."
@@ -54957,6 +57242,7 @@ class App:
                                    ttl=10 if live else 300, fallbacks=spare)
         if summary.data:
             prepare_summary(summary.data, league)
+            self.game_extras(league, center["event"], summary.data)
         return center["event"], summary.data
 
     def center_step(self, delta):
