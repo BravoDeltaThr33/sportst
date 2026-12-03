@@ -1,10 +1,10 @@
 # sportst
 
-**A full-screen terminal scoreboard for the NFL, college football, the NBA, the WNBA, men's and women's college basketball, the NHL, the AHL, MLB, Minor League Baseball, NCAA Division I college baseball and softball, and the Winter and Summer Olympics.** It runs on Linux, macOS and Windows, where a ready-made folder also opens it in a window of its own, pictures and all.
+**A full-screen terminal scoreboard for the NFL, college football, the NBA, the WNBA, men's and women's college basketball, the NHL, the AHL, men's college hockey, MLB, Minor League Baseball, NCAA Division I college baseball and softball, Major League Soccer, and the Winter and Summer Olympics.** It runs on Linux, macOS and Windows, where a ready-made folder also opens it in a window of its own, pictures and all.
 
-Scores, scouting reports, box scores, game stats, plays with clips of the scoring plays, standings, every team's season stats, team pages, playoff brackets with championship odds, betting lines with sportst's own value picks, and favorites. It all comes from free, public sources: ESPN's public APIs, the NHL's and MLB's own APIs, the AHL's HockeyTech feed, NCAA.com, Action Network, Kalshi and Wikipedia. No account, no sign-up, no API key.
+Scores, scouting reports, box scores, game stats, plays with clips of the scoring plays, standings, every team's season stats, team pages, playoff brackets with championship odds, betting lines with sportst's own value picks, and favorites. It all comes from free, public sources: ESPN's public APIs, the NHL's and MLB's own APIs, the AHL's HockeyTech feed, NCAA.com, College Hockey News, Action Network, Kalshi and Wikipedia. No account, no sign-up, no API key.
 
-It opens on an Overview of your favorite teams and every league's games today. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. A BottomLine ticker and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the title, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
+It opens on an Overview: a card for each of your favorite teams with a game near, then every league's games today. A rail down the left holds the screens, the leagues with how many games each has on, and the day's scores (the live wire while the league on screen has a game on); the older boxed layout is a setting away. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. A BottomLine ticker and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the wordmark, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
 
 One Python file with no dependencies: the standard library only. Free and open source under the MIT License. sportst is an independent hobby project, not affiliated with or endorsed by ESPN, any league, team or network, or any of its data sources; their names and logos belong to their owners (section 23).
 
@@ -41,7 +41,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Overview | Scoreboard | Game Center (Z): basketball |
 | --- | --- | --- |
-| ![The Overview tab: your teams' latest results and next games, and today's games across every sport](screenshots/01-overview.png) | ![The NFL Scoreboard beside a game's closing line](screenshots/02-scoreboard.png) | ![The Game Center: a finished NBA game with each team's shots and the win probability](screenshots/03-game-center-basketball.png) |
+| ![The Overview tab: your teams' latest results and next games, and today's games across every sport](screenshots/01-overview.png) | ![The NFL Scoreboard beside a game's betting line, how it moved since it opened, and the night's TV schedule](screenshots/02-scoreboard.png) | ![The Game Center: a live NBA game with the clock, each team's shots, the win probability and the last plays](screenshots/03-game-center-basketball.png) |
 
 | Game Center (Z): hockey | A team's page | Standings |
 | --- | --- | --- |
@@ -95,8 +95,8 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 ## 1. What it does
 
-- **Fourteen leagues:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, and the Winter and Summer Olympics (section 3).
-- **Your teams first.** The Overview shows each favorite's latest result and next game (or the game it is playing now) under a retro SPORTS TERMINAL title, with every league's games today underneath: live now, coming up, final.
+- **Sixteen leagues:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, men's college hockey, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, Major League Soccer, and the Winter and Summer Olympics (section 3).
+- **Your teams first.** The Overview opens on a card for each favorite with a game within three weeks: the game it is playing now or its next one, and its latest result; when more of them have one than fit across, the cards take turns. Under them, every league's games today: live now, coming up, final.
 - **Every game.** Live scores and clocks, line scores, box scores with a card for any player, team stats as two-colour bars, leaders, win probability, and a Plays screen: drives and scoring plays in football, goals and every shot on the rink in hockey, pitch by pitch with the strike zone in baseball, a to-scale shot chart in basketball. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
 - **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows and a leader's new numbers blink. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
@@ -105,7 +105,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded against their closing lines, and Ask Kim ($) for the week's three best bets.
 - **Game day:** a BottomLine ticker of every league's scores, a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
-- **The look:** every team in its colours, team badges like a 1980s TV score bug, meters like an old stereo's LED level meter, four retro broadcast colour schemes, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
+- **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, four retro broadcast colour schemes beside the Clubhouse's, meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
 - **Settings** change every option while the app runs and show how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
 
 ## 2. Install
@@ -193,7 +193,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 7.6.0
+sportst --version               # sportst 8.0.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -224,7 +224,7 @@ Each user still gets their own settings and favorites.
 
 ### On macOS
 
-Everything above works as written in Terminal, iTerm2, Kitty or Ghostty; zsh is the default shell, so step 4 is the zsh lines. Python 3 comes with Apple's command line tools (`xcode-select --install`) or from Homebrew (`brew install python`). For the pictures and the CRT glass use Kitty (`brew install --cask kitty`) or Ghostty (`brew install --cask ghostty`), where sportst looks exactly as it does on Linux. Apple's own Python brings a curses too old to tell the mouse wheel's two directions apart, so with it sportst uses its own screen code (Settings → About sportst → System says "sportst's own curses"); a Homebrew Python uses curses as on Linux. Clips: `brew install mpv`.
+Everything above works as written in Terminal, iTerm2, Kitty or Ghostty; zsh is the default shell, so step 4 is the zsh lines. Python 3 comes with Apple's command line tools (`xcode-select --install`) or from Homebrew (`brew install python`). For the pictures and the CRT glass use Kitty (`brew install --cask kitty`) or Ghostty (`brew install --cask ghostty`), where sportst looks exactly as it does on Linux. Apple's own Python brings a curses too old to tell the mouse wheel's two directions apart, so with it sportst uses its own screen code (Settings → About sportst → System says "sportst's own curses"); a Homebrew Python uses curses as on Linux. Settings → Display → Terminal font finds the installed fonts through fontconfig's fc-list, which macOS does not have (`brew install fontconfig` adds it); without it the row says so, and the terminal's own settings change the font. Clips: `brew install mpv`.
 
 ### On Windows
 
@@ -232,7 +232,7 @@ Either sportst's own window, ready to run, or the sportst file in Windows Termin
 
 **sportst's own window** is a folder that needs nothing installed. Its sportst.exe opens sportst in a window of its own that looks as it does in Kitty on Linux, pictures, rounded chips and CRT glass included: inside, it is WezTerm (a terminal) set up for sportst, with its own copy of Python. It needs 64-bit Windows 10 (version 1809 or newer) or Windows 11.
 
-1. On this repository's GitHub page, click Releases, and under the newest release's Assets download sportst-windows-7.4.0.zip (about 54 MB).
+1. On this repository's GitHub page, click Releases, and under the newest release's Assets download sportst-windows-8.0.0.zip (about 54 MB).
 2. Right-click the zip, Extract All..., Extract.
 3. Open the sportst-windows folder and double-click sportst.exe. The first time, Windows may say it protected your PC, because the program is new and not signed: click More info, then Run anyway.
 
@@ -246,7 +246,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 7.6.0
+py sportst --version            # sportst 8.0.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -261,7 +261,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 7.5.1 to 7.6.0)
+### Upgrading from an earlier version (for example 7.6.0 to 8.0.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -284,12 +284,12 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 7.6.0
+sportst --version               # sportst 8.0.0
 ```
 
-4. Optional: clear the cache. Nothing in 7.6.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.0.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
-Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. To go back, install the old file the same way; older versions ignore the settings they do not understand.
+Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
 ### Uninstalling
 
@@ -305,11 +305,11 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | --- | --- |
 | `~/.config/sportst/config.json` | settings and favorite teams |
 | `~/.cache/sportst/lines.json` | betting-line history |
-| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png), and college football's trophy photos, conference and bowl logos (corner-*.png) |
+| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
 
-If you set XDG_CONFIG_HOME or XDG_CACHE_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
+sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies (section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
 
 ### If something goes wrong
 
@@ -343,10 +343,12 @@ Press L to cycle through them, P to pick one from a menu (section 4), or start i
 | `wcbb` | women's college basketball | day by day, every Division I game |
 | `nhl` | NHL | day by day |
 | `ahl` | AHL | day by day |
+| `chky` | men's college hockey | day by day, every Division I game |
 | `mlb` | MLB | day by day |
 | `milb` | Minor League Baseball | day by day, all four levels |
 | `cbase` | college baseball | day by day, NCAA Division I |
 | `csoft` | college softball | day by day, NCAA Division I |
+| `mls` | Major League Soccer | day by day |
 | `owg` | Winter Olympics | a whole Games at once; E picks the sport |
 | `osg` | Summer Olympics | a whole Games at once; E picks the sport |
 
@@ -357,13 +359,18 @@ Football opens in week mode (W puts it into day mode for a single day's slate); 
 - **Minor League Baseball** as MLB, from MLB's own Stats API: every game at Triple-A, Double-A, High-A and Single-A, pitch by pitch with each pitch's speed, kind and spot (and, where a park tracks them, its spin and the ball off the bat), box scores, standings by league and division, every team's season numbers (the scouting report ranks a team within its own league), rosters, schedules, players' numbers and each level's playoffs. Seven-inning doubleheader games are drawn as seven. Favorites are picked by league (International, Pacific Coast, Eastern, Southern, Texas ...), then team.
 - **College softball** as college baseball: every Division I game ESPN lists with its rankings, conferences, team stats from NCAA.com, seven innings, schedules, rosters and the Women's College World Series. ESPN keeps a box score only for the games it covers, so many softball games have a score and no box (sportst says so).
 
+Two more have screens of their own:
+
+- **Men's college hockey** draws on three sources. ESPN has the games, scores, TV and the USCHO Top 20; NCAA.com the box scores (skaters and goalies), the scoring with its assists, every penalty, shots by period and every team's season numbers, laid out as the NHL's are; and College Hockey News each conference's table as the conference keeps it: conference games, points (3 for a win in regulation, 2 in overtime or a shootout, 1 for a loss after regulation), point %, regulation and overtime wins and losses, then the overall record and goals. A record is wins-losses-ties (a game level after overtime is a tie, whatever a shootout said). Until the NCAA tournament starts in March, the Playoffs tab has the poll and the 16-team field if the season ended today, from the NPI (the ranking the committee uses), each conference's leader in with its automatic bid. No sportsbook in sportst's sources posts college hockey lines, so its Betting tab has sportst's projection with Kalshi's price where Kalshi lists the game, and no picks.
+- **MLS**, sportst's soccer: results as FT, FT-Pens and so on, records as wins-draws-losses, each team's starters and substitutes, possession, shots, corners, cards and the rest, the match events minute by minute (90'+5' in stoppage time) with ESPN's highlights, the table by conference in MLS's order, team numbers a game, and the MLS Cup Playoffs bracket (Round One's best of three on one line, a shootout's score beside the game). A soccer game has three results, so its lines come in three: a price on each team and on the draw, from ESPN's sportsbook line and Kalshi, and sportst reads a game as two goal counts set by the market.
+
 The Olympics open on the Games under way or starting within six weeks, or else the most recent one: Milano Cortina 2026 for the winter, Paris 2024 for the summer until LA 2028. h and l step to the previous or next Games; T comes back.
 
 ## 4. The league picker
 
-P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA, `4` WNBA, `5` CBB (men's, Division I), `6` WCBB (women's, Division I), `7` NHL, `8` AHL, `9` MLB, `0` MiLB, `a` CBASE (Division I), `d` CSOFT (Division I), `f` Winter Olympics (Milano Cortina 2026), `h` Summer Olympics (Paris 2024).
+P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA, `4` WNBA, `5` CBB (men's, Division I), `6` WCBB (women's, Division I), `7` NHL, `8` AHL, `i` CHKY (men's, Division I), `9` MLB, `0` MiLB, `a` CBASE (Division I), `d` CSOFT (Division I), `m` MLS, `f` Winter Olympics (Milano Cortina 2026), `h` Summer Olympics (Paris 2024).
 
-The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same fourteen in order. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings.
+The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same sixteen in order. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings.
 
 ## 5. The Olympics
 
@@ -400,17 +407,25 @@ Nations show as their IOC code in their own colour (USA, CAN, NOR); medal places
 
 The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings. Section 16 has every key, and I on any screen explains it.
 
+### The Clubhouse layout
+
+sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them), the screens with their keys, the leagues with how many games each has on now, and under them the BottomLine's scores a league to a page, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
+
+Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a strip** of keys along the top, and the BottomLine and the wire go back along the foot. Settings → Display → Layout → Classic gives the boxed layout of 7.x instead: the tab bar in a box across the top, every panel outlined, the BottomLine and the wire along the foot. It changes at once, and I on any screen explains the layout in front of you.
+
 ### Overview (H - where sportst opens)
 
-Under a retro SPORTS TERMINAL title, a row per favorite team, grouped by league: its latest result on the left and its next game on the right (the opponent with its college ranking, the day and start time in your time zone, the TV network; TBA when the time is not announced), or LIVE with the score and clock while it plays. Only teams with a game within three weeks either side of today are listed (the Favorites tab has them all), and Olympic nations stay on the Olympic tabs.
+A card for each favorite team, side by side, as many as fit: the league and the team with its logo (or its badge), then the game it is playing now (● LIVE and the score) or its next one (NEXT at LAR, when, the TV), then its latest result (LAST W 27-20 and the date). Only teams with a game within three weeks either side of today get a card (the Favorites tab has them all), and Olympic nations stay on the Olympic tabs. When more of them have a game near than fit across, the cards take turns, the next page every 8 seconds and the first ones again to fill the last page; dots under them show which page is up, and a click on one brings it. Moving among the cards holds the page for 30 seconds. Settings → Game day → Cycle your teams sets how often (5 to 30 seconds), or off.
 
 j / k pick a team and h / l its result or its next game. Enter opens a result's Game Stats, or a next game's Scouting report (Game Stats once it is live), switching to that league and day; B opens the latest result's Game Stats from either side, and Z the Game Center.
 
-Underneath, **Today across every sport** lists every league's games today (not the Olympics) under LIVE NOW, COMING UP and FINAL, your teams first, a line a game: the league, the time or clock, the teams with their rankings, the score and the network. College shows the ranked teams' games and yours. Enter opens a live game in the Game Center, a game to come in Scouting and a final in Game Stats.
+Under the cards, **Today across every sport** lists every league's games today (not the Olympics) under LIVE NOW, COMING UP and FINAL, your teams first, a line a game: the league, the time or clock, the teams with their rankings, the score and the network, with the picked game beside the list as the Scoreboard shows it. College shows the ranked teams' games and yours. Enter opens a live game in the Game Center, a game to come in Scouting and a final in Game Stats.
+
+In the Classic layout the Overview is 7.x's: under a retro SPORTS TERMINAL title, a row per favorite team, grouped by league, its latest result on the left and its next game on the right (the opponent with its college ranking, the day and start time in your time zone, the TV network; TBA when the time is not announced), or LIVE with the score and clock while it plays; Today across every sport under it in three columns when the screen is wide, h / l jumping a column.
 
 ### Scoreboard (1)
 
-The day's games on the left (● marks one being played) and the picked game's detail on the right: the line score, the last play, the line and, once it has started, the recap's headline and each team's leaders; in baseball the count, outs and runners while live and the probable pitchers before. A final shows the winner's logo. In college football the detail's top right corner shows what the game is played for, before, during and after it: a rivalry's trophy with its name (a photo where a free one exists, otherwise a drawn trophy), a conference title game's logo over CHAMPIONSHIP lettered in the conference's colours, or the bowl's logo. Without pictures it is a drawn trophy, the conference's badge, or the bowl's name; Team logos off hides it. o shows only the games being played (a click on the ● LIVE ONLY chip too) and stays on as you change league or day; c filters to a conference or division (section 8); enter opens Scouting before a game and the Boxscore after. Hockey and basketball list the night's top scorers under the games.
+The day's games on the left (● marks one being played) and the picked game's detail on the right: the line score, the last play, the line and, once it has started, the recap's headline and each team's leaders; in baseball the count, outs and runners while live and the probable pitchers before. A final shows the winner's logo. In college football the detail's top right corner shows what the game is played for, before, during and after it: a rivalry's trophy with its name (drawn, or your own photo of it: section 14), a conference title game's logo over CHAMPIONSHIP lettered in the conference's colours, or the bowl's logo. Men's and women's college basketball, college hockey and college baseball show their rivalries' trophies there the same way (Braggin' Rights, the Beanpot, the Governor's Cup ...; I lists the league's). Without pictures it is a drawn trophy, the conference's badge, or the bowl's name; Team logos off hides it. o shows only the games being played (a click on the ● LIVE ONLY chip too) and stays on as you change league or day; c filters to a conference or division (section 8); enter opens Scouting before a game and the Boxscore after. Hockey and basketball list the night's top scorers under the games.
 
 Under them, the **Television Schedule** lays the evening out like a cable box's guide: a row a game, half hours across the top, each game a cell over its slot with LIVE and the score or FINAL, and under it where to watch: the national broadcasts, each team's local channel, then Canada's (from the NHL's own listing); the AHL streams on FloHockey. The picked game is gold, the ones on now amber and the finals grey; a click on a row picks its game.
 
@@ -441,6 +456,7 @@ The game's comparison card in titled boxes packed to fit: at 190x48 all of it; o
 | Basketball | points by quarter (by half in college); the four factors (Dean Oliver's shooting, turnovers, offensive rebounding and free throws, as facing meters); how the points came; bench and depth; more leaders; the top performers; a lead tracker; win probability with the play that swung it most; the officials; the season series |
 | Hockey | goals and shots by period; shot attempts and each team's share; how the goals came; shot types; where the shots came from; special-teams time; penalties; the three stars; goaltending by strength; coaches, scratches and officials; the season series |
 | Baseball | runs by inning with R, H, E and runners left on; each starter and bullpen at the plate and on the mound; pitch by pitch; the pitch mix; balls in play; situational hitting; how the runs scored; the top performers; win probability by half-inning; the umpires; the playoff or season series |
+| Soccer (MLS) | possession, shots and shots on target, corners, saves, fouls, cards, offsides, passing, crosses, tackles and clearances; each side's goalkeeper |
 
 ### Plays (5)
 
@@ -450,6 +466,7 @@ A line for the score, status, venue, crowd and weather, then two panes of titled
 - **Hockey:** the goals with strength and assists, the three stars, shots by period, penalties and officials; the **shot map** (every shot on goal on the rink) beside the **game flow** (each team's running count of shot attempts, the goals marked; shots on goal in the AHL). j / k pick a goal for its card: where it came from on the rink, when, what it did to the score, the scorer (with his photo and his goals this season), the assists, the shot's type, distance and strength, and the goalie it beat.
 - **Baseball:** the pitch-by-pitch screen (section 10), the scoring plays, the biggest swings and win probability.
 - **Basketball:** the shot chart (section 11), the game's flow and its biggest runs; s shows the scoring plays.
+- **Soccer (MLS):** the match events in order, goals with the assist and the score after it, cards and substitutions, each at its minute (90'+5' in stoppage time).
 
 In Kitty and Ghostty the rink, court, diamond, strike zone, game flow and win probability are pictures (section 14).
 
@@ -513,7 +530,7 @@ These have sections of their own: the Stats tab in section 8, the bracket and th
 
 On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key) and Command line. Enter, space or a second click opens a title's card.
 
-A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
+A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
 ### The Game Center (Z, on any game)
 
@@ -537,11 +554,11 @@ j / k (or h / l, the arrows, the wheel) step through the day's other games; ente
 
 ### The BottomLine
 
-A sports channel's ticker on the row above the bottom line: one league at a time, a new page every five seconds, your teams first under ★ YOUR TEAMS. A game reads away team first: `KC 24 BUF 21 2:13 4th`, `MSU 10 9 UCLA 28 F` (9 is UCLA's ranking) or `HOU ATL 7:30p`. A click on a game opens it. Settings → Game day → BottomLine ticker: auto (terminals 30 rows or taller; the default), on or off.
+In the Clubhouse layout the BottomLine is on the rail: one league a page, a new page every few seconds, your teams' games at the top of their league's with a ★. In the Classic layout, and when the rail folds into the strip, it is a sports channel's ticker on the row above the bottom line: one league at a time, a new page every five seconds, your teams first under ★ YOUR TEAMS. A game reads away team first: `KC 24 BUF 21 2:13 4th`, `MSU 10 9 UCLA 28 F` (9 is UCLA's ranking) or `HOU ATL 7:30p`. A click on a game opens it. Settings → Game day → BottomLine ticker: auto (terminals 30 rows or taller; the default), on or off.
 
 ### The live wire (every league)
 
-While the league on screen has a game on, and for five minutes after, a crawl runs right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time:
+While the league on screen has a game on, and for five minutes after, the wire takes the rail's lower part under THE WIRE, an item to a few lines, newest first. In the Classic layout, or with the rail folded, it is a crawl right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time:
 
 ```
  NHL LIVE   GOAL  COL  N. MacKinnon (12), power-play goal, from C. Makar  puts them ahead   COL 2  CBJ 1  12:34 2nd  ◆
@@ -612,11 +629,13 @@ The Stats tab (7) puts every team in the league on one screen, a row a team and 
 | MLB | runs, AVG, OBP, SLG, OPS, home runs, steals and strikeouts per game; ERA, runs allowed, WHIP, K/9, BB/9, HR/9 and opponent average; fielding % and errors |
 | College baseball | runs per game, AVG, OBP, SLG, home runs per game, ERA, WHIP and fielding % for every Division I team (NCAA.com) |
 | College softball | batting average, ERA, fielding % and runs per game (NCAA.com) |
+| College hockey | goals for and against, power play and penalty kill, faceoffs, short-handed goals and penalty minutes, for every Division I team (NCAA.com) |
+| MLS | points, goal difference, goals for and against, shots and shots on target, possession, pass completion, corners, clean sheets, fouls and yellow cards, a game (ESPN; the playoff games count too) |
 | Olympics | win %, margin, goals or points for and against |
 
 ### Top 25 and conferences
 
-On the Scoreboard, Standings, Stats and Betting tabs, c lists the league's conferences and divisions: college conferences (with their divisions); the NFL's AFC, NFC and eight divisions; the NBA's, NHL's and MLB's conferences or leagues and divisions; the AHL's four divisions. Pick SEC and the Scoreboard shows only games with an SEC team, the Stats tab only SEC teams; All teams clears it. The top-right corner shows the choice ("· SEC").
+On the Scoreboard, Standings, Stats and Betting tabs, c lists the league's conferences and divisions: college conferences (with their divisions); the NFL's AFC, NFC and eight divisions; the NBA's, NHL's and MLB's conferences or leagues and divisions; the AHL's four divisions; MLS's two conferences. Pick SEC and the Scoreboard shows only games with an SEC team, the Stats tab only SEC teams; All teams clears it. The top-right corner shows the choice ("· SEC").
 
 In college football, basketball and baseball the **Top 25** is a conference of its own, first on the c list and first after All teams for [ ]: the ranked teams (the AP poll; the D1Baseball.com Top 25 in baseball), their games on the Scoreboard and Betting tab, their rows on the Stats tab, and one table in the poll's order on Standings.
 
@@ -692,7 +711,7 @@ The week is football's current week, or today and the next six days elsewhere. B
 
 ### Coverage
 
-The NFL, college football (FBS), the NBA, the WNBA, men's and women's college basketball, the NHL and MLB get every book, the public numbers and Kalshi. College baseball gets ESPN's single line where it has one. The AHL has no betting feed, so it gets sportst's projection only. Minor League Baseball and college softball have no lines, and Ask Kim covers only the leagues that do. Lines usually appear a few days before a game; early-season college basketball and far-off games may have none yet.
+The NFL, college football (FBS), the NBA, the WNBA, men's and women's college basketball, the NHL and MLB get every book, the public numbers and Kalshi. College baseball gets ESPN's single line where it has one. MLS gets ESPN's line (a price on each team and the draw, the half-goal spread and the total) and Kalshi's three prices. The AHL has no betting feed, so it gets sportst's projection only, and men's college hockey gets sportst's projection with Kalshi's price where Kalshi lists the game, and no picks. Minor League Baseball and college softball have no lines, and Ask Kim covers only the leagues that do. Lines usually appear a few days before a game; early-season college basketball and far-off games may have none yet.
 
 ### Please bet responsibly
 
@@ -762,7 +781,9 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 | College basketball, men's and women's | the NCAA tournament from the round of 64, region by region in seed order (the First Four is left out so the bracket lines up) |
 | NHL | the NHL's own published bracket, with its seeds |
 | AHL | HockeyTech's Calder Cup bracket with series wins: the first round best of three, the division rounds best of five, the last two best of seven |
+| College hockey | the NCAA tournament once it starts in March: four regionals of four teams, then the Frozen Four |
 | MLB | MLB's postseason schedule, folded back into series |
+| MLS | the MLS Cup Playoffs by conference: the wild card game, Round One's best of three on one line, the conference semifinals and finals, then MLS Cup; a game settled on penalties shows the shootout's score |
 | Minor League | MLB's Stats API, a bracket a level: Triple-A first (its two league championship series and the one-game Triple-A final), then each league's division and championship series, each champion with a ♛ |
 | College baseball | the Men's College World Series as its two four-team double-elimination brackets, each game wired to the next, the championship final beside them |
 | College softball | the Women's College World Series stage by stage (its brackets cross over, so the games are not wired) |
@@ -772,11 +793,11 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 
 Beside the bracket (below it under 150 columns), every team's chance of winning the title: Kalshi's championship market (the middle of the bid and the ask) blended with DraftKings' futures as ESPN carries them (the bookmaker's margin taken out), the field scaled to 100%. A strip draws the whole field to scale in the teams' colours; below it the top 25 each get a meter with the market's price (mkt) and the book's odds, and teams that are out drop off. Prices refresh every 10 minutes (the book every 30).
 
-The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's and women's college basketball's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel.
+The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's and MLS's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel.
 
 ### The playoff picture
 
-From a new season's first games until its postseason, the tab shows who would be in if the season ended today, conference by conference by seed (division by division in the AHL), with the record (and points in hockey), the streak and a dashed line at the cut; the NBA adds a second line for the play-in (seeds 7 to 10). In college football and basketball the picture is the polls: the Playoff Committee's (the AP's until it is out) with the playoff field ruled off, beside the AP Top 25 and the coaches' poll, each rank with its move since the last poll. Before there are seeds, college football shows the AP Top 25 with the line after the twelfth team.
+From a new season's first games until its postseason, the tab shows who would be in if the season ended today, conference by conference by seed (division by division in the AHL), with the record (and points in hockey), the streak and a dashed line at the cut; the NBA adds a second line for the play-in (seeds 7 to 10). In college football and basketball the picture is the polls: the Playoff Committee's (the AP's until it is out) with the playoff field ruled off, beside the AP Top 25 and the coaches' poll, each rank with its move since the last poll. Before there are seeds, college football shows the AP Top 25 with the line after the twelfth team. Men's college hockey shows the USCHO poll, then the 16-team field today's NPI would pick, each conference's leader in with its automatic bid, in four regionals (1 v 16, 8 v 9 ...): a picture, not a bracketology, since the committee also moves teams for host sites and to keep conference rivals apart.
 
 ### If the playoffs started today (NFL, MLB, NHL, AHL, NBA)
 
@@ -792,7 +813,7 @@ During the season the picture is followed by the bracket today's standings would
 
 ## 13. Betting lines and upset watch
 
-Every game carries its line: the spread (the run line in baseball, the puck line in hockey), the over/under and both moneylines, with the opening number beside the current one and an arrow when it has moved. In football the spread says who the favourite is; in hockey and baseball the spread is fixed at 1.5, so the moneyline decides it.
+Every game carries its line: the spread (the run line in baseball, the puck line in hockey), the over/under and both moneylines, with the opening number beside the current one and an arrow when it has moved. In football the spread says who the favourite is; in hockey and baseball the spread is fixed at 1.5, so the moneyline decides it. A soccer game has a third price, the draw's, and its half-goal spread is the same three results put another way (-0.5 is a win, +0.5 a win or a draw).
 
 **Upset watch:** when a real favourite is losing, tied late or barely ahead late, its game is tinted orange on the scoreboard and listed in the footer, and U jumps to the next one. A real favourite has a spread of at least 3 points or a moneyline of -150 or shorter (both adjustable, section 17); a three-run lead counts as safe in baseball, two goals in hockey and eight points in football.
 
@@ -829,13 +850,14 @@ With `"team_logos": "drawn"` the logo is ESPN's own artwork (the AHL's from its 
 
 ### College baseball logos
 
-ESPN numbers college baseball teams apart from its other college sports, so sportst takes their logos from ESPN's baseball data. Programs with a baseball mark of their own, the one on their caps, show it instead of the school's logo (Arkansas, LSU, Mississippi State, South Carolina, Clemson, Florida State, Arizona State, Kansas State, Fresno State, Ole Miss): the marks their Wikipedia articles use, fetched once from Wikimedia Commons, the school's logo standing in until one arrives. Every other team shows the school's own mark from ESPN.
+ESPN numbers college baseball teams apart from its other college sports, so sportst takes their logos from ESPN's baseball data. The 26 programs whose caps carry a mark of their own show it instead of the school's logo: nine from ESPN, where the school's second logo is the caps' mark (Florida's F, Texas's T, Iowa's I, Army, Louisiana, Illinois State, Campbell, Penn and Rider), and seventeen as their Wikipedia articles show them, from Wikimedia's thumbnail host (Arkansas's A, LSU, Mississippi State, South Carolina, Clemson, Florida State, Arizona State, Kansas State, Ole Miss, Fresno State, Miami, San José State, Old Dominion, Florida Atlantic, New Mexico, Pepperdine and Wichita State). Each is fetched once and kept with the other logos; until it arrives, or while Wikimedia is busy, the school's logo stands in. Every other team shows the school's own mark from ESPN.
 
 ### Real pictures in Kitty, Ghostty and WezTerm
 
 Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it finds itself in one. WezTerm needs its Kitty graphics on (`config.enable_kitty_graphics = true` in its wezterm.lua; sportst's own window on Windows has them on). Wherever this README says Kitty and Ghostty, WezTerm counts too. Pictures replace the text art for:
 
-- **the title:** SPORTS TERMINAL in chrome in your scheme's colours, redrawn when the scheme changes;
+- **the wordmark:** sportst. over its two racing stripes at the top of the rail, drawn at the terminal's own cell size (in the Classic layout, the Overview's SPORTS TERMINAL title in chrome in your scheme's colours);
+- **the trophies** in a college rivalry game's corner on the Scoreboard (football, basketball, hockey and baseball), from your own photos (below);
 - **logos:** big beside the Game Center's score, under a final and on a team's page; small beside every team down the lists;
 - **the Game Center's bulbs and football,** drawn by sportst at the terminal's own pixel size;
 - **players' photos** and **Kim's** original 8-bit portrait;
@@ -856,11 +878,12 @@ The System card (Settings → About sportst) says what it found, in its Pictures
 
 ### Meters
 
-Every meter (the pace ladders, Hot and cold, championship and title odds, the four factors, conference strength, the CRT effects card) is a row of lit segments in the team's colour (green and red for good and bad), the rest of the scale left empty. Settings → Display → Meters, or the CRT effects card's Meters row, picks one look for them all:
+Every meter (the pace ladders, Hot and cold, championship and title odds, the four factors, conference strength, the CRT effects card) is lit in the team's colour (green and red for good and bad) along its scale. Settings → Display → Meters, or the CRT effects card's Meters row, picks one look for them all:
 
 | Look | `meter_style` | |
 | --- | --- | --- |
-| LED segments | `led` | an old stereo's level meter: a tall lit segment, a dark gap, the next (the default) |
+| hairlines | `hairline` | a heavy lit line over a fine grey one, the Clubhouse's (the default) |
+| LED segments | `led` | an old stereo's level meter: a tall lit segment, a dark gap, the next |
 | LED dots | `dots` | a row of small square lamps |
 | bricks | `bricks` | blocks with a sliver of gap after and above each, stacking like bricks |
 | raised blocks | `raised` | blocks with a darker right edge and foot, as though lit from the top left |
@@ -871,14 +894,15 @@ The segments are the sextant logos' characters (Symbols for Legacy Computing); w
 
 ### Colour schemes
 
-The app's own colours (titles, headings, borders, the cursor bar, the tab bar, the Overview's title) come from one of four schemes in the spirit of a network's sports graphics from the 1970s to the 90s; team colours are drawn on top.
+The app's own colours (titles, headings, borders, the cursor bar, the tab bar, the Overview's title) come from the Clubhouse scheme or one of four in the spirit of a network's sports graphics from the 1970s to the 90s; team colours are drawn on top.
 
 | Scheme | `color_scheme` | |
 | --- | --- | --- |
 | Retro ESPN | `espn` | flagship red titles and cursor bar, ticker-gold headings and active tab, cream text, on black; red borders, the boxes inside them in gold |
 | Retro ABC Sports | `abc` | bright yellow headings and cursor bar, white titles, royal-blue borders (the boxes inside them in yellow), on deep blue |
 | Retro CBS Sports | `cbs` | royal-blue titles and cursor bar, silver headings and active tab, white text, on blue-black; royal-blue borders, the boxes inside them in silver |
-| Retro NBC Sports | `nbc` | gold headings, orange titles, peacock-teal borders and active tab (the boxes inside them in peacock purple), a purple cursor bar, on ink (#0A0A10); the default |
+| Retro NBC Sports | `nbc` | gold headings, orange titles, peacock-teal borders and active tab (the boxes inside them in peacock purple), a purple cursor bar, on ink (#0A0A10) |
+| Clubhouse | `clubhouse` | cream text and mint labels on near-black ink (#0B0D11), red for what is live, gold for your teams, grey hairlines; the default |
 
 Settings → Display → Colour scheme steps through them with h / l, repainting as you go. The schemes are colour palettes only; sportst is not affiliated with any network.
 
@@ -970,13 +994,17 @@ Ghostty   font-family = "IBM 3270"      in ~/.config/ghostty/config (ctrl+shift+
 
 **Speed and battery.** The glass keeps the terminal redrawing about ten times a second: nothing to a graphics card, but a laptop's battery may notice, and in a terminal drawn without one (a virtual machine) it is the heavy part. Grain, Flicker and the Hum bar at 0 leave nothing moving on its own, and Settings → Display → Pictures → text art takes the glass (and the real logos) away and keeps the rest. The typewriter and update flash draw a little more while they run, and the POST screen adds about two seconds to the start. CRT mode needs colour, so `--no-color` turns it off. In config.json: `crt`, `crt_phosphor`, `crt_font` and `crt_levels` (section 17).
 
+### Your own trophy photos
+
+A college rivalry's trophy is drawn in its game's corner on the Scoreboard (a cup, a bell, a hat ...): college football's, and men's and women's basketball's, hockey's and baseball's (Braggin' Rights, the Beanpot, the Governor's Cup ...; I on the Scoreboard lists the league's). sportst ships no photos of them, since they belong to the schools and papers that took them, but it shows your own in a terminal that shows pictures: put a photo in `~/.local/share/sportst/trophies/` named after the trophy, as a JPEG (baseline, not progressive) or a PNG, and the corner cuts it to the trophy, makes a white background see-through and keeps the result in the cache. The I pop-up on a rivalry game names its trophy's file, for example `golden-boot.jpg` for LSU and Arkansas. A changed or replaced photo shows at once; take it away and the drawn trophy comes back.
+
 ### Everything else
 
 Orange marks upset watch in every scheme. The app paints a solid background (each scheme brings its own) unless you have chosen yours: `"background": "terminal"` gives your terminal's own back, and any hex works too.
 
 ## 15. Favorites
 
-Press 0 (in any league), or tab across to Favorites. The top of the screen lists what you have picked in all fourteen leagues, and below it is the team list for the league you are editing (L switches). The list is grouped by conference (a pro league's conference, a college's own conference, the AHL's division; Minor League teams by their league, International to Florida State): your teams first and always open, then each conference as a heading with how many teams it has and how many you starred (★ 2), shut until you open it, so the list is a screen of headings rather than hundreds of teams. College teams in no conference (in football, everyone outside the top division) sit under Other teams. A search (/) opens every conference it finds teams in. Section 16 has the keys.
+Press 0 (in any league), or tab across to Favorites. The top of the screen lists what you have picked in all sixteen leagues, and below it is the team list for the league you are editing (L switches). The list is grouped by conference (a pro league's conference, a college's own conference, the AHL's division; Minor League teams by their league, International to Florida State): your teams first and always open, then each conference as a heading with how many teams it has and how many you starred (★ 2), shut until you open it, so the list is a screen of headings rather than hundreds of teams. College teams in no conference (in football, everyone outside the top division) sit under Other teams. A search (/) opens every conference it finds teams in. Section 16 has the keys.
 
 Starred teams float to the top of every list, in the order you added them: your games lead the scoreboard marked with a star, your team is starred in the box score and the bracket, and the division holding a favorite is drawn first in the standings. Rows inside a division keep their real order, because that order is the standing.
 
@@ -1016,7 +1044,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 | Key | Does |
 | --- | --- |
 | `P` | the league picker (section 4) |
-| `L` | the next league: NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, AHL, MLB, MiLB, CBASE, CSOFT, the Olympics |
+| `L` | the next league: NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, AHL, CHKY, MLB, MiLB, CBASE, CSOFT, MLS, the Olympics |
 | `E` | the Olympic sport picker (in the Winter or Summer Olympics) |
 
 ### In a picker
@@ -1027,7 +1055,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 | PgDn PgUp | ten at a time |
 | Home End, `g` `G` | the top / the bottom |
 | enter, space | pick |
-| `1` ... `9`, `0`, `a` `d` `f` `h` | the league picker: that league at once |
+| `1` ... `9`, `0`, `a` `d` `f` `h` `i` `m` | the league picker: that league at once |
 | `/` | filter; backspace edits the filter |
 | esc | clear the filter, then close (the key that opened the picker, P, E, c, s or B, closes it too) |
 | ctrl-u | at any prompt (D, /, a setting): clear the line |
@@ -1053,8 +1081,8 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 
 | Key | Does |
 | --- | --- |
-| `j` `k` | pick a favorite team, then on down into Today |
-| `h` `l`, ← → | its latest result / its next game (in Today: the next column) |
+| `j` `k` | pick a favorite team's card, then on down into Today |
+| `h` `l`, ← → | its latest result / its next game (Classic layout, in Today: the next column) |
 | enter, space | a result: its Game Stats; a next game: its Scouting report (Game Stats once live); in Today: a live game's Game Center, a game to come's Scouting report, a final's Game Stats |
 | `Z` | the picked game in the Game Center |
 | `B` | the latest result's Game Stats, from either side |
@@ -1259,7 +1287,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 | Action | Does |
 | --- | --- |
-| click | a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; M roster on a team's page: open the roster, and a player in it: his card; an item on the BottomLine or the live wire: open its game; outside a menu, a card or the calendar: close it |
+| click | a screen, league, game or wire item on the rail or the strip: open it; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; M roster on a team's page: open the roster, and a player in it: his card; an item on the BottomLine or the live wire: open its game; outside a menu, a card or the calendar: close it |
 | click again, double-click | open what is picked, as enter would |
 | wheel | move through the list, or scroll the pane under the pointer |
 | shift-drag | select text while the mouse is on |
@@ -1283,22 +1311,23 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, mlb, milb, cbase, csoft, owg, osg |
+| `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, owg, osg |
 | `refresh_seconds` | `30` | the poll interval; live games poll twice as often (every 10 to 60 seconds) |
 | `auto_refresh` | `true` | poll in the background, or only on R |
 | `rounded_borders` | `true` | curved or square box corners |
 | `cfb_group` | `80` | ESPN's college football group: 80 FBS, 81 FCS, 8 SEC, 4 Big 12 |
 | `favorites` | | the per-league lists (one per league, milb, wnba, wcbb and csoft too), managed on the Favorites tab |
 | `olympic_events` | `{}` | the sport each Olympics opens on, saved when you pick one with E |
-| `color_scheme` | `nbc` | espn, abc, cbs or nbc (section 14) |
+| `layout` | `clubhouse` | clubhouse (the rail, labels and hairlines) or classic (the tab bar and boxes) |
+| `color_scheme` | `clubhouse` | clubhouse, espn, abc, cbs or nbc (section 14) |
 | `team_colors` | `true` | false turns team colouring off |
 | `color_floor` | `0.62` | the legibility floor for dark team colours |
 | `team_color_overrides` | `{}` | pin any team to any hex, per league |
-| `background` | `#0A0A10` | the app background (ink); terminal shows your own through |
+| `background` | `#0B0D11` | the app background (the Clubhouse's ink); terminal shows your own through |
 | `court_lines` | `braille` | braille or dots, for the shot chart's court lines |
 | `team_logos` | `badges` | badges, drawn (the logo, in blocks) or off; off also hides a college football game's corner on the Scoreboard |
 | `logo_art` | `blocks` | how a drawn logo is built: blocks (sextants), octants, quadrants, halfblocks or ascii; off hides every logo and badge. The meters follow it |
-| `meter_style` | `led` | how every meter is drawn: led, dots, bricks, raised, solid or shade |
+| `meter_style` | `hairline` | how every meter is drawn: hairline, led, dots, bricks, raised, solid or shade |
 | `pictures` | `auto` | real pictures in a terminal that shows them: auto (Kitty, Ghostty, WezTerm), images or text |
 | `crt` | `true` | CRT mode, an old phosphor screen; false turns it off |
 | `crt_phosphor` | `colour` | green, amber, white or colour |
@@ -1330,6 +1359,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `live_wire` | `true` | the crawl over the BottomLine while games are on; false hides it |
 | `score_alerts` | `true` | your teams' starts, scores and finals on the bottom line |
 | `score_bell` | `false` | ring the terminal bell with each score alert |
+| `card_cycle_seconds` | `8` | how often your teams' cards on the Overview turn to the next page when they do not all fit: 5, 8, 12, 20 or 30, or 0 for never |
 | `score_flash` | `true` | flash a banner in the team's colours over the BottomLine for three seconds when one of your teams scores (basketball: a three) |
 | `mouse` | `true` | clicks and the wheel; false leaves the mouse to the terminal |
 
@@ -1342,7 +1372,7 @@ Environment variables:
 | `SPORTST_PICTURES=images` | real pictures where `pictures` is auto, for a terminal that shows Kitty's pictures but cannot be asked (Windows); `text` keeps them off. Settings → Pictures still wins. sportst's own window on Windows sets it. |
 | `SPORTST_CELL_FILE=path` | a file holding a character cell's size in pixels ("9 20"), read again whenever it changes, for a terminal that cannot report it (Windows); the pictures and the glass are drawn to it. sportst's own window on Windows sets it. |
 | `SPORTST_CURSES=vt` or `curses` | `vt` uses sportst's own screen code anywhere; `curses` makes it use the system's curses where it would not (Apple's own Python) |
-| `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` | where the config and the cache go, in place of ~/.config and ~/.cache |
+| `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` | where the config and the cache go, and where your trophy photos are read from, in place of ~/.config, ~/.cache and ~/.local/share |
 
 ## 18. Command line
 
@@ -1350,7 +1380,7 @@ Every view also prints as plain text, in full colour when the output is a termin
 
 | Option | Does |
 | --- | --- |
-| `-L`, `--league LEAGUE` | the league: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, mlb, milb, cbase, csoft, owg, osg |
+| `-L`, `--league LEAGUE` | the league: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, owg, osg |
 | `-E`, `--event SPORT` | an Olympic sport (hockey-m, alpine-skiing, athletics, basketball-w ...); `-E` alone finds its Games |
 | `--games YEAR` | which Olympic Games, e.g. 2024 or 2026 |
 | `--list-events` | list the Olympic sports of `-L owg` or `-L osg` with their `-E` names |
@@ -1407,7 +1437,7 @@ An `-E` name or a `--games` year that is not on file stops with a list of the on
 - **Kitty or Ghostty shows text art instead of pictures.** The Pictures row of the System card (Settings → About sportst) says why. Inside tmux or screen the terminal never hears sportst's question, so run sportst outside them. If Pictures is set to text art, set it back to auto.
 - **WezTerm shows the logos and the title in text.** Add `config.enable_kitty_graphics = true` to ~/.wezterm.lua (or ~/.config/wezterm/wezterm.lua) and start sportst again; the System card then says "real images (wezterm answered)". sportst's own window on Windows has it on already.
 - **Empty boxes, stray marks or a blank square where a logo or Kim should be.** Pictures is set to real images in a terminal without Kitty-style images: set it to auto or text art, or `"pictures": "text"`.
-- **A college baseball team shows the wrong school's logo, or its school logo instead of its baseball mark.** 6.0.0 could give a team another school's logo; 6.1.0 and later fetch them all again, so updating is the whole fix (deleting `~/.cache/sportst/logos/cbase-*.png` is safe). The baseball marks come from Wikimedia Commons; until it answers, the school's logo stands in. If a mark never arrives, check that upload.wikimedia.org is reachable.
+- **A college baseball team shows the wrong school's logo, or its school logo instead of its baseball mark.** 6.0.0 could give a team another school's logo; 6.1.0 and later fetch them all again, so updating is the whole fix (deleting `~/.cache/sportst/logos/cbase-*.png` is safe). Most baseball marks come from Wikimedia's thumbnail host; while it is busy the school's logo stands in and the mark is asked for again next time. If a mark never arrives, check that thumb.wikimedia.org is reachable.
 - **The game's highlights open in the browser, or the card says it could not play them.** The card needs mpv or ffmpeg (and yt-dlp for the NFL's YouTube video); the System card's Highlights line says how they play here. "no sound: ffmpeg could not reach the sound server" means ffmpeg found no PulseAudio, PipeWire or ALSA. In tmux or screen the card draws in half blocks. ESPN posts highlights soon after the final, and not for every game.
 - **The font did not change after picking one on the CRT effects card.** h / l only choose it: press enter. In Kitty that switches at once, unless Kitty was started with a font of its own (`kitty -o font_family=...`, or another `--config` file). "Not installed here" means the font is missing; for Terminus in Kitty, install the TrueType copy. Elsewhere enter copies the line: paste it into the terminal's config and reload it.
 - **CRT mode: the glass sits a little off the text, or the terminal feels sluggish.** ctrl-l reads the cell size again. On slow or software-only graphics, set Grain, Flicker and the Hum bar to 0, or Pictures to text art (the glass goes, the rest of CRT mode stays), or turn CRT effect off. Outside Kitty, Ghostty and WezTerm there is no glass, only the text effects.
@@ -1440,12 +1470,12 @@ Every source is free and public: no key, no account.
 
 | Source | Host | Supplies |
 | --- | --- | --- |
-| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, MLB, CBASE and CSOFT; each team's schedule; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news |
+| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT and MLS; each team's schedule; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news |
 | ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards |
 | ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, and the dates of college baseball's championship rounds |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
-| ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, and college football's conference logos for a title game's corner on the Scoreboard |
+| ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, and the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...) |
 | MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings, schedules, rosters, team and player numbers, and each level's postseason |
 | MLB's images | img.mlbstatic.com | Minor League team logos |
 | The NHL's web API | api-web.nhle.com | the playoff bracket; every goal's clip; each game's three stars, coaches, scratches and officials; Canada's TV channels; and the live wire's goals, clock, power plays, empty nets, fights and majors |
@@ -1453,11 +1483,13 @@ Every source is free and public: no key, no account.
 | The NHL's images | assets.nhle.com | the three stars' headshots |
 | HockeyTech | lscluster.hockeytech.com | everything for the AHL: scores, the clock, box scores, play by play with every shot's spot, standings, stats, rosters, player profiles and photos, game previews, schedules and the Calder Cup bracket; the league's own open stats service, with the public key theahl.com uses (section 21) |
 | LeagueStat | assets.leaguestat.com | AHL team logos |
-| NCAA.com, via ncaa-api | ncaa-api.henrygd.me | college baseball's team stats for all of Division I and the D1Baseball.com Top 25, and college softball's team stats; a free, open-source service that reads NCAA.com's public stats pages and asks clients to stay under five requests a second, which sportst does |
+| NCAA.com, via ncaa-api | ncaa-api.henrygd.me | college baseball's team stats for all of Division I and the D1Baseball.com Top 25, college softball's team stats, and men's college hockey's box scores, play by play and team stats; a free, open-source service that reads NCAA.com's public stats pages and asks clients to stay under five requests a second, which sportst does |
+| College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field |
 | Action Network | api.actionnetwork.com | every game's spread, total and moneyline at FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers and Bovada, the consensus (the closing line the Betting tab grades finals against), the opening line, and the public's share of bets and money, for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL and MLB. It is the public JSON the Action Network website loads, not a documented API, so it could change without notice; the Betting tab then falls back to ESPN's line. `"betting_sources": false` turns it off. |
 | Kalshi | api.elections.kalshi.com | prediction-market prices for game winners and each league's champion, from Kalshi's public market-data API |
 | Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables, read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ (the IOC's own live results feed is licensed to broadcasters only) |
-| Wikimedia Commons | upload.wikimedia.org | the marks of the college baseball programs that wear their own (section 14), and college football's rivalry trophies (free photos) and bowl logos for a game's corner on the Scoreboard; each fetched once and cached with the other logos |
+| Wikimedia Commons | upload.wikimedia.org | college football's bowl logos for a game's corner on the Scoreboard, each fetched once and cached with the other logos |
+| Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; each fetched once and cached with the other logos |
 | YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights |
 
 **Clips and highlights.** sportst reads only the lists: ESPN's game summaries, MLB's content lists (statsapi.mlb.com/api/v1/game/.../content), the NHL's goal clips (which open in the NHL's video player, players.brightcove.net, in your browser) and YouTube's feeds. The video itself is fetched by your media player straight from ESPN's or MLB's video servers (yt-dlp finds YouTube's), or shown by your browser, only when you play it; sportst never downloads or saves a clip. A highlight frame drawn as a picture reaches the terminal through a temporary file that the terminal reads and deletes at once (over ssh, through the terminal line instead).
