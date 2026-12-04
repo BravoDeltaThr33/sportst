@@ -778,6 +778,9 @@ DEFAULT_CONFIG = {
     # inspector on every screen) or the classic one (the tab bar on top,
     # boxes, the BottomLine and the live wire at the foot)
     "layout": "clubhouse",
+    # 8.3.0: the rail's League list: "season" (the leagues in season, any
+    # with a game today and the one on screen) or "all"; P lists every one
+    "rail_leagues": "season",
     "color_scheme": "clubhouse",
     "refresh_seconds": 30,
     "auto_refresh": True,
@@ -1819,6 +1822,78 @@ def resolve_league(name):
     if name in ("owg", "osg"):
         return olympic_default(name)
     return name if name in LEAGUES and not LEAGUES[name].get("virtual") else None
+
+
+# 8.3.0: when each league is in season, for the rail's League list (the
+# picker, P, lists every league all year): (first day, last day) as (month,
+# day), the preseason and the playoffs in, a few days either side. A span
+# that ends before it starts runs over the new year; a league with two spans
+# is in season in either.
+LEAGUE_SEASONS = {
+    "nfl": [((8, 1), (2, 16))],         # the preseason to the Super Bowl
+    "cfb": [((8, 20), (1, 31))],        # week 0 to the title game
+    "nba": [((10, 1), (6, 30))],        # the preseason to the Finals
+    "wnba": [((5, 1), (10, 31))],
+    "cbb": [((11, 1), (4, 10))],        # opening night to the Final Four
+    "wcbb": [((11, 1), (4, 10))],
+    "nhl": [((9, 20), (6, 30))],        # the preseason to the Stanley Cup Final
+    "ahl": [((10, 1), (6, 30))],        # to the Calder Cup Finals
+    "chky": [((10, 1), (4, 20))],       # to the Frozen Four
+    "mlb": [((2, 20), (11, 10))],       # spring training to the World Series
+    "milb": [((3, 25), (9, 30))],
+    "cbase": [((2, 10), (6, 30))],      # opening day to the College World Series
+    "csoft": [((2, 1), (6, 15))],       # to the Women's College World Series
+    "mls": [((2, 10), (12, 15))],       # to MLS Cup in December
+    "nwsl": [((3, 1), (11, 30))],
+    "epl": [((8, 1), (5, 31))],
+    "f1": [((2, 15), (12, 15))],        # winter testing to Abu Dhabi
+    "nascar": [((1, 25), (11, 20))],    # the Clash to the championship race
+    "pga": [((1, 10), (12, 20))],       # the first event to December's own
+    "tennis": [((12, 26), (11, 30))],   # the new season's first week to the Davis Cup
+}
+# a league that changes its calendar: from that year on, these spans instead
+LEAGUE_SEASONS_FROM = {
+    # MLS (its own announcement): a sprint season from February to May 2027,
+    # then summer to spring from July, with no games from mid-December into
+    # February
+    "mls": [(2027, [((2, 1), (5, 31)), ((7, 1), (12, 20))])],
+}
+
+
+def season_spans(league, year):
+    """A league's LEAGUE_SEASONS spans, or the newer calendar's in a year
+    LEAGUE_SEASONS_FROM gives one for (8.3.0)."""
+    spans = LEAGUE_SEASONS.get(league, [])
+    for since, later in LEAGUE_SEASONS_FROM.get(league, []):
+        if year >= since:
+            spans = later
+    return spans
+
+
+def in_season(league, today=None):
+    """Whether a league is in season on a day (8.3.0, the rail's League
+    list): inside one of its spans (LEAGUE_SEASONS); the Olympics from a
+    week before a Games opens to two days after it closes. A league with no
+    spans on file is always in season."""
+    today = today or Date.today()
+    fam = family(league)
+    if fam in OLYMPIC_GAMES:
+        for games in OLYMPIC_GAMES[fam]:
+            start = Date.fromisoformat(games["start"]) - timedelta(days=7)
+            end = Date.fromisoformat(games["end"]) + timedelta(days=2)
+            if start <= today <= end:
+                return True
+        return False
+    if fam not in LEAGUE_SEASONS:
+        return True
+    day = (today.month, today.day)
+    for first, last in season_spans(fam, today.year):
+        if first <= last:
+            if first <= day <= last:
+                return True
+        elif day >= first or day <= last:       # over the new year
+            return True
+    return False
 
 
 BASE_TABS = ["Overview", "Scoreboard", "Scouting", "Boxscore", "Game Stats", "Plays", "Standings",
@@ -31004,8 +31079,11 @@ def info_clubhouse(app):
         ("the rail", "Down the left at 120 columns and wider: the sportst. wordmark "
                      "with its racing stripes (a picture where the terminal shows them, "
                      "else text), the screens (a click opens one, Z "
-                     "Game Center among them), the leagues with how many games each has "
-                     "on now (a click switches), then the BottomLine's pages, a league to a "
+                     "Game Center among them), the leagues in season with how many games "
+                     "each has on now (a click switches; a league with a game today and the "
+                     "one on screen show too, the picker, P, lists every league, and "
+                     "Settings, Display, Rail leagues can show them all), then the "
+                     "BottomLine's pages, a league to a "
                      "page with your teams' games starred at the top of theirs, or the "
                      "live wire while the league on screen has a game on (and five "
                      "minutes after). Your teams themselves are "
@@ -32073,13 +32151,14 @@ HELP_TEXT = [
     ("two panes", "each scrolls on its own: j / k, J / K, PgDn, home / end scroll the "
                   "lit one; the wheel scrolls the one under the pointer and lights it"),
     ("the rail", "Clubhouse layout: a click opens a screen, a league, a BottomLine "
-                 "game or a wire item"),
+                 "game or a wire item. Its leagues are those in season (P has them all; "
+                 "Settings, Display, Rail leagues)"),
     ("the strip", "Clubhouse layout under 120 columns: the rail folds into keys along "
                   "the top; a click opens that screen"),
     ("the bottom line", "keys that do not fit take turns, a few seconds each (›2/3)"),
     ("", ""),
     ("Leagues", ""),
-    ("P", "league picker: jump straight to any league"),
+    ("P", "league picker: jump straight to any league, in season or not"),
     ("L", "cycle NFL → CFB → NBA → WNBA → CBB → WCBB → NHL → AHL → CHKY → MLB → MiLB → "
           "CBASE → CSOFT → MLS → NWSL → EPL → F1 → NASCAR → PGA → Tennis → Olympics"),
     ("E", "Olympic sport picker (in the Winter or Summer Olympics)"),
@@ -51520,13 +51599,22 @@ SETTING_GROUPS = [
         {"key": "layout", "label": "Layout", "kind": "choice",
          "choices": lambda: [(k, LAYOUTS[k]) for k in LAYOUT_ORDER],
          "help": "How the screen is laid out. Clubhouse: a rail down the left with the "
-                 "screens, the leagues (how many games are on in each) and the "
+                 "screens, the leagues in season (how many games are on in each; Rail "
+                 "leagues) and the "
                  "BottomLine's pages or the live wire; a "
                  "header across the top; each panel's title as a label in capitals "
                  "instead of a box; a hairline between a list and what is picked in it. "
                  "Narrower than 120 columns the rail folds into a strip of keys along "
                  "the top. Classic: the tab bar in a box across the top, every panel "
                  "outlined, the BottomLine and the wire along the foot."},
+        {"key": "rail_leagues", "label": "Rail leagues", "kind": "choice",
+         "choices": [("season", "in season"), ("all", "every league")],
+         "help": "Which leagues the Clubhouse rail lists under LEAGUE. in season: each "
+                 "from its preseason to a few days after its final (the NFL from August "
+                 "to the Super Bowl, the Premier League from August to May), and any "
+                 "league with a game today and the one on screen. every league: all of "
+                 "them, all year. The league picker (P) and L reach every league either "
+                 "way."},
         {"key": "color_scheme", "label": "Colour scheme", "kind": "choice",
          "choices": lambda: [(k, SCHEMES[k]["label"]) for k in SCHEME_ORDER],
          "help": "The app's own colours: Clubhouse (cream and mint on near-black ink, "
@@ -54839,14 +54927,19 @@ class App:
                 self.rail_item(y, 1, inner, key, name, chosen, index)
                 y += 1
             y += 1
-        # the leagues, two a row, with their games on now
+        # the leagues, two a row, with their games on now: those in season
+        # (8.3.0; the picker, P, lists them all)
+        shown = self.rail_leagues()
         self.put(y, 1, "LEAGUE", self.palette("raillabel"))
+        if len(shown) < len(LEAGUE_ORDER):
+            note = "in season"
+            self.put(y, inner - 2 - len(note), note, self.palette("muted"))
         self.put(y, inner, "P", self.palette("railkey"))
         y += 1
         counts = self.live_counts()
         half = (inner + 1) // 2
         here = family(self.league)
-        for n, league in enumerate(LEAGUE_ORDER):
+        for n, league in enumerate(shown):
             col, row = n % 2, n // 2
             x = 1 + col * half
             key = PICKER_KEYS.get(league, " ")
@@ -54864,12 +54957,25 @@ class App:
                          self.palette("livered") if not chosen else self.palette("railsel"))
             self.rail_hot(y + row, x, x + half - 1,
                           lambda lg=league: self.rail_league(lg))
-        y += (len(LEAGUE_ORDER) + 1) // 2 + 1
+        y += (len(shown) + 1) // 2 + 1
         # the live wire, or the BottomLine (8.0.0: no YOUR TEAMS section
         # above it and no YOUR TEAMS page in it; your teams are the Overview's
         # cards, and their games are starred in their league's page)
         if height - y >= 3:
             self.rail_news(y, height, inner)
+
+    def rail_leagues(self):
+        """The leagues the rail lists under LEAGUE (8.3.0): those in season
+        (in_season), any with a game on today's slate and the one on screen,
+        in LEAGUE_ORDER; every league when Settings, Display, Rail leagues
+        says so. The picker (P) and L reach every league either way."""
+        if str(self.config.get("rail_leagues") or "season").lower() == "all":
+            return list(LEAGUE_ORDER)
+        today = Date.today()
+        here = family(self.league)
+        playing = {league for league, (_, events) in list(self._slate.items()) if events}
+        return [league for league in LEAGUE_ORDER
+                if league == here or league in playing or in_season(league, today)]
 
     def rail_wordmark(self):
         """The rail's wordmark as a picture two rows tall (8.0.0;
