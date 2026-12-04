@@ -755,7 +755,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.1.0"
+VERSION = "8.2.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -6767,10 +6767,12 @@ def png_decode(blob):
 # A trophy's photo is your own, from TROPHY_DIR (8.0.0): the pack's are
 # baseline JPEGs, as Wikimedia's thumbnails and most schools' copies are.
 # This reads those (Huffman-coded, 8-bit, grey or YCbCr, any
-# sampling, restart markers) and nothing fancier: a progressive or
-# arithmetic-coded file comes back as None and the picture falls back to
-# text. The pixels go out again as a PNG (png_encode), which is what the
-# terminal and the logo cache take.
+# sampling, restart markers) and, since 8.2.0, progressive ones too -
+# College Hockey News's players' photos are - scan by scan, the
+# coefficients kept until the last; an arithmetic-coded, lossless or
+# 12-bit file comes back as None and the picture falls back to text. The
+# pixels go out again as a PNG (png_encode), which is what the terminal
+# and the logo cache take.
 
 JPEG_MAX_PIXELS = 1_000_000   # bigger is a full-size original: too slow in Python
 # the order of a block's 64 coefficients in the file (JPEG's zigzag)
@@ -6796,10 +6798,12 @@ def _jpeg_basis():
 
 
 def jpeg_decode(blob):
-    """A baseline JPEG - what Wikimedia's thumbnails are - as (width,
-    height, RGBA bytearray), for a trophy's photo (7.6.0); None for one it
-    cannot read (progressive, arithmetic-coded, 12-bit, CMYK) or a damaged
-    one. Pure Python, so meant for thumbnails, off the main thread."""
+    """A baseline JPEG - what Wikimedia's thumbnails are - or (8.2.0) a
+    progressive one - College Hockey News's players' photos - as (width,
+    height, RGBA bytearray), for a trophy's photo (7.6.0) or a player's;
+    None for one it cannot read (arithmetic-coded, lossless, 12-bit, CMYK)
+    or a damaged one. Pure Python, so meant for thumbnails, off the main
+    thread."""
     try:
         return _jpeg_decode(bytes(blob))
     except Exception:  # noqa: BLE001 - a picture that cannot be read is no picture
@@ -6810,6 +6814,7 @@ def _jpeg_decode(data):
     if data[:2] != b"\xff\xd8":
         return None
     quant, huff, frame, restart, adobe = {}, {}, None, 0, None
+    progressive = False
     pos = 2
     while pos < len(data):
         if data[pos] != 0xFF:
@@ -6853,9 +6858,10 @@ def _jpeg_decode(data):
                         code += 1
                     code <<= 1
                 huff[(kind, ident)] = table
-        elif marker in (0xC0, 0xC1):                 # baseline, extended (Huffman)
+        elif marker in (0xC0, 0xC1, 0xC2):           # baseline, extended, progressive
             if body[0] != 8:
                 return None
+            progressive = marker == 0xC2
             height = int.from_bytes(body[1:3], "big")
             width = int.from_bytes(body[3:5], "big")
             if not width or not height or width * height > JPEG_MAX_PIXELS:
@@ -6866,8 +6872,8 @@ def _jpeg_decode(data):
                 comps.append({"id": ident, "h": sampling >> 4, "v": sampling & 15,
                               "q": table})
             frame = (width, height, comps)
-        elif 0xC2 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            return None                              # progressive, lossless, arithmetic
+        elif 0xC3 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return None                              # lossless, arithmetic
         elif marker == 0xDD:
             restart = int.from_bytes(body[:2], "big")
         elif marker == 0xEE and body[:5] == b"Adobe":
@@ -6875,9 +6881,14 @@ def _jpeg_decode(data):
         elif marker == 0xDA:
             if frame is None:
                 return None
-            pos = _jpeg_scan(data, pos, body, frame, quant, huff, restart)
+            if progressive:
+                pos = _jpeg_progressive_scan(data, pos, body, frame, huff, restart)
+            else:
+                pos = _jpeg_scan(data, pos, body, frame, quant, huff, restart)
             if pos is None:
                 return None
+    if frame is not None and progressive and not _jpeg_progressive_planes(frame, quant):
+        return None
     if frame is None or any("planes" not in comp for comp in frame[2]):
         return None
     return _jpeg_pixels(frame, adobe)
@@ -7002,26 +7013,226 @@ def _jpeg_scan(data, pos, header, frame, quant, huff, restart):
                     level = raw if raw >> (bitsize - 1) else raw - (1 << bitsize) + 1
                     coefs.append((zigzag[k], level * q[k]))
                     k += 1
-                # the inverse DCT, coefficient by coefficient (most are zero)
-                if not coefs:
-                    block = [128.0] * 64
-                elif len(coefs) == 1 and coefs[0][0] == 0:
-                    block = [128.0 + coefs[0][1] / 8] * 64
-                else:
-                    block = [128.0] * 64
-                    for index, level in coefs:
-                        shape = basis[index]
-                        block = [b + level * s for b, s in zip(block, shape)]
-                plane, pw = comp["planes"], comp["pw"]
-                x0, y0 = bx * 8, by * 8
-                if x0 >= pw or y0 >= comp["ph"]:
-                    continue
-                for y in range(8):
-                    row = block[y * 8:y * 8 + 8]
-                    start_ = (y0 + y) * pw + x0
-                    plane[start_:start_ + 8] = bytes(
-                        0 if p < 0 else 255 if p > 255 else int(p + 0.5) for p in row)
+                _jpeg_put_block(comp, bx, by, coefs, basis)
     return end
+
+
+def _jpeg_put_block(comp, bx, by, coefs, basis):
+    """One 8 x 8 block's pixels into its component's plane: the inverse DCT
+    of its [(natural index, dequantised level)], coefficient by coefficient
+    (most are zero)."""
+    if not coefs:
+        block = [128.0] * 64
+    elif len(coefs) == 1 and coefs[0][0] == 0:
+        block = [128.0 + coefs[0][1] / 8] * 64
+    else:
+        block = [128.0] * 64
+        for index, level in coefs:
+            shape = basis[index]
+            block = [b + level * s for b, s in zip(block, shape)]
+    plane, pw = comp["planes"], comp["pw"]
+    x0, y0 = bx * 8, by * 8
+    if x0 >= pw or y0 >= comp["ph"]:
+        return
+    for y in range(8):
+        row = block[y * 8:y * 8 + 8]
+        start = (y0 + y) * pw + x0
+        plane[start:start + 8] = bytes(
+            0 if p < 0 else 255 if p > 255 else int(p + 0.5) for p in row)
+
+
+def _jpeg_symbol(table, bits, at):
+    """The Huffman symbol at bit `at` and the bit after it; (None, at) for a
+    code the table does not have."""
+    for size in range(1, 17):
+        symbol = table.get(bits[at:at + size])
+        if symbol is not None:
+            return symbol, at + size
+    return None, at
+
+
+def _jpeg_progressive_scan(data, pos, header, frame, huff, restart):
+    """One scan of a progressive JPEG (8.2.0): its band of coefficients
+    (Ss to Se) for its components, or one more bit of them (successive
+    approximation, Ah / Al), added to each block's 64 (kept in the file's
+    zigzag order until _jpeg_progressive_planes). The DC band may cover
+    several components at once, an AC band one. The end of the scan's coded
+    bytes, or None for a scan it cannot read."""
+    width, height, comps = frame
+    by_id = {c["id"]: c for c in comps}
+    count = header[0]
+    if not count or len(header) < 4 + 2 * count:
+        return None
+    order = []
+    for i in range(count):
+        comp = by_id.get(header[1 + 2 * i])
+        if comp is None:
+            return None
+        order.append((comp, header[2 + 2 * i] >> 4, header[2 + 2 * i] & 15))
+    at = 1 + 2 * count
+    first, last = header[at], header[at + 1]
+    high, low = header[at + 2] >> 4, header[at + 2] & 15
+    if (first == 0 and last != 0) or last > 63 or first > last or \
+            (first and count != 1):
+        return None
+    hmax = max(c["h"] for c in comps)
+    vmax = max(c["v"] for c in comps)
+    mcux = -(-width // (8 * hmax))
+    mcuy = -(-height // (8 * vmax))
+    tables = []
+    for comp, dc_id, ac_id in order:
+        if "coefs" not in comp:
+            comp["bw"] = mcux * comp["h"]
+            comp["coefs"] = [[0] * 64 for _ in range(comp["bw"] * mcuy * comp["v"])]
+        table = huff.get((0, dc_id)) if first == 0 else huff.get((1, ac_id))
+        if table is None and not (first == 0 and high):
+            return None                  # a DC refinement needs no table
+        tables.append(table)
+    if count == 1:
+        comp = order[0][0]
+        blocks_x = -(-(-(-width * comp["h"] // hmax)) // 8)
+        blocks_y = -(-(-(-height * comp["v"] // vmax)) // 8)
+        units = [[(0, bx, by)] for by in range(blocks_y) for bx in range(blocks_x)]
+    else:
+        units = []
+        for my in range(mcuy):
+            for mx in range(mcux):
+                unit = []
+                for number, (comp, _, _) in enumerate(order):
+                    for v in range(comp["v"]):
+                        for h in range(comp["h"]):
+                            unit.append((number, mx * comp["h"] + h, my * comp["v"] + v))
+                units.append(unit)
+    segments, end = _jpeg_segments(data, pos)
+    per = restart or len(units)
+    plus, minus = 1 << low, -1 << low
+    for number, start in enumerate(range(0, len(units), per)):
+        if number >= len(segments):
+            break
+        segment = segments[number]
+        bits = format(int.from_bytes(segment, "big"), f"0{len(segment) * 8}b") \
+            if segment else ""
+        bits += "1" * 32                         # padding past the end
+        at, run = 0, 0
+        pred = [0] * len(order)
+        for unit in units[start:start + per]:
+            for index, bx, by in unit:
+                comp = order[index][0]
+                table = tables[index]
+                block = comp["coefs"][by * comp["bw"] + bx]
+                if first == 0:
+                    if high:                     # one more bit of the DC
+                        if bits[at] == "1":
+                            block[0] |= plus
+                        at += 1
+                        continue
+                    size, at = _jpeg_symbol(table, bits, at)
+                    if size is None:
+                        return None
+                    diff = 0
+                    if size:
+                        raw = int(bits[at:at + size], 2)
+                        at += size
+                        diff = raw if raw >> (size - 1) else raw - (1 << size) + 1
+                    pred[index] += diff
+                    block[0] = pred[index] * plus
+                    continue
+                if not high:                     # the band's first pass
+                    if run:
+                        run -= 1
+                        continue
+                    k = first
+                    while k <= last:
+                        symbol, at = _jpeg_symbol(table, bits, at)
+                        if symbol is None:
+                            return None
+                        zeros, size = symbol >> 4, symbol & 15
+                        if not size:
+                            if zeros < 15:       # the end of this band, and maybe more
+                                run = (1 << zeros) - 1
+                                if zeros:
+                                    run += int(bits[at:at + zeros], 2)
+                                    at += zeros
+                                break
+                            k += 16
+                            continue
+                        k += zeros
+                        if k > 63:
+                            break
+                        raw = int(bits[at:at + size], 2)
+                        at += size
+                        block[k] = (raw if raw >> (size - 1) else raw - (1 << size) + 1) * plus
+                        k += 1
+                    continue
+                # one more bit of the band's coefficients (G.1.2.3)
+                k = first
+                if not run:
+                    while k <= last:
+                        symbol, at = _jpeg_symbol(table, bits, at)
+                        if symbol is None:
+                            return None
+                        zeros, size = symbol >> 4, symbol & 15
+                        value = 0
+                        if size:
+                            value = plus if bits[at] == "1" else minus
+                            at += 1
+                        elif zeros != 15:
+                            run = 1 << zeros
+                            if zeros:
+                                run += int(bits[at:at + zeros], 2)
+                                at += zeros
+                            break
+                        while k <= last:
+                            coef = block[k]
+                            if coef:
+                                if bits[at] == "1" and not coef & plus:
+                                    block[k] = coef + (plus if coef >= 0 else minus)
+                                at += 1
+                            else:
+                                if zeros == 0:
+                                    break
+                                zeros -= 1
+                            k += 1
+                        if value and k <= last:
+                            block[k] = value
+                        k += 1
+                if run:
+                    while k <= last:
+                        coef = block[k]
+                        if coef:
+                            if bits[at] == "1" and not coef & plus:
+                                block[k] = coef + (plus if coef >= 0 else minus)
+                            at += 1
+                        k += 1
+                    run -= 1
+    return end
+
+
+def _jpeg_progressive_planes(frame, quant):
+    """A progressive JPEG's planes from the coefficients its scans left
+    (8.2.0): each block dequantised and turned into pixels as a baseline
+    one is. False when a component never had a scan."""
+    width, height, comps = frame
+    hmax = max(c["h"] for c in comps)
+    vmax = max(c["v"] for c in comps)
+    mcux = -(-width // (8 * hmax))
+    mcuy = -(-height // (8 * vmax))
+    basis = _jpeg_basis()
+    zigzag = JPEG_ZIGZAG
+    for comp in comps:
+        q = quant.get(comp["q"])
+        if "coefs" not in comp or q is None:
+            return False
+        comp["pw"] = mcux * comp["h"] * 8
+        comp["ph"] = mcuy * comp["v"] * 8
+        comp["planes"] = bytearray(comp["pw"] * comp["ph"])
+        bw = comp["bw"]
+        for number, block in enumerate(comp["coefs"]):
+            by, bx = divmod(number, bw)
+            _jpeg_put_block(comp, bx, by, [(zigzag[k], level * q[k])
+                                           for k, level in enumerate(block) if level], basis)
+        comp.pop("coefs")
+    return True
 
 
 def _jpeg_pixels(frame, adobe):
@@ -7079,8 +7290,8 @@ def _jpeg_pixels(frame, adobe):
 
 
 def image_decode(blob):
-    """A PNG or (7.6.0) a baseline JPEG as (width, height, RGBA); None for
-    anything else."""
+    """A PNG or (7.6.0) a JPEG - baseline, or progressive since 8.2.0 - as
+    (width, height, RGBA); None for anything else."""
     if blob and bytes(blob[:2]) == b"\xff\xd8":
         return jpeg_decode(blob)
     return png_decode(blob)
@@ -28756,9 +28967,11 @@ def info_player_card(league):
                "profile, his season and his games come from ESPN's player pages. Enter "
                "makes it bigger (more of his games), W opens his page in your browser, "
                "esc lets go."),
-            ("photo", "his headshot where the terminal shows pictures (Kitty, Ghostty, "
-                      "WezTerm); drawn in blocks when Settings, Team logos is drawn; "
-                      "otherwise his number on a badge in his team's colours"),
+            ("photo", "his photo from MLS's own site, in his club's kit, where the "
+                      "terminal shows pictures (Kitty, Ghostty, WezTerm); ESPN's "
+                      "headshot for a player MLS's site has none of; drawn in blocks "
+                      "when Settings, Team logos is drawn; otherwise his number on a "
+                      "badge in his team's colours"),
             ("Tonight", "his match: MIN minutes, G A, SH shots, ST on target, xG "
                         "expected goals (each of his shots' chance of going in, added "
                         "up), FC fouls committed, FA fouls suffered, YC RC cards - a "
@@ -28792,8 +29005,11 @@ def info_player_card(league):
                "is comes from his team's roster at College Hockey News, his season and "
                "his games from his career page there. Enter makes it bigger (more of "
                "his games), W opens his page in your browser, esc lets go."),
-            ("photo", "his number on a badge in his team's colours (College Hockey "
-                      "News's photos are a kind of JPEG sportst does not draw)"),
+            ("photo", "his photo from his team's roster at College Hockey News where "
+                      "the terminal shows pictures (Kitty, Ghostty, WezTerm); drawn in "
+                      "blocks when Settings, Team logos is drawn; otherwise, or for a "
+                      "player the roster shows no photo of, his number on a badge in "
+                      "his team's colours"),
             ("Tonight", "his line in this game, from NCAA.com's box score: G A PTS, +/-, "
                         "S shots on goal, FO faceoffs won-lost, BS blocked shots, PIM "
                         "and TOI, his time on ice (College Hockey News's). A goalie's: SA "
@@ -28806,10 +29022,12 @@ def info_player_card(league):
                         "percentage), the tallest his best"),
             ("the table", "his games, newest first: date, opponent (@ away, vs home or "
                           "neutral), a goalie's decision, and his line"),
-            ("Top performers", "with nobody picked, the game's top three by game score "
-                               "fill the room the tables leave: each with his line "
-                               "tonight, his season and his last ten; a click opens his "
-                               "card"),
+            ("Three stars", "with nobody picked, the game's three stars fill the room "
+                            "the tables leave: ★ first, ★★ second, ★★★ third, each with "
+                            "his line tonight, his season and his last ten; a click "
+                            "opens his card. No free source names college hockey's own "
+                            "three stars, so they are sportst's pick: the game's top "
+                            "three by game score"),
             ("game score", "Dom Luszczyszyn's one-number hockey box score, as far as a "
                            "college box score goes: 0.75 a goal, 0.7 a first assist and "
                            "0.55 a second, 0.075 a shot on goal, 0.05 a blocked shot, "
@@ -30366,8 +30584,8 @@ def info_trophy(event, league):
     path = trophy_photo_path(key)
     text = (f"yours, {path}" if path else
             f"drawn - save one as {os.path.join(TROPHY_DIR, key + '.jpg')} (a "
-            "baseline JPEG, or a PNG) and it shows instead in a terminal that "
-            "shows pictures")
+            "JPEG or a PNG) and it shows instead in a terminal that shows "
+            "pictures")
     return [("This game's trophy", [("trophy", corner.get("name") or key),
                                     ("photo", text)])]
 
@@ -31570,8 +31788,8 @@ HELP_TEXT = [
               "basket by basket, and his shots; in baseball his playoffs too)"),
     ("enter", "make his card bigger, then smaller again (a click on his row too)"),
     ("W", "open his page (ESPN, theahl.com, College Hockey News) in your browser"),
-    ("esc", "let go of him: the game's three stars (basketball, football, baseball, "
-            "MLS and college hockey: its top three) fill the room again"),
+    ("esc", "let go of him: the game's three stars (basketball, football, baseball "
+            "and MLS: its top three) fill the room again"),
     ("J / K, PgDn", "scroll the box score"),
     ("", ""),
     ("Plays tab: clips", ""),
@@ -38123,6 +38341,9 @@ def soccer_map_lines(shots, event, league, cols, pictures=False):
         [fit_line(Line().add(key, "muted"), cols)]
 
 
+CENTER_FACE_MIN = 40     # TOP PERFORMERS' columns from which its photos show (8.2.0)
+
+
 def soccer_center_performers(summary, event, league, width, count=3, face=None, blink=None):
     """The Game Center's TOP PERFORMERS card for a soccer match (8.1.0): each
     team's best by fantasy points (soccer_performers), a line each - his
@@ -38145,17 +38366,20 @@ def soccer_center_performers(summary, event, league, width, count=3, face=None, 
         if out:
             out.append(blank())
         photo = []
-        top = {"id": mine[0]["id"], "headshot": mine[0]["headshot"]}
-        if face and width >= 56 and top["headshot"]:
+        # 8.2.0: his name, number and club too, for MLS's own photo (photo_for);
+        # and from 40 columns, not 56 (a card no wider than 54 never had one)
+        top = {"id": mine[0]["id"], "headshot": mine[0]["headshot"], "name": mine[0]["name"],
+               "jersey": mine[0].get("jersey") or "", "team": team}
+        if face and width >= CENTER_FACE_MIN:
             try:
                 photo = face(top, 12, len(mine) + 1) or []
             except Exception:  # noqa: BLE001 - a photo is a nicety
                 photo = []
         photo_w = max((len(line.text) for line in photo), default=0)
         room = width - (photo_w + 2 if photo_w else 0)
-        block = [Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
+        block = [fit_line(Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
             league, team, bold=True, fallback="accent")).add(clean(team.get("name") or ""),
-                                                             "dim")]
+                                                             "dim"), room)]
         for index, player in enumerate(mine):
             name = (player["short"] or player["name"])[:name_w]
             line = Line().add(f"{name:<{name_w}} ", "normal")
@@ -38454,10 +38678,12 @@ def hockey_ranked(summary, event):
     return ranked
 
 
-def hockey_center_performers(summary, event, league, width, count=3):
+def hockey_center_performers(summary, event, league, width, count=3, face=None):
     """The Game Center's TOP PERFORMERS card for a college hockey game: each
     team's best by game score, a line each - his name, his score and his
-    line (8.1.0)."""
+    line (8.1.0) - with (8.2.0), where the terminal shows pictures, each
+    team's best in his photo beside them (College Hockey News's), as MLS's
+    card has."""
     ranked = hockey_ranked(summary, event)
     best = {side: [p for p in ranked if p["side"] == side][:count] for side in ("away", "home")}
     shown = best["away"] + best["home"]
@@ -38467,21 +38693,41 @@ def hockey_center_performers(summary, event, league, width, count=3):
     out = []
     for side in ("away", "home"):
         team = event[side]
-        if not best[side]:
+        mine = best[side]
+        if not mine:
             continue
         if out:
             out.append(blank())
-        out.append(Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
+        photo = []
+        if face and width >= CENTER_FACE_MIN:
+            top = {"id": mine[0]["id"], "headshot": "", "name": mine[0]["name"],
+                   "jersey": mine[0]["jersey"], "team": team}
+            try:
+                photo = face(top, 12, len(mine) + 1) or []
+            except Exception:  # noqa: BLE001 - a photo is a nicety
+                photo = []
+        photo_w = max((len(line.text) for line in photo), default=0)
+        room = width - (photo_w + 2 if photo_w else 0)
+        block = [fit_line(Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
             league, team, bold=True, fallback="accent")).add(clean(team.get("name") or ""),
-                                                             "dim"))
-        for player in best[side]:
+                                                             "dim"), room)]
+        for player in mine:
             name = (player["short"] or player["name"])[:name_w]
             line = Line().add(f"{name:<{name_w}} ", "normal")
             line.add(f"{player['score']:5.2f}  ", "bold")
             parts = player["line"].split(" · ")      # whole items, as many as fit
-            while len(parts) > 1 and len(" · ".join(parts)) > width - len(line.text):
+            while len(parts) > 1 and len(" · ".join(parts)) > room - len(line.text):
                 parts.pop()
-            out.append(fit_line(line.add(" · ".join(parts), "dim"), width))
+            block.append(fit_line(line.add(" · ".join(parts), "dim"), room))
+        for row in range(max(len(photo), len(block))):
+            line = Line()
+            if photo_w:
+                line.extend(photo[row] if row < len(photo) else
+                            Line().add(" " * photo_w, "normal"))
+                line.add("  ", "normal")
+            if row < len(block):
+                line.extend(block[row])
+            out.append(line)
     return out
 
 
@@ -38669,33 +38915,87 @@ def chn_day(text):
     return f"{CHN_MONTHS.index(found.group(1).lower()) + 1}/{int(found.group(2))}"
 
 
-def chn_player_profile(team_id, name, jersey="", timeout=15):
-    """A college hockey player's card from College Hockey News (8.1.0): who
-    he is from his team's roster (number, class, position, height, weight,
-    birthday, hometown, NHL draft), then his career page's season so far and
-    this season's games, newest first."""
+CHN_ROSTER_KEEP = 900           # seconds a school's roster page is kept (8.2.0)
+_CHN_ROSTERS = {}               # College Hockey News's school id -> (when, page)
+_CHN_ROSTER_GATES = {}          # school id -> a lock held while its page is fetched
+_CHN_ROSTER_LOCK = threading.Lock()
+
+
+def chn_roster_page(team_id, timeout=15):
+    """A school's roster page at College Hockey News, by ESPN's team id,
+    kept a quarter of an hour (8.2.0): a player's card and the players'
+    photos both read it, and a school's page is fetched by one thread at a
+    time (the others wait and take it), so a Boxscore's three stars, their
+    cards and photos at once, ask for it once."""
     row = CHKY_SCHOOLS.get(str(team_id))
     if not row:
         raise LookupError("not a Division I school")
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", row[3]).strip("-")
-    page = http_text(f"https://{CHN_HOST}/reports/roster/{slug}/{row[2]}", timeout)
-    wanted = norm_name(name)
-    found = None
-    for body in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+    with _CHN_ROSTER_LOCK:
+        gate = _CHN_ROSTER_GATES.setdefault(row[2], threading.Lock())
+    with gate:
+        with _CHN_ROSTER_LOCK:
+            kept = _CHN_ROSTERS.get(row[2])
+        if kept and time.monotonic() - kept[0] < CHN_ROSTER_KEEP:
+            return kept[1]
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", row[3]).strip("-")
+        page = http_text(f"https://{CHN_HOST}/reports/roster/{slug}/{row[2]}", timeout)
+        with _CHN_ROSTER_LOCK:
+            _CHN_ROSTERS[row[2]] = (time.monotonic(), page)
+        return page
+
+
+def chn_roster_players(page):
+    """Each player on a College Hockey News roster page: his career page's
+    path and id, his name, the row's cells (number, class, position, size,
+    birthday, hometown, draft) and (8.2.0) his photo's address, '' where
+    the row has none."""
+    players = []
+    for body in re.findall(r"<tr[^>]*>(.*?)</tr>", page or "", re.S):
         link = re.search(r'<a href="(/players/career/[^"]+/(\d+))">([^<]+)</a>', body)
         if not link:
             continue
         last, _, first = html.unescape(link.group(3)).partition(",")
         cells = [chn_text(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", body, re.S)]
-        full = f"{first.strip()} {last.strip()}".strip()
-        if norm_name(full) == wanted or (jersey and len(cells) > 1 and cells[1] == str(jersey)
-                                        and norm_name(last) in wanted):
-            found = (link.group(1), link.group(2), full, cells)
-            break
+        photo = re.search(r'<img src="(/images/hs/[^"]+\.(?:jpe?g|png))"', body, re.I)
+        players.append({"path": link.group(1), "id": link.group(2),
+                        "full": f"{first.strip()} {last.strip()}".strip(),
+                        "last": last.strip(), "cells": cells,
+                        "photo": f"https://{CHN_HOST}{photo.group(1)}" if photo else ""})
+    return players
+
+
+def chn_team_players(team_id, timeout=15):
+    """chn_roster_players for a school by ESPN's team id (8.2.0: the
+    players' photos for the Game Center, the Boxscore and the Plays tab)."""
+    return chn_roster_players(chn_roster_page(team_id, timeout))
+
+
+def chn_find_player(players, name, jersey=""):
+    """The roster player a box score's name is: the same name, else (8.1.0)
+    the same number and surname; None for neither."""
+    wanted = norm_name(name)
+    if not wanted:
+        return None
+    for player in players or []:
+        if norm_name(player["full"]) == wanted:
+            return player
+    for player in players or []:
+        cells, last = player["cells"], norm_name(player["last"])
+        if jersey and len(cells) > 1 and cells[1] == str(jersey) and last and last in wanted:
+            return player
+    return None
+
+
+def chn_player_profile(team_id, name, jersey="", timeout=15):
+    """A college hockey player's card from College Hockey News (8.1.0): who
+    he is from his team's roster (number, class, position, height, weight,
+    birthday, hometown, NHL draft) and (8.2.0) his photo, then his career
+    page's season so far and this season's games, newest first."""
+    found = chn_find_player(chn_team_players(team_id, timeout), name, jersey)
     if not found:
         raise LookupError(f"{name} is not on College Hockey News's roster")
-    path, ident, full, cells = found
-    cells += [""] * 11
+    path, ident, full = found["path"], found["id"], found["full"]
+    cells = list(found["cells"]) + [""] * 11
     goalie = cells[4].upper().startswith("G")
     born = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", cells[7])      # month/day/year
     born = f"{born.group(3)}-{int(born.group(1)):02d}-{int(born.group(2)):02d}" if born else ""
@@ -38713,7 +39013,7 @@ def chn_player_profile(team_id, name, jersey="", timeout=15):
         "draft": f"{draft.group(1)}: Rd {draft.group(3)} ({draft.group(2)})" if draft
         else cells[10],
         "experience": CHN_YEARS.get(cells[3], cells[3]),
-        "photo": "", "url": f"https://{CHN_HOST}{path}", "season_label": "",
+        "photo": found["photo"], "url": f"https://{CHN_HOST}{path}", "season_label": "",
         "ranks": [], "totals": {}, "games": [],
     }
     try:
@@ -38928,7 +39228,7 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
             performers = []
             for count in (3, 2, 1):
                 performers = hockey_center_performers(summary, event, league, side_w - 4,
-                                                      count)
+                                                      count, face)
                 if len(performers) + 2 + others <= budget:
                     break
             if performers and len(performers) + 2 + others > max(budget, room - 5):
@@ -41216,6 +41516,142 @@ def card_games_table(profile, width, rows):
 
 CARD_SOCCER_GAME = ("G", "A", "SHOT", "SOG", "FC", "FA", "OFF", "YC", "RC")
 CARD_SOCCER_KEEPER = ("SV", "GA", "CS", "FC", "YC", "RC")
+
+
+# -- MLS's own photos of its players (8.2.0) ----------------------------------
+#
+# ESPN has a headshot for fewer than half of MLS's players. MLS's own site
+# has one for nearly all of them, in the club's kit on a clear background:
+# its content API lists a club's players (by the club's Opta id) with each
+# one's picture, which MLS's image server sizes and turns into a PNG on
+# request. A player is found by his name, else by his number and surname;
+# one the API keeps under no club is asked for by the address MLS's site
+# gives his name (/players/hugo-lloris).
+
+MLS_CONTENT = "https://dapi.mlssoccer.com/v2/content/en-us"
+MLS_IMAGES = "images.mlssoccer.com"
+MLS_PHOTO_SIZE = "w_256,f_png"          # 256 pixels wide, a PNG, as ESPN's are fetched
+# ESPN's abbreviation for each club -> its Opta id, as MLS's content API keys them
+MLS_OPTA_CLUBS = {
+    "ATL": "11091", "ATX": "15296", "CLT": "16629", "CHI": "1207", "CIN": "11504",
+    "COL": "436", "CLB": "454", "DAL": "1903", "DC": "1326", "HOU": "1897",
+    "LAFC": "11690", "LA": "1230", "MIA": "14880", "MIN": "6977", "MTL": "1616",
+    "NSH": "15154", "NE": "928", "NYC": "9668", "RBNY": "399", "ORL": "6900",
+    "PHI": "5513", "POR": "1581", "RSL": "1899", "STL": "17012", "SJ": "1131",
+    "SEA": "3500", "SKC": "421", "TOR": "2077", "VAN": "1708", "SD": "21280",
+}
+FOLD_LETTERS = {"ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ß": "ss", "æ": "ae",
+                "œ": "oe", "ı": "i"}
+
+
+def fold_name(text):
+    """A name to compare: no accents, lowercase, punctuation as spaces -
+    'Roman Bürki' is 'roman burki', 'Son Heung-Min' 'son heung min'."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", clean(text or "")).lower()
+    text = "".join(FOLD_LETTERS.get(ch, ch) for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
+
+
+def mls_photo_address(item):
+    """An MLS content item's picture as MLS's image server sends it sized
+    (MLS_PHOTO_SIZE); '' for an item with none."""
+    template = clean(dig(item, "thumbnail", "templateUrl", default="") or "")
+    if "{formatInstructions}" not in template or \
+            urllib.parse.urlsplit(template).hostname != MLS_IMAGES:
+        return ""
+    return template.replace("{formatInstructions}", MLS_PHOTO_SIZE)
+
+
+def mls_player_entry(item):
+    """One player from MLS's content API: his names (folded), surname,
+    number, whether he is an active MLS player and his photo's address."""
+    fields = item.get("fields") or {}
+    names = {fold_name(fields.get(key)) for key in ("fullName", "knownName")}
+    names.add(fold_name(f"{fields.get('firstName') or ''} {fields.get('lastName') or ''}"))
+    names.add(fold_name(item.get("title")))
+    names.discard("")
+    return {"names": names, "last": fold_name(fields.get("lastName")),
+            "jersey": clean(str(fields.get("jerseyNumber") or "")),
+            "active": bool(fields.get("isActiveMLSPlayer")),
+            "photo": mls_photo_address(item)}
+
+
+def mls_club_players(abbr, timeout=15):
+    """A club's players as MLS's own site lists them (8.2.0), by ESPN's
+    abbreviation (MLS_OPTA_CLUBS; a club not there is looked up in MLS's
+    list of clubs): [mls_player_entry], former players among them."""
+    abbr = clean(abbr or "").upper()
+    club = MLS_OPTA_CLUBS.get(abbr)
+    if not club:
+        data = http_json(f"{MLS_CONTENT}/clubs?$limit=100", timeout)
+        for item in data.get("items") or []:
+            fields = (item or {}).get("fields") or {}
+            if fields.get("inMLSCompetition") and \
+                    clean(fields.get("abbreviation") or "").upper() == abbr:
+                club = clean(str(fields.get("optaId") or ""))
+                break
+    if not club:
+        raise LookupError(f"{abbr or 'that club'} is not on MLS's list of clubs")
+    data = http_json(f"{MLS_CONTENT}/players?fields.clubOptaId={club}&$limit=100", timeout)
+    return [mls_player_entry(item) for item in data.get("items") or []
+            if isinstance(item, dict)]
+
+
+def mls_find_player(players, name, jersey=""):
+    """The MLS player an ESPN name (and number) is: the same name - an active
+    player and the same number first - else the same number and surname;
+    None for neither."""
+    wanted = fold_name(name)
+    if not wanted:
+        return None
+    jersey = clean(str(jersey or ""))
+    named = [p for p in players or [] if wanted in p["names"]]
+    if named:
+        named.sort(key=lambda p: (not p["active"], bool(jersey) and p["jersey"] != jersey))
+        return named[0]
+    words = wanted.split()
+    for player in players or []:
+        if jersey and player["jersey"] == jersey and player["last"] and \
+                player["last"].split()[-1] in words:
+            return player
+    return None
+
+
+def mls_player_by_name(name, jersey="", timeout=15):
+    """An MLS player by the address MLS's site gives his name (8.2.0: one
+    its content API keeps under no club): his mls_player_entry when the
+    name is his and so is the number, where both have one; {} for none."""
+    slug = re.sub(r"[^a-z0-9]+", "-", fold_name(name)).strip("-")
+    if not slug:
+        return {}
+    try:
+        item = http_json(f"{MLS_CONTENT}/players/{slug}", timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {}
+        raise
+    if not isinstance(item, dict):
+        return {}
+    entry = mls_player_entry(item)
+    jersey = clean(str(jersey or ""))
+    if fold_name(name) not in entry["names"] or \
+            (jersey and entry["jersey"] and entry["jersey"] != jersey):
+        return {}
+    return entry
+
+
+def photo_key(league, ref, url):
+    """The name a player's photo is kept under, in the logo cache's folder
+    and by the terminal: the league and his id, as before 8.2.0; MLS's own
+    photos and College Hockey News's by the picture's own name, so a photo
+    from another source is a new picture, never an old one shown again."""
+    host = urllib.parse.urlsplit(url or "").hostname or ""
+    if host in (MLS_IMAGES, CHN_HOST):
+        stem = re.sub(r"[^A-Za-z0-9]+", "", url.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+        if stem:
+            return f"{league}-{stem[:48]}"
+    return f"{league}-{(ref or {}).get('id') or ''}"
 
 
 def espn_soccer_profile(player_id, league="mls", timeout=15):
@@ -48230,8 +48666,10 @@ INFO_GAME_CENTER = [
                        "power plays, faceoffs, hits) beside them. College hockey "
                        "(8.1.0): TOP PERFORMERS over the goals - each team's best by "
                        "game score (the Boxscore's measure) with his line, as many as "
-                       "keep the cards no taller than the rink - the goalies under THE "
-                       "GAME, and its xG, each team's expected goals"),
+                       "keep the cards no taller than the rink, each team's best in "
+                       "his photo (College Hockey News's) in Kitty, Ghostty or WezTerm "
+                       "(8.2.0) - the goalies under THE GAME, and its xG, each team's "
+                       "expected goals"),
     ("the rink", "hockey, SHOTS ON GOAL: every shot on goal (•) and goal (●), each team "
                  "shooting at "
                  "its own net (◀ away, ▶ home) - since 7.0.0 a real rink, a picture in "
@@ -48261,8 +48699,9 @@ INFO_GAME_CENTER = [
                              "Premier League fantasy game's scoring) with his points "
                              "and his match - goals, assists, saves, shots, xG, a clean "
                              "sheet, key passes, defensive actions; each side's best in "
-                             "his photo in Kitty, Ghostty or WezTerm. Numbers that "
-                             "change blink five times"),
+                             "his photo in Kitty, Ghostty or WezTerm (since 8.2.0 MLS's "
+                             "own, which nearly every player has). Numbers that change "
+                             "blink five times"),
     ("after the final", "football: the drive chart stays and SCORING SUMMARY takes the "
                         "last drive's place beside the team stats (in the field's place "
                         "when there is no chart); baseball: SCORING PLAYS in the "
@@ -48834,8 +49273,17 @@ DATA_SOURCES = [
      "and the NPI, the ranking the NCAA tournament field is picked by; a finished "
      "game's box score (8.1.0) - its shot chart for the rink, each team's expected "
      "goals and each skater's time on ice - and the teams' rosters and players' "
-     "career pages for the Boxscore's cards",
+     "career pages for the Boxscore's cards; the rosters' photos of the players "
+     "(8.2.0) for the cards, the three stars, the goal cards and the Game Center",
      {"chky"}),
+    ("dapi.mlssoccer.com", "MLS content API",
+     "MLS's own list of each club's players (8.2.0), the one its site shows, for "
+     "each player's photo on the Boxscore's cards, the top three and the Game Center "
+     "(ESPN has a headshot for fewer than half of them)",
+     {"mls"}),
+    (MLS_IMAGES, "MLS images",
+     "those photos, sized and sent as PNGs by MLS's image server (8.2.0)",
+     {"mls"}),
     ("api.actionnetwork.com", "Action Network",
      "every sportsbook's lines and prices, public betting splits, and the closing "
      "lines the Betting tab grades the day's finals against",
@@ -55098,17 +55546,84 @@ class App:
             return {}
         return {}
 
+    def mls_photo(self, ref):
+        """MLS's own photo of an MLS player (8.2.0): his club's players at
+        MLS's site (mls_club_players), found by his name or his number and
+        surname; a player not among them asked for by his name alone. None
+        while it is looked for, '' when MLS has none."""
+        name = clean(ref.get("name") or "")
+        if not name:
+            return ""
+        jersey = clean(str(ref.get("jersey") or ""))
+        team = ref.get("team") or {}
+        abbr = clean(team.get("abbr") or team.get("abbreviation") or "").upper()
+        if abbr:
+            result = self.fetcher.get(("mlsclub", abbr),
+                                      Loader("dapi.mlssoccer.com", mls_club_players, abbr),
+                                      ttl=12 * 3600, background=True, retry=600)
+            if result.data is None and result.loading:
+                return None
+            found = mls_find_player(result.data, name, jersey) if result.data else None
+            if found:
+                return found["photo"]
+        result = self.fetcher.get(("mlsplayer", fold_name(name), jersey),
+                                  Loader("dapi.mlssoccer.com", mls_player_by_name, name, jersey),
+                                  ttl=12 * 3600, background=True, retry=600)
+        if result.data is None:
+            return None if result.loading else ""
+        return result.data.get("photo") or ""
+
+    def chky_photo(self, ref):
+        """College Hockey News's photo of a college hockey player (8.2.0):
+        from his school's roster there (chn_team_players), by his name or
+        his number and surname. None while the roster loads, '' when it has
+        none."""
+        team_id = clean(str((ref.get("team") or {}).get("id") or ""))
+        name = clean(ref.get("name") or "")
+        if not name or team_id not in CHKY_SCHOOLS:
+            return ""
+        result = self.fetcher.get(("chnplayers", team_id),
+                                  Loader(CHN_HOST, chn_team_players, team_id),
+                                  ttl=6 * 3600, background=True, retry=600)
+        if result.data is None:
+            return None if result.loading else ""
+        found = chn_find_player(result.data, name, ref.get("jersey") or "")
+        return (found or {}).get("photo") or ""
+
+    def photo_for(self, league, ref, profile=None):
+        """Where a player's photo comes from: (its address, the name it is
+        kept under - photo_key), or ("", "") for none, or none yet. His
+        card's photo or the box score's headshot as before; for an MLS
+        player MLS's own photo first (8.2.0: nearly every player has one,
+        ESPN fewer than half, and one source keeps the Game Center's faces
+        alike), waited for so ESPN's is never shown and then swapped; for a
+        college hockey player College Hockey News's."""
+        url = (profile or {}).get("photo") or ref.get("headshot") or ""
+        if league == "mls":
+            own = self.mls_photo(ref)
+            if own is None:
+                return "", ""
+            url = own or url
+        elif league == "chky" and not url:
+            url = self.chky_photo(ref) or ""
+        if not url:
+            return "", ""
+        return url, photo_key(league, ref, url)
+
     def center_face(self, league, ref, cols, rows):
         """A player's photo for the Game Center, where the terminal shows
         pictures; [] elsewhere, and while it downloads. ref["outline"]
         (7.5.0), while a leader's numbers blink: True for the photo in its
         square yellow outline, False for it without (frames of one picture,
         made off the main thread, which is asked for whenever the photo is
-        drawn so it is ready when the numbers change)."""
-        url = ref.get("headshot") or ""
-        if not (url and ref.get("id") and self.graphics.enabled):
+        drawn so it is ready when the numbers change). 8.2.0: the photo from
+        photo_for, so MLS's and College Hockey News's players have theirs."""
+        if not (ref.get("id") and self.graphics.enabled):
             return []
-        ident = {"id": f"{league}-{ref['id']}", "logo": url}
+        url, name = self.photo_for(league, ref)
+        if not url:
+            return []
+        ident = {"id": name, "logo": url}
         png = self.logos.get("photo", ident, raw=True)
         size = png_size(png) if png else None
         if not size:
@@ -55116,7 +55631,7 @@ class App:
         c, r = fit_cells(size, cols, rows, self.cell)
         if c and r and 2 * r <= IMAGE_MAX:
             cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
-            key = ("outline", league, str(ref["id"]), c, r, cell, self.crt_phosphor)
+            key = ("outline", name, c, r, cell, self.crt_phosphor)
             tint = self.graphics.tint
 
             def make():
@@ -55127,8 +55642,7 @@ class App:
                 image_id = self.graphics.place(key, sheet, c, 2 * r, tinted=True, moving=True)
                 if image_id:
                     return image_cells(image_id, c, r, r if ref["outline"] else 0)
-        image_id = self.graphics.place(("photo", league, str(ref["id"])), png, c, r) \
-            if c and r else None
+        image_id = self.graphics.place(("photo", name), png, c, r) if c and r else None
         return image_cells(image_id, c, r) if image_id else []
 
     def center_bulbs(self, text, mode, tone, cols, rows):
@@ -55206,15 +55720,16 @@ class App:
     def player_photo(self, league, ref, profile, cols, rows):
         """A player's photo for a box of at most cols x rows: the real photo
         where the terminal shows pictures, drawn in blocks when Team logos is
-        drawn, else his number on a badge in his team's colours."""
-        url = (profile or {}).get("photo") or ref.get("headshot") or ""
-        ident = {"id": f"{league}-{ref.get('id')}", "logo": url}
+        drawn, else his number on a badge in his team's colours. 8.2.0: the
+        photo from photo_for (MLS's own, College Hockey News's)."""
+        url, name = self.photo_for(league, ref, profile)
+        ident = {"id": name, "logo": url}
         if url and ref.get("id") and self.graphics.enabled:
             png = self.logos.get("photo", ident, raw=True)
             size = png_size(png) if png else None
             if size:
                 c, r = fit_cells(size, cols, rows, self.cell)
-                image_id = self.graphics.place(("photo", league, str(ref["id"])), png, c, r) \
+                image_id = self.graphics.place(("photo", name), png, c, r) \
                     if c and r else None
                 if image_id:
                     return image_cells(image_id, c, r)
@@ -55353,22 +55868,31 @@ class App:
     def box_stars(self, event, summary):
         """The players the Boxscore shows when nobody is picked: hockey's
         three stars; basketball's top three by game score; football's by
-        fantasy points; soccer's by Premier League fantasy points and
-        college hockey's by game score (8.1.0)."""
+        fantasy points; soccer's by Premier League fantasy points (8.1.0).
+        College hockey's three stars (8.2.0), as the NHL's and the AHL's are
+        shown - his goals and assists, a goalie's save percentage - are
+        sportst's own pick, the game's top three by game score: no free
+        source names the ones the game's announcers pick."""
         if self.league == "chky":
             stars = []
             at = {ref.get("id"): index for index, ref in enumerate(self._box_refs)}
             for player in hockey_ranked(summary, event):
                 if player["id"] not in at:
                     continue
-                place = len(stars) + 1
-                stars.append({"star": place, "ref": at[player["id"]], "name": player["name"],
-                              "jersey": player["jersey"], "team": event[player["side"]],
-                              "pos": player["pos"], "photo": "", "player_id": player["id"],
-                              "line": player["line"],
-                              "label": f"{('1st', '2nd', '3rd')[place - 1]} · game score "
-                                       f"{player['score']:.2f}"})
-                if place == 3:
+                star = {"star": len(stars) + 1, "ref": at[player["id"]],
+                        "name": player["name"], "jersey": player["jersey"],
+                        "team": event[player["side"]], "pos": player["pos"], "photo": "",
+                        "player_id": player["id"], "score": player["score"]}
+                stats = player.get("stats") or {}
+                if player.get("goalie"):
+                    saves, against = _int(stats.get("SV")), _int(stats.get("GA"))
+                    if saves + against:
+                        star["save_pct"] = f"{saves / (saves + against):.3f}".lstrip("0")
+                else:
+                    star["goals"], star["assists"] = _int(stats.get("G")), _int(stats.get("A"))
+                star["line"] = star_line_text(star)
+                stars.append(star)
+                if len(stars) == 3:
                     break
             return stars
         if sport_of(self.league) == "hockey":
@@ -55384,6 +55908,7 @@ class App:
                               "jersey": player["jersey"], "team": event[player["side"]],
                               "pos": player["pos"], "photo": player["headshot"],
                               "player_id": player["id"], "line": soccer_line_text(player),
+                              "parts": soccer_line_parts(player),
                               "label": f"{('1st', '2nd', '3rd')[place - 1]} · "
                                        f"{player['points']} fantasy pts"})
                 if place == 3:
@@ -55430,9 +55955,11 @@ class App:
         his season and his last ten, and a click opens his own card."""
         stars = self.box_stars(event, summary)[:3]
         hoops = sport_of(self.league) == "basketball"
-        title = "Top performers · by game score" if hoops or self.league == "chky" else (
+        # 8.2.0: college hockey's three stars, sportst's own pick (box_stars)
+        title = "Top performers · by game score" if hoops else (
             "Top performers · by fantasy points" if sport_of(self.league) in
-            ("football", "soccer") else "Three stars")
+            ("football", "soccer") else
+            "Three stars · by game score" if self.league == "chky" else "Three stars")
         self.draw_box(top, 0, height, width, title if stars else "Players", "accent")
         inner_w, inner_h = width - 4, height - 2
         hint = f"j / k pick a player for {their(self.league)} photo, profile, season and " \
@@ -55452,11 +55979,20 @@ class App:
                 profile = self.fetcher.get(*player_profile_source(self.league, ref),
                                            ttl=6 * 3600).data or {}
             art = []
-            photo = star.get("photo") or (profile or {}).get("photo") or \
-                (ref or {}).get("headshot") or ""
+            if self.league in ("mls", "chky"):
+                # 8.2.0: MLS's own photo, College Hockey News's (photo_for)
+                who = dict(ref or {}, id=star.get("player_id") or (ref or {}).get("id"),
+                           name=star.get("name") or (ref or {}).get("name"),
+                           jersey=star.get("jersey") or (ref or {}).get("jersey"),
+                           team=star.get("team") or (ref or {}).get("team") or {},
+                           headshot=star.get("photo") or (ref or {}).get("headshot") or "")
+                photo, name = self.photo_for(self.league, who, profile)
+            else:
+                photo = star.get("photo") or (profile or {}).get("photo") or \
+                    (ref or {}).get("headshot") or ""
+                name = f"{self.league}-star-{star.get('player_id') or star['name']}"
             if self.graphics.enabled and photo and inner_h >= 4:
-                ident = {"id": f"{self.league}-star-{star.get('player_id') or star['name']}",
-                         "logo": photo}
+                ident = {"id": name, "logo": photo}
                 png = self.logos.get("photo", ident, raw=True)
                 size = png_size(png) if png else None
                 if size:
@@ -55483,7 +56019,12 @@ class App:
                     team.get("abbr") or ""]
             text.append(Line().add(" · ".join(t for t in tags if t), "muted"))
             if star.get("line"):
-                text.append(Line().add(star["line"], "bold"))
+                said, parts = star["line"], list(star.get("parts") or [])
+                if parts:               # MLS's: whole items, as many as fit (8.2.0)
+                    while len(parts) > 1 and len(" · ".join(parts)) > text_w:
+                        parts.pop()
+                    said = " · ".join(parts)
+                text.append(Line().add(said, "bold"))
             if ref:
                 text.append(blank())
                 text.extend(stat_rows("Tonight", tonight_pairs(ref), text_w))
@@ -55662,10 +56203,16 @@ class App:
         for part in play.get("participants") or []:
             if isinstance(part, dict) and part.get("type") == "scorer":
                 photo = clean(dig(part, "athlete", "headshot", "href", default="") or "")
-                ident = str(dig(part, "athlete", "id", default="") or "")
+                ident = f"{league}-{dig(part, 'athlete', 'id', default='') or ''}"
+                if league == "chky" and not photo and self.graphics.enabled:
+                    # 8.2.0: College Hockey News's photo, by his name and team
+                    photo = self.chky_photo({"name": dig(part, "athlete", "displayName",
+                                                         default="") or "",
+                                             "team": play.get("team") or {}}) or ""
+                    ident = photo_key(league, {}, photo)
                 break
         if photo and self.graphics.enabled and room_w - 4 > 56 and room_h >= 6:
-            png = self.logos.get("photo", {"id": f"{league}-{ident}", "logo": photo}, raw=True)
+            png = self.logos.get("photo", {"id": ident, "logo": photo}, raw=True)
             size = png_size(png) if png else None
             if size:
                 art_w, art_rows = fit_cells(size, 16, min(room_h - 2, 7), self.cell)
@@ -55704,7 +56251,7 @@ class App:
             goal_h = room_h
         self.draw_section(y, x, goal_h, goal_w, "The goal")
         if beside:
-            image_id = self.graphics.place(("photo", league, ident), png, art_w, art_rows)
+            image_id = self.graphics.place(("photo", ident), png, art_w, art_rows)
             if image_id:
                 self.draw_lines(image_cells(image_id, art_w, art_rows), y + 1,
                                 x + goal_w - 2 - art_w, goal_h - 2, art_w, 0)
@@ -60105,7 +60652,7 @@ class App:
             note = (f"No card for him: {result.error}" if result is not None and
                     result.error and not result.loading else "Loading his card…")
         ref = {"id": picked["id"], "headshot": (card or {}).get("photo") or picked["photo"],
-               "jersey": picked["jersey"], "team": team}
+               "jersey": picked["jersey"], "team": team, "name": picked.get("name") or ""}
         size = ROSTER_PHOTO if inner_h >= 30 else (12, 5) if inner_h >= 18 else None
         photo = self.player_photo(league, ref, card, *size) if size else []
         key = (picked["id"], id(card), card_w, inner_h, self.corners(), note,
