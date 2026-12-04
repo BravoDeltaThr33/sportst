@@ -1,10 +1,10 @@
 # sportst
 
-**A full-screen terminal scoreboard for the NFL, college football, the NBA, the WNBA, men's and women's college basketball, the NHL, the AHL, men's college hockey, MLB, Minor League Baseball, NCAA Division I college baseball and softball, Major League Soccer, and the Winter and Summer Olympics.** It runs on Linux, macOS and Windows, where a ready-made folder also opens it in a window of its own, pictures and all.
+**A full-screen terminal scoreboard for the NFL, college football, the NBA, the WNBA, men's and women's college basketball, the NHL, the AHL, men's college hockey, MLB, Minor League Baseball, NCAA Division I college baseball and softball, Major League Soccer, the NWSL, the Premier League, F1, NASCAR, PGA Tour golf, ATP and WTA tennis, and the Winter and Summer Olympics.** It runs on Linux, macOS and Windows, where a ready-made folder also opens it in a window of its own, pictures and all.
 
-Scores, scouting reports, box scores, game stats, plays with clips of the scoring plays, standings, every team's season stats, team pages, playoff brackets with championship odds, betting lines with sportst's own value picks, and favorites. It all comes from free, public sources: ESPN's public APIs, the NHL's and MLB's own APIs, the AHL's HockeyTech feed, MLS's own site, NCAA.com, College Hockey News, Action Network, Kalshi and Wikipedia. No account, no sign-up, no API key.
+Scores, scouting reports, box scores, game stats, plays with clips of the scoring plays, standings, every team's season stats, team pages, playoff brackets with championship odds, betting lines with sportst's own value picks, and favorites; for F1, NASCAR, golf and tennis, the race weekend session by session, leaderboards and scorecards, draws, calendars, the championships and the rankings. It all comes from free, public sources: ESPN's public APIs, the NHL's and MLB's own APIs, the AHL's HockeyTech feed, MLS's own site, NCAA.com, College Hockey News, the Jolpica F1 database, OpenF1, NASCAR's own feeds, Action Network, Kalshi and Wikipedia. No account, no sign-up, no API key.
 
-It opens on an Overview: a card for each of your favorite teams with a game near, then every league's games today. A rail down the left holds the screens, the leagues with how many games each has on, and the day's scores (the live wire while the league on screen has a game on); the older boxed layout is a setting away. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. A BottomLine ticker and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the wordmark, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
+It opens on an Overview: a card for each of your favorite teams with a game near, then every league's games today. A rail down the left holds the screens, the leagues in season with how many games each has on, and the day's scores (the live wire while the league on screen has a game on); the older boxed layout is a setting away. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. A BottomLine ticker and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the wordmark, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
 
 One Python file with no dependencies: the standard library only. Free and open source under the MIT License. sportst is an independent hobby project, not affiliated with or endorsed by ESPN, any league, team or network, or any of its data sources; their names and logos belong to their owners (section 23).
 
@@ -67,6 +67,14 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![A WNBA game in the Game Center](screenshots/game-center-wnba.png) | ![The Men's College World Series as its two double-elimination brackets](screenshots/playoffs-college-world-series.png) | ![A Triple-A game's Plays tab](screenshots/plays-minor-league.png) |
 
+| F1: the race weekend | NASCAR: a race's results | Golf: the leaderboard |
+| --- | --- | --- |
+| ![F1's Race tab: the Abu Dhabi weekend with the second practice live, the title fight, and the session's running order](screenshots/f1-race-weekend.png) | ![NASCAR's Results tab: the Cup season race by race beside the finale's full finishing order](screenshots/nascar-results.png) | ![Golf's Leaderboard tab: the field round by round beside the leader's scorecard](screenshots/golf-leaderboard.png) |
+
+| Golf: a player's scorecard | Tennis: a Grand Slam's draw | The Premier League's title race |
+| --- | --- | --- |
+| ![Golf's Scorecard tab: a player's round hole by hole, eagles, birdies and bogeys in colour, and the week's numbers](screenshots/golf-scorecard.png) | ![Tennis's Draw tab: Wimbledon's men's singles from the fourth round to the final](screenshots/tennis-draw.png) | ![The Premier League's Title Race tab: each club's gap to the top, the most it can reach and who can still win, beside the title odds](screenshots/premier-league-title-race.png) |
+
 ## Contents
 
 1. [What it does](#1-what-it-does)
@@ -95,7 +103,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 ## 1. What it does
 
-- **Sixteen leagues:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, men's college hockey, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, Major League Soccer, and the Winter and Summer Olympics (section 3).
+- **Twenty-two leagues and sports:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, men's college hockey, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, Major League Soccer, the NWSL, the Premier League, F1, NASCAR (the Cup, O'Reilly Auto Parts and Truck Series), PGA Tour golf, ATP and WTA tennis, and the Winter and Summer Olympics (section 3).
 - **Your teams first.** The Overview opens on a card for each favorite with a game within three weeks: the game it is playing now or its next one, and its latest result; when more of them have one than fit across, the cards take turns. Under them, every league's games today: live now, coming up, final.
 - **Every game.** Live scores and clocks, line scores, box scores with a card for any player, team stats as two-colour bars, leaders, win probability, and a Plays screen: drives and scoring plays in football, goals and every shot on the rink in hockey, pitch by pitch with the strike zone in baseball, a to-scale shot chart in basketball. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
 - **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows and a leader's new numbers blink. On an Olympic event, the podium.
@@ -104,6 +112,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Every team:** a team page, the season game by game beside a dashboard of it, and its roster with a card for every player.
 - **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded against their closing lines, and Ask Kim ($) for the week's three best bets.
 - **Game day:** a BottomLine ticker of every league's scores, a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
+- **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs), every round's results, both championships with the points still to race for, and each driver's season; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule, the FedExCup and the season's numbers; tennis's matches, each tournament's draw as a bracket, the year's calendar with its champions, and the rankings. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
 - **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, four retro broadcast colour schemes beside the Clubhouse's, meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
 - **Settings** change every option while the app runs and show how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
@@ -193,7 +202,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.2.0
+sportst --version               # sportst 8.3.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -246,7 +255,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.2.0
+py sportst --version            # sportst 8.3.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -261,7 +270,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.1.0 to 8.2.0)
+### Upgrading from an earlier version (for example 8.2.0 to 8.3.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -284,10 +293,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.2.0
+sportst --version               # sportst 8.3.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.2.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.3.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -308,6 +317,8 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
+| `~/.cache/sportst/ncaa-icehockey-men-stats.json`, `mls-team-stats.json`, `nwsl-team-stats.json` and `epl-team-stats.json` | college hockey's, MLS's, the NWSL's and the Premier League's team stats, kept for 6 hours |
+| `~/.cache/sportst/tennis-atp-YEAR-calendar.json` and `tennis-wta-YEAR-calendar.json` | each tennis tour's year, kept for 6 hours (ESPN's own list runs to megabytes) |
 
 sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies (section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
 
@@ -349,6 +360,12 @@ Press L to cycle through them, P to pick one from a menu (section 4), or start i
 | `cbase` | college baseball | day by day, NCAA Division I |
 | `csoft` | college softball | day by day, NCAA Division I |
 | `mls` | Major League Soccer | day by day |
+| `nwsl` | the NWSL | day by day |
+| `epl` | the Premier League | day by day |
+| `f1` | Formula 1 | race weekends |
+| `nascar` | NASCAR | race weekends: the Cup, O'Reilly Auto Parts and Truck Series |
+| `pga` | PGA Tour golf | week by week |
+| `tennis` | ATP and WTA tennis | week by week |
 | `owg` | Winter Olympics | a whole Games at once; E picks the sport |
 | `osg` | Summer Olympics | a whole Games at once; E picks the sport |
 
@@ -363,14 +380,17 @@ Two more have screens of their own:
 
 - **Men's college hockey** draws on three sources. ESPN has the games, scores, TV and the USCHO Top 20; NCAA.com the box scores (skaters and goalies), the scoring with its assists, every penalty, shots by period and every team's season numbers, laid out as the NHL's are; and College Hockey News, once a game is over, its shot chart (every attempt's spot on the ice), each team's expected goals and each skater's time on ice, the players' cards and photos (from the teams' rosters and the players' career pages), and each conference's table as the conference keeps it: conference games, points (3 for a win in regulation, 2 in overtime or a shootout, 1 for a loss after regulation), point %, regulation and overtime wins and losses, then the overall record and goals. A record is wins-losses-ties (a game level after overtime is a tie, whatever a shootout said). Until the NCAA tournament starts in March, the Playoffs tab has the poll and the 16-team field if the season ended today, from the NPI (the ranking the committee uses), each conference's leader in with its automatic bid. No sportsbook in sportst's sources posts college hockey lines, so its Betting tab has sportst's projection with Kalshi's price where Kalshi lists the game, and no picks. ESPN keeps no win probability for college hockey, so sportst draws its own (the Game Center below), and picks the three stars by game score.
 - **MLS**, sportst's soccer: results as FT, FT-Pens and so on, records as wins-draws-losses, each team's starters and substitutes, possession, shots, corners, cards and the rest, the match events minute by minute (90'+5' in stoppage time) with ESPN's highlights, the table by conference in MLS's order, team numbers a game, and the MLS Cup Playoffs bracket (Round One's best of three on one line, a shootout's score beside the game). ESPN's play by play adds every shot's spot and expected goals (the shot map), each player's minutes, chances made, tackles and saves; from them sportst ranks the top performers by fantasy points and, from the betting line, draws its own win probability. The players' photos are MLS's own. A soccer game has three results, so its lines come in three: a price on each team and on the draw, from ESPN's sportsbook line and Kalshi, and sportst reads a game as two goal counts set by the market.
+- **The NWSL and the Premier League** work as MLS does, from the same sources: every match's events, starters and substitutes, shot map, top performers, win probability and three-way lines, and the players' photos from ESPN where it has them. The NWSL's table is one table and its playoffs the top eight; the Premier League's table runs to the drop, and since it has no playoffs its tab 8 is the title race (section 12).
+
+Four sports of drivers and players have tabs of their own (section 6): **F1**, from ESPN, the Jolpica F1 database and OpenF1; **NASCAR**, from NASCAR's own feeds, its three national series each with its own schedule, results and points; **PGA Tour golf** and **ATP and WTA tennis**, from ESPN.
 
 The Olympics open on the Games under way or starting within six weeks, or else the most recent one: Milano Cortina 2026 for the winter, Paris 2024 for the summer until LA 2028. h and l step to the previous or next Games; T comes back.
 
 ## 4. The league picker
 
-P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA, `4` WNBA, `5` CBB (men's, Division I), `6` WCBB (women's, Division I), `7` NHL, `8` AHL, `i` CHKY (men's, Division I), `9` MLB, `0` MiLB, `a` CBASE (Division I), `d` CSOFT (Division I), `m` MLS, `f` Winter Olympics (Milano Cortina 2026), `h` Summer Olympics (Paris 2024).
+P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA, `4` WNBA, `5` CBB (men's, Division I), `6` WCBB (women's, Division I), `7` NHL, `8` AHL, `i` CHKY (men's, Division I), `9` MLB, `0` MiLB, `a` CBASE (Division I), `d` CSOFT (Division I), `m` MLS, `w` NWSL, `l` EPL (the Premier League), `r` F1, `n` NASCAR, `o` PGA (the PGA Tour), `t` Tennis (ATP and WTA), `f` Winter Olympics (Milano Cortina 2026), `h` Summer Olympics (Paris 2024).
 
-The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same sixteen in order. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings.
+The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same twenty-two in order. The picker lists every league all year, in season or not; the rail's League list (section 6) shows only the leagues in season. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings.
 
 ## 5. The Olympics
 
@@ -405,11 +425,11 @@ Nations show as their IOC code in their own colour (USA, CAN, NOR); medal places
 
 ## 6. The screens
 
-The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings. Section 16 has every key, and I on any screen explains it.
+The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings; the Premier League has its Title Race where the others have Playoffs, and F1, NASCAR, golf and tennis have tabs of their own (below). Section 16 has every key, and I on any screen explains it.
 
 ### The Clubhouse layout
 
-sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them), the screens with their keys, the leagues with how many games each has on now, and under them the BottomLine's scores a league to a page, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
+sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them), the screens with their keys, the leagues in season with how many games each has on now, and under them the BottomLine's scores a league to a page, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too, and LEAGUE says in season while some are left off. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
 
 Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a strip** of keys along the top, and the BottomLine and the wire go back along the foot. Settings → Display → Layout → Classic gives the boxed layout of 7.x instead: the tab bar in a box across the top, every panel outlined, the BottomLine and the wire along the foot. It changes at once, and I on any screen explains the layout in front of you.
 
@@ -527,11 +547,24 @@ Below 120 columns V switches between the games and the dashboard. Schedules come
 
 These have sections of their own: the Stats tab in section 8, the bracket and the championship odds in section 12, the lines, value picks and Ask Kim in section 9, and your teams in section 15.
 
+### F1, NASCAR, golf and tennis
+
+Sports of drivers and players rather than teams have tabs of their own. Each is a list on the left with the picked row in detail beside it, 118 columns and wider; on a narrower screen the detail opens in the list's place. A driver or player you star is starred on every one of them.
+
+| Sport | Tabs |
+| --- | --- |
+| F1 | **Race:** the Grand Prix weekend on now or next, every session with its start in your time zone, how far off it is and the TV, ✓ once run with who topped it; beside it the picked session: the race's, the sprint's or qualifying's results (grid, laps, time or gap, points, the fastest lap), practice's order with each driver's best lap and gap (from OpenF1, which answers between sessions), the grid before the race; under the sessions the championship's top five, the points still to race for and who can still win it. **Schedule:** every round, S for a sprint weekend, its winner or how long until it, and its sessions, podium and pole beside it. **Results:** every round raced with the full classification, the sprint, qualifying (Q1, Q2, Q3) and every pit stop. **Standings:** the drivers' championship (points, wins, the gap, and the most each can still reach) and the constructors'; beside them the picked driver's season round by round. **Stats:** every driver's season: wins, podiums, poles, top tens, fastest laps, DNFs, average finish and grid, best finish, qualifying against the teammate and sprint points. |
+| NASCAR | The Cup, O'Reilly Auto Parts and Truck Series, each in full. **Race:** the race weekend on now or next with every session, and while a session runs NASCAR's own timing: the running order with the gap or laps down, last and best laps, laps led, pit stops and the starting spot, under the lap, the stage and the flag, every 15 seconds. **Schedule:** every race (◆ the Chase's), the winner, the weekend's sessions, TV and radio. **Results:** the finishing order with start, laps, laps led, points and status, then each stage's top three, cautions, lead changes and the race's story. **Standings:** the drivers', owners' and manufacturers' points with the Chase seeding. **Stats:** every driver's points, starts, wins, top fives and tens, poles, laps led, stage wins and points and DNFs. |
+| PGA Tour golf | **Leaderboard:** this week's tournament: position, score to par, today's round, holes played or the tee time, each round and the total, places gained or lost, and the cut as a line across it (projected while the second round is on). **Scorecard:** the picked player's card hole by hole against par (eagles gold, birdies green, bogeys and worse red), front and back nine, every round, and the week's numbers. **Schedule:** the season (majors in gold) with each winner; any tournament's leaderboard opens from it. **Standings:** the FedExCup, with lines at the top 30, 50, 70 and 100. **Stats:** the top 150's FedExCup points, money, wins, top tens, cuts, scoring average, driving distance and accuracy, greens in regulation, putting and birdies. |
+| Tennis | The ATP and the WTA. **Matches:** the week's singles tournaments, live matches first, set by set with the seeds, countries, court and time, and beside each the server, ESPN's note, both rankings and the TV. **Draw:** a tournament's draw as a bracket, the sets each player won and the champion crowned; the Schedule opens any tournament's. **Schedule:** the tour's year, the Grand Slams in gold, every champion. **Rankings:** points, the move since last week and the country, with the picked player's matches this week. |
+
+Each also has a **Betting** tab of Kalshi's open markets as chances (the next race's or tournament's winner, an F1 podium, a tennis match, the championships), the picked one's whole field drawn in bars (section 9), and a **Favorites** tab of drivers or players.
+
 ### Settings (O, the last tab)
 
 On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key) and Command line. Enter, space or a second click opens a title's card.
 
-A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
+A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
 ### The Game Center (Z, on any game)
 
@@ -712,7 +745,7 @@ The week is football's current week, or today and the next six days elsewhere. B
 
 ### Coverage
 
-The NFL, college football (FBS), the NBA, the WNBA, men's and women's college basketball, the NHL and MLB get every book, the public numbers and Kalshi. College baseball gets ESPN's single line where it has one. MLS gets ESPN's line (a price on each team and the draw, the half-goal spread and the total) and Kalshi's three prices. The AHL has no betting feed, so it gets sportst's projection only, and men's college hockey gets sportst's projection with Kalshi's price where Kalshi lists the game, and no picks. Minor League Baseball and college softball have no lines, and Ask Kim covers only the leagues that do. Lines usually appear a few days before a game; early-season college basketball and far-off games may have none yet.
+The NFL, college football (FBS), the NBA, the WNBA, men's and women's college basketball, the NHL and MLB get every book, the public numbers and Kalshi. College baseball gets ESPN's single line where it has one. MLS, the NWSL and the Premier League get ESPN's line (a price on each team and the draw, the half-goal spread and the total) and Kalshi's three prices. F1, NASCAR, golf and tennis have Kalshi's markets alone, a race's or a tournament's whole field and each championship as chances on their own Betting tab, since no sportsbook in sportst's sources prices them: no projection and no picks. The AHL has no betting feed, so it gets sportst's projection only, and men's college hockey gets sportst's projection with Kalshi's price where Kalshi lists the game, and no picks. Minor League Baseball and college softball have no lines, and Ask Kim covers only the leagues that do. Lines usually appear a few days before a game; early-season college basketball and far-off games may have none yet.
 
 ### Please bet responsibly
 
@@ -785,6 +818,8 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 | College hockey | the NCAA tournament once it starts in March: four regionals of four teams, then the Frozen Four |
 | MLB | MLB's postseason schedule, folded back into series |
 | MLS | the MLS Cup Playoffs by conference: the wild card game, Round One's best of three on one line, the conference semifinals and finals, then MLS Cup; a game settled on penalties shows the shootout's score |
+| NWSL | the top eight: the quarterfinals and semifinals at the higher seed, then the championship |
+| Premier League | no playoffs: the title race instead (below) |
 | Minor League | MLB's Stats API, a bracket a level: Triple-A first (its two league championship series and the one-game Triple-A final), then each league's division and championship series, each champion with a ♛ |
 | College baseball | the Men's College World Series as its two four-team double-elimination brackets, each game wired to the next, the championship final beside them |
 | College softball | the Women's College World Series stage by stage (its brackets cross over, so the games are not wired) |
@@ -794,7 +829,11 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 
 Beside the bracket (below it under 150 columns), every team's chance of winning the title: Kalshi's championship market (the middle of the bid and the ask) blended with DraftKings' futures as ESPN carries them (the bookmaker's margin taken out), the field scaled to 100%. A strip draws the whole field to scale in the teams' colours; below it the top 25 each get a meter with the market's price (mkt) and the book's odds, and teams that are out drop off. Prices refresh every 10 minutes (the book every 30).
 
-The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's and MLS's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel.
+The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel.
+
+### The title race (the Premier League)
+
+The Premier League has no playoffs, so its tab 8 is the title race: the table with each club's games, wins, draws and losses, goal difference and points, its gap to the top and the most points it can still reach (three for each game left of its 38), whether it can still be champion, and lines under the Champions League places, the Europa League place and above the drop. The championship odds sit beside it as for any league.
 
 ### The playoff picture
 
@@ -1005,11 +1044,11 @@ Orange marks upset watch in every scheme. The app paints a solid background (eac
 
 ## 15. Favorites
 
-Press 0 (in any league), or tab across to Favorites. The top of the screen lists what you have picked in all sixteen leagues, and below it is the team list for the league you are editing (L switches). The list is grouped by conference (a pro league's conference, a college's own conference, the AHL's division; Minor League teams by their league, International to Florida State): your teams first and always open, then each conference as a heading with how many teams it has and how many you starred (★ 2), shut until you open it, so the list is a screen of headings rather than hundreds of teams. College teams in no conference (in football, everyone outside the top division) sit under Other teams. A search (/) opens every conference it finds teams in. Section 16 has the keys.
+Press 0 (in any league), or tab across to Favorites. The top of the screen lists what you have picked in all twenty-two leagues, and below it is the team list for the league you are editing (L switches). The list is grouped by conference (a pro league's conference, a college's own conference, the AHL's division; Minor League teams by their league, International to Florida State): your teams first and always open, then each conference as a heading with how many teams it has and how many you starred (★ 2), shut until you open it, so the list is a screen of headings rather than hundreds of teams. College teams in no conference (in football, everyone outside the top division) sit under Other teams. A search (/) opens every conference it finds teams in. Section 16 has the keys.
 
 Starred teams float to the top of every list, in the order you added them: your games lead the scoreboard marked with a star, your team is starred in the box score and the bracket, and the division holding a favorite is drawn first in the standings. Rows inside a division keep their real order, because that order is the standing.
 
-In the Olympics the list is nations. A nation starred in the Winter Olympics is starred in every winter sport of every Games: its games lead the hockey scoreboard, its medals are marked in the event lists and results, and it heads the medal table under "Your nations".
+In F1, NASCAR, golf and tennis the list is drivers or players, everyone in the standings or the rankings with yours first; a star marks them on every screen of the sport, though the Overview's cards are for teams. In the Olympics the list is nations. A nation starred in the Winter Olympics is starred in every winter sport of every Games: its games lead the hockey scoreboard, its medals are marked in the event lists and results, and it heads the medal table under "Your nations".
 
 Changes are saved to `~/.config/sportst/config.json` at once, and your teams appear on the Overview straight away.
 
@@ -1045,7 +1084,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 | Key | Does |
 | --- | --- |
 | `P` | the league picker (section 4) |
-| `L` | the next league: NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, AHL, CHKY, MLB, MiLB, CBASE, CSOFT, MLS, the Olympics |
+| `L` | the next league: NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, AHL, CHKY, MLB, MiLB, CBASE, CSOFT, MLS, NWSL, EPL, F1, NASCAR, PGA, Tennis, the Olympics |
 | `E` | the Olympic sport picker (in the Winter or Summer Olympics) |
 
 ### In a picker
@@ -1056,7 +1095,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 | PgDn PgUp | ten at a time |
 | Home End, `g` `G` | the top / the bottom |
 | enter, space | pick |
-| `1` ... `9`, `0`, `a` `d` `f` `h` `i` `m` | the league picker: that league at once |
+| `1` ... `9`, `0`, `a` `d` `f` `h` `i` `l` `m` `n` `o` `r` `t` `w` | the league picker: that league at once |
 | `/` | filter; backspace edits the filter |
 | esc | clear the filter, then close (the key that opened the picker, P, E, c, s or B, closes it too) |
 | ctrl-u | at any prompt (D, /, a setting): clear the line |
@@ -1116,7 +1155,7 @@ In the article card:
 | `X` | stop the video that is playing |
 | esc, `Q`, backspace | close the card (a click does too) |
 
-### Boxscore tab: a player's card (NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS)
+### Boxscore tab: a player's card (NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS, NWSL, EPL)
 
 | Key | Does |
 | --- | --- |
@@ -1223,6 +1262,24 @@ In the highlights card:
 
 In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, `R` asks again (everything fetched fresh), and esc, `Q` or `$` close.
 
+### F1, NASCAR, golf and tennis
+
+| Key | Does |
+| --- | --- |
+| `1` ... `7` | their tabs: F1 and NASCAR Race, Schedule, Results, Standings, Stats, Betting; golf Leaderboard, Scorecard, Schedule, Standings, Stats, Betting; tennis Matches, Draw, Schedule, Rankings, Betting |
+| `j` `k`, PgDn PgUp, Home End | pick a session, race, player or match |
+| `J` `K` | scroll the picked row's detail beside the list |
+| enter | on a Schedule, a round's results, a tournament's leaderboard or draw; on golf's Leaderboard, the player's scorecard; elsewhere on a narrow screen, the picked row's detail |
+| esc, backspace | back from the detail, or to this week's leaderboard or draw |
+| `f` | star or unstar the picked driver or player |
+| `c` | NASCAR: the Cup, O'Reilly Auto Parts and Truck Series in turn; tennis: the ATP or the WTA |
+| `g` | Standings: F1's drivers or constructors; NASCAR's drivers, owners or manufacturers |
+| `s` `S` | Stats: sort by the next / the previous column |
+| `[` `]` | golf's Scorecard: the player before / after on the leaderboard; tennis's Draw: the week's other tournaments |
+| `h` `l`, ← → | tennis's Draw: the earlier / later rounds |
+| `t`, `C` | back to what is on now (this weekend, this week) · the Schedule |
+| `/` | find a driver or player on the screen |
+
 ### Favorites tab
 
 | Key | Does |
@@ -1312,14 +1369,15 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, owg, osg |
+| `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, nwsl, epl, f1, nascar, pga, tennis, owg, osg |
 | `refresh_seconds` | `30` | the poll interval; live games poll twice as often (every 10 to 60 seconds) |
 | `auto_refresh` | `true` | poll in the background, or only on R |
 | `rounded_borders` | `true` | curved or square box corners |
 | `cfb_group` | `80` | ESPN's college football group: 80 FBS, 81 FCS, 8 SEC, 4 Big 12 |
-| `favorites` | | the per-league lists (one per league, milb, wnba, wcbb and csoft too), managed on the Favorites tab |
+| `favorites` | | the per-league lists (one per league, milb, wnba, wcbb and csoft too; drivers and players under f1, nascar, pga and tennis), managed on the Favorites tab |
 | `olympic_events` | `{}` | the sport each Olympics opens on, saved when you pick one with E |
 | `layout` | `clubhouse` | clubhouse (the rail, labels and hairlines) or classic (the tab bar and boxes) |
+| `rail_leagues` | `season` | the rail's League list: season (the leagues in season, any with a game today and the one on screen) or all |
 | `color_scheme` | `clubhouse` | clubhouse, espn, abc, cbs or nbc (section 14) |
 | `team_colors` | `true` | false turns team colouring off |
 | `color_floor` | `0.62` | the legibility floor for dark team colours |
@@ -1381,7 +1439,7 @@ Every view also prints as plain text, in full colour when the output is a termin
 
 | Option | Does |
 | --- | --- |
-| `-L`, `--league LEAGUE` | the league: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, owg, osg |
+| `-L`, `--league LEAGUE` | the league: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, nwsl, epl, f1, nascar, pga, tennis, owg, osg |
 | `-E`, `--event SPORT` | an Olympic sport (hockey-m, alpine-skiing, athletics, basketball-w ...); `-E` alone finds its Games |
 | `--games YEAR` | which Olympic Games, e.g. 2024 or 2026 |
 | `--list-events` | list the Olympic sports of `-L owg` or `-L osg` with their `-E` names |
@@ -1390,15 +1448,15 @@ Every view also prints as plain text, in full colour when the output is a termin
 | `--seasontype 1, 2 or 3` | preseason, regular season or postseason |
 | `--season YEAR` | the season, for week lookups |
 | `--today` | every league's games today: live now, coming up, final; your teams first |
-| `--scores` | the scoreboard, with lines and event IDs |
+| `--scores` | the scoreboard, with lines and event IDs; F1 and NASCAR: the race weekend and its latest session; golf: the leaderboard; tennis: the week's matches on both tours |
 | `--box ID` | a box score (an AHL game by its HockeyTech id) |
 | `--team-stats ID` | one game's team stats and leaders |
 | `--plays ID` | scoring plays and drives; baseball's pitch view; basketball's shot chart |
-| `--standings` | standings, using your full terminal width |
-| `--stats` | every team's season stats; `--conference NAME` keeps one conference or division (SEC, "Big Ten", AFC North ...) |
+| `--standings` | standings, using your full terminal width; F1's two championships, NASCAR's points, the FedExCup, tennis's rankings |
+| `--stats` | every team's season stats; `--conference NAME` keeps one conference or division (SEC, "Big Ten", AFC North ...); F1, NASCAR and golf: every driver's or player's season |
 | `--playoffs` | the bracket, or the playoff picture while the season is on |
 | `--medals` | an Olympic medal table (with `-L owg` or `osg`) |
-| `--bets` | the Betting tab: lines, projections and value picks |
+| `--bets` | the Betting tab: lines, projections and value picks; F1, NASCAR, golf and tennis: Kalshi's markets |
 | `--kim` | Ask Kim: the week's three best bets |
 | `--book NAME` | with `--bets` or `--kim`: avg, best, or one sportsbook (FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada) |
 | `--odds ID` | a game's betting line, its movement and the result against it |
@@ -1424,6 +1482,9 @@ sportst --playoffs -L ahl                 # the Calder Cup bracket
 sportst --playoffs -L milb                # each level's bracket and champions
 sportst --scores -L milb -d 2026-09-12    # every minor-league game that day
 sportst --scores -L osg -E swimming       # every swimming event and podium
+sportst --scores -L f1                    # the race weekend and its latest session
+sportst --standings -L f1                 # the drivers' and constructors' championships
+sportst --scores -L pga                   # this week's leaderboard
 sportst --standings -L owg -E hockey-w    # the women's groups
 sportst --medals -L osg --games 2024
 sportst -E alpine-skiing                  # open the app on that sport
@@ -1471,9 +1532,9 @@ Every source is free and public: no key, no account.
 
 | Source | Host | Supplies |
 | --- | --- | --- |
-| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT and MLS; each team's schedule; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news |
-| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's too) |
-| ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds, MLS team stats, and an MLS match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers |
+| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT, MLS, the NWSL and the Premier League; each team's schedule; an F1 weekend's sessions, their running order and TV; tennis's matches, draws and rankings; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news |
+| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers; each tennis tour's calendar |
+| ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds, MLS's, the NWSL's and the Premier League's team stats, and a match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
 | ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, and the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...) |
@@ -1488,8 +1549,11 @@ Every source is free and public: no key, no account.
 | College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field; a finished game's box score - its shot chart (every attempt's spot, for the rink), each team's expected goals and each skater's time on ice - found through the day's schedule page; and the teams' rosters (with each player's photo) and players' career pages behind the college hockey player cards, three stars and goal cards |
 | MLS's content API | dapi.mlssoccer.com | MLS's own list of each club's players, the one its site shows, for each player's photo on the cards, the top performers and the Game Center (ESPN has a headshot of fewer than half of them) |
 | MLS's images | images.mlssoccer.com | those photos, sized and sent as PNGs by MLS's image server, and cached with the other photos |
+| Jolpica F1 | api.jolpi.ca | the community-run successor of the Ergast F1 database: the calendar, every round's results, qualifying and sprint, pit stops, and the drivers' and constructors' championships |
+| OpenF1 | api.openf1.org | an F1 session's lap times once it is over: each driver's best lap, the gaps and the teams for practice, where ESPN has only the order (it closes to the public while a session is on) |
+| NASCAR's feeds | cf.nascar.com | the feeds NASCAR's own website and app read: the Cup, O'Reilly Auto Parts and Truck Series schedules, every session's results, laps led, stages and cautions, the live timing during a session, the points and each driver's season numbers |
 | Action Network | api.actionnetwork.com | every game's spread, total and moneyline at FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers and Bovada, the consensus (the closing line the Betting tab grades finals against), the opening line, and the public's share of bets and money, for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL and MLB. It is the public JSON the Action Network website loads, not a documented API, so it could change without notice; the Betting tab then falls back to ESPN's line. `"betting_sources": false` turns it off. |
-| Kalshi | api.elections.kalshi.com | prediction-market prices for game winners and each league's champion, from Kalshi's public market-data API |
+| Kalshi | api.elections.kalshi.com | prediction-market prices for game winners and each league's champion, and for F1's, NASCAR's, golf's and tennis's races, tournaments, matches and titles, from Kalshi's public market-data API |
 | Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables, read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ (the IOC's own live results feed is licensed to broadcasters only) |
 | Wikimedia Commons | upload.wikimedia.org | college football's bowl logos for a game's corner on the Scoreboard, each fetched once and cached with the other logos |
 | Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; each fetched once and cached with the other logos |
@@ -1518,6 +1582,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
 - **A league from somewhere other than ESPN** is an adapter that speaks ESPN. Every API method returns (source, [fallbacks]), a source being a URL or a Loader, a function that makes its own requests and returns ESPN-shaped JSON through the same cache and background threads. The AHL adapter turns HockeyTech's games, summaries and standings into ESPN's payloads, so every NHL screen works for the AHL unchanged. Minor League Baseball is MLB's Stats API made to speak ESPN (milb_scoreboard, milb_summary with its pitch-by-pitch plays, milb_standings and the rest), its play text put into ESPN's past tense (MILB_TENSE) so that everything that reads a play's words reads it unchanged. MODEL_LEAGUE names the league each new one follows (the WNBA the NBA, women's college basketball men's, the minors MLB, softball college baseball), like() answers "which rules?" where the code asks, and _borrow_tables() fills every per-league table the new league lacks.
 - **Where Python has no curses** (Windows), _vt_curses_module() stands in: the part of curses sportst uses, written as VT escape codes, with the keyboard and mouse read from the console's input records (Windows) or the terminal's escape codes (anywhere else; SPORTST_CURSES=vt tries it). A date without its leading zero goes through strf(), since Windows spells %-d as %#d.
+- **A sport of drivers or players** (F1, NASCAR, golf, tennis) has its tabs in SOLO_TABS and a builder for each, which returns a solo_page: the caption, the list's Lines, its picks (the row each key is on) and a detail function that draws the picked row for a width. draw_solo_tab lays the list beside its detail or, on a narrow screen, one at a time; the same builders print the one-shot modes through SoloPrinter, a stand-in for the App whose fetcher asks at once. Its data comes in through Loaders like any other source.
 - **Olympic sports** are generated from OLYMPIC_GAMES: each sport of each Games becomes a LEAGUES entry like owg2026.hockey-m, so a new Games is one entry there. ESPN tournaments carry their ESPN path; the rest are read from Wikipedia by title ("Luge at the 2030 Winter Olympics"), with WIKI_SPORT_PAGES for sports that share a page.
 
 ## 23. License and disclaimers
