@@ -66026,6 +66026,10 @@ class App:
             picks.append((len(lines), event["ticker"]))
             by_key[event["ticker"]] = (label, event)
             lines.append(line)
+        if errors:
+            lines += [blank()] + wrap_spans(f"Some of Kalshi's markets did not load "
+                                            f"({errors[0]}); sportst asks again soon.", 56,
+                                            "muted")
         lines += [blank()] + wrap_spans("A price is what the market's traders think the "
                                         "chance is, not a forecast of sportst's own.", 56,
                                         "muted")
