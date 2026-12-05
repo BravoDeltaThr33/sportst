@@ -43,6 +43,7 @@ import sys
 import textwrap
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -755,7 +756,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.4.0"
+VERSION = "8.5.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2746,7 +2747,8 @@ class Fetcher:
                 # warning. Everything else is remembered per request and
                 # forgotten the moment that same request next succeeds.
                 quiet = background or (isinstance(key, tuple) and key
-                                       and key[0] in ("odds", "mlbsched", "mlbpbp"))
+                                       and key[0] in ("odds", "mlbsched", "mlbpbp",
+                                                      "golfwiki", "golfmap"))
                 # 8.0.0: no poll published (college baseball and softball
                 # between seasons) is ESPN's 404, not a fault
                 if isinstance(key, tuple) and key and key[0] == "rankings" and \
@@ -32389,6 +32391,12 @@ HELP_TEXT = [
                             "charts, his career from Wikipedia"),
     ("Race tab", "under the championship: the circuit or the track, its facts and "
                  "who has won there"),
+    ("Results tab", "a round or race in full beside the list: its flow lap by lap in "
+                    "LED segments, the result (F1: with each driver's tyres in his row), "
+                    "the pit stops, qualifying and the sprint"),
+    ("Schedule (golf)", "the picked tournament in full: the course drawn from its map, "
+                        "its facts and scorecard, the leaderboard and past champions "
+                        "(under 118 columns enter opens it, enter again its leaderboard)"),
     ("s / S (Stats)", "sort by the next / the previous column (▼ marks it)"),
     ("[ ] (Scorecard)", "the player before / after on the leaderboard"),
     ("[ ]  h / l (Draw)", "the week's other tournaments · earlier / later rounds"),
@@ -34057,6 +34065,15 @@ def meter_spans(fraction, width, style, reverse=False):
         spans.append(("─" * (width - lit), "hair") if track else
                      (" " * (width - lit), "normal"))
     return spans[::-1] if reverse else spans
+
+
+def led_glyph():
+    """The LED segment (8.5.0): the "LED segments" meter look's lamp - the
+    left half of a cell, its lower two thirds, a dark gap after it - whatever
+    look the meters are set to, so the racing charts (the race flow, the
+    tyres, a driver against his teammate) are rows of lamps. A left half
+    block where the terminal cannot draw sextants (METER["blocks"])."""
+    return METER_STYLES["led"][1 if METER["blocks"] else 2][0]
 
 
 def _ink(rgb_hex):
@@ -50944,13 +50961,7 @@ def openf1_race_stints(year, date, timeout=15):
     """Each driver's stints in a Grand Prix, found by its date: {'stints':
     {race number: [(first lap, last lap, compound)]}, 'laps'}; empty when
     OpenF1 has none (it keeps no race before 2023)."""
-    race_at = parse_iso(date)
-    sessions = http_json(f"{OPENF1}/sessions?year={int(year)}&session_name=Race", timeout)
-    key = None
-    for session in sessions if isinstance(sessions, list) else []:
-        start = parse_iso(session.get("date_start"))
-        if race_at and start and abs((start - race_at).total_seconds()) < 36 * 3600:
-            key = session.get("session_key")
+    key = openf1_race_key(year, date, timeout)
     if not key:
         return {"stints": {}, "laps": 0}
     rows = http_json(f"{OPENF1}/stints?session_key={key}", timeout)
@@ -50967,8 +50978,9 @@ def openf1_race_stints(year, date, timeout=15):
 
 
 def f1_tyre_lines(race, stints, room, favorites):
-    """The tyres each driver ran, in finishing order: a bar the race long,
-    each stint in its compound's colour, │ at each stop."""
+    """The tyres each driver ran, in finishing order: a row of LED segments
+    the race long (led_glyph, 8.5.0), each stint lit in its compound's
+    colour, │ at each stop."""
     by_number = (stints or {}).get("stints") or {}
     laps = (stints or {}).get("laps") or 0
     rows = race.get("results") or []
@@ -50976,6 +50988,7 @@ def f1_tyre_lines(race, stints, room, favorites):
         return []
     width = max(10, min(room - 6, laps))
     per = laps / width
+    led = led_glyph()
     lines = [panel_title("TYRES", room, f"{laps} laps · a cell {per:.1f} laps")]
     for row in rows:
         driver = f1_driver(row)
@@ -50983,22 +50996,12 @@ def f1_tyre_lines(race, stints, room, favorites):
         if not mine:
             continue
         line = Line().add(f"{driver['code']:<4} ", solo_style(f1_team(row)["color"], bold=True))
-        for cell in range(width):
-            first = int(cell * per) + 1
-            last = max(first, int((cell + 1) * per))
-            stint = next((s for s in mine if s[0] <= last and s[1] >= first), None)
-            if not stint:
-                line.add(" ", "normal")
-                continue
-            stop = cell and any(first <= s[0] <= last for s in mine[1:])
-            colour = F1_COMPOUNDS.get(stint[2], ("8A8A8A", ""))[0]
-            line.add("│" if stop else "█", "muted" if stop else solo_style(colour,
-                                                                           fallback="normal"))
+        line.extend_spans(f1_tyre_spans(mine, laps, width, led))
         stops = len(mine) - 1
         lines.append(line.add(f" {stops}" if stops else "", "muted"))
     legend = Line().add("     ")
     for name, (colour, word) in F1_COMPOUNDS.items():
-        legend.add("█ ", solo_style(colour, fallback="normal")).add(word + "  ", "muted")
+        legend.add(led + " ", solo_style(colour, fallback="normal")).add(word + "  ", "muted")
     note = "│ a stop · the number of stops at the end"
     if len(legend.text) + len(note) <= room:
         lines.append(legend.add(note, "muted"))
@@ -51006,6 +51009,446 @@ def f1_tyre_lines(race, stints, room, favorites):
         # the key on a line of its own where the pane is too narrow for both
         lines += [fit_line(legend, room), fit_line(Line().add("     " + note, "muted"), room)]
     return lines
+
+
+
+
+# -- 8.5.0: a round of the F1 Results tab, reworked --------------------------------
+#
+# One table carries the result and the tyres (a row of LED segments a
+# driver, his stops counted); a race flow from OpenF1 goes above it - who led
+# each lap, and when the race ran behind the safety car - and the pit stops,
+# qualifying and the sprint go under it in columns, so a round takes a page
+# and a bit rather than four.
+
+F1_FLAG_STYLE = {"": "good", "SC": "warn", "VSC": "medalgold", "RED": "bad"}
+F1_FLAG_WORDS = {"SC": "safety car", "VSC": "virtual safety car", "RED": "red flag"}
+
+
+_OPENF1_RACES = {}      # year -> (when, the season's race sessions): asked for once an hour
+
+
+def openf1_race_key(year, date, timeout=15):
+    """OpenF1's session key for the Grand Prix run on `date` (the race
+    starting within a day and a half of it), or None. The season's races
+    are asked for once an hour: a round's tyres and its race flow both
+    want them."""
+    race_at = parse_iso(date)
+    held = _OPENF1_RACES.get(int(year))
+    if held and time.time() - held[0] < 3600:
+        sessions = held[1]
+    else:
+        sessions = http_json(f"{OPENF1}/sessions?year={int(year)}&session_name=Race", timeout)
+        _OPENF1_RACES[int(year)] = (time.time(), sessions)
+    key = None
+    for session in sessions if isinstance(sessions, list) else []:
+        start = parse_iso(session.get("date_start"))
+        if race_at and start and abs((start - race_at).total_seconds()) < 36 * 3600:
+            key = session.get("session_key")
+    return key
+
+
+def f1_neutral_periods(controls, laps):
+    """The laps a Grand Prix was neutralised, from OpenF1's race control
+    messages: [(first lap, last lap, 'SC' | 'VSC' | 'RED')] - a safety car
+    from "SAFETY CAR DEPLOYED" to "IN THIS LAP", a virtual one ("VSC
+    DEPLOYED") to "VSC ENDING", a red flag on the lap it came out; a new
+    one deployed ends the one before it."""
+    periods, current = [], None
+    rows = [r for r in controls or [] if isinstance(r, dict)]
+    for row in sorted(rows, key=lambda r: str(r.get("date") or "")):
+        text = str(row.get("message") or "").upper()
+        lap = int(_num(row.get("lap_number")) or 0)
+        if not lap:
+            continue
+        # (not "CHEQUERED FLAG", which has "RED FLAG" in it)
+        if re.search(r"\bRED FLAG\b", text) or str(row.get("flag") or "").upper() == "RED":
+            if current:
+                periods.append((current[1], lap, current[0]))
+                current = None
+            if not periods or periods[-1] != (lap, lap, "RED"):
+                periods.append((lap, lap, "RED"))
+        elif row.get("category") == "SafetyCar":
+            kind = "VSC" if "VSC" in text or "VIRTUAL" in text else "SC"
+            if "DEPLOYED" in text:
+                if current:
+                    periods.append((current[1], max(current[1], lap - 1), current[0]))
+                current = [kind, lap]
+            elif current and ("ENDING" in text or "IN THIS LAP" in text):
+                periods.append((current[1], lap, current[0]))
+                current = None
+    if current:
+        periods.append((current[1], max(current[1], min(laps or current[1], current[1] + 2)),
+                        current[0]))
+    return periods
+
+
+def openf1_race_flow(year, date, timeout=15):
+    """Who led a Grand Prix at the end of each lap and when it was
+    neutralised (8.5.0), from OpenF1: {'laps', 'leaders': [car number a
+    lap], 'neutral': f1_neutral_periods}; {} when OpenF1 has no such race.
+    The leader is whoever OpenF1 has first as the winner crosses the line;
+    kept on disk a week (a race once run does not change, and OpenF1 turns
+    everyone away while a session is on)."""
+    def build():
+        key = openf1_race_key(year, date, timeout)
+        if not key:
+            return {}
+        time.sleep(0.4)
+        tops = http_json(f"{OPENF1}/position?session_key={key}&position=1", timeout)
+        changes = []
+        for row in tops if isinstance(tops, list) else []:
+            when = parse_iso(row.get("date")) if isinstance(row, dict) else None
+            if when and row.get("driver_number"):
+                changes.append((when, int(row["driver_number"])))
+        changes.sort()
+        if not changes:
+            return {}
+        winner = changes[-1][1]
+        time.sleep(0.4)
+        laps = http_json(f"{OPENF1}/laps?session_key={key}&driver_number={winner}", timeout)
+        starts, lengths = {}, {}
+        for row in laps if isinstance(laps, list) else []:
+            lap = int(_num(row.get("lap_number")) or 0)
+            when = parse_iso(row.get("date_start"))
+            if lap and when:
+                starts[lap] = when
+                lengths[lap] = _num(row.get("lap_duration"))
+        if not starts:
+            return {}
+        count = max(starts)
+        leaders = []
+        for lap in range(1, count + 1):
+            end = starts.get(lap + 1)
+            if end is None and lap in starts:
+                end = starts[lap] + timedelta(seconds=lengths.get(lap) or 150)
+            if end is None:
+                leaders.append(leaders[-1] if leaders else changes[0][1])
+                continue
+            who = changes[0][1]
+            for when, number in changes:
+                if when > end:
+                    break
+                who = number
+            leaders.append(who)
+        time.sleep(0.4)
+        controls = http_json(f"{OPENF1}/race_control?session_key={key}", timeout)
+        return {"laps": count, "leaders": leaders,
+                "neutral": f1_neutral_periods(controls if isinstance(controls, list) else [],
+                                              count)}
+    return disk_cached(f"f1-flow-{int(year)}-{str(date)[:10]}.v1.json", 7 * 86400, build,
+                       keep_stale=True)
+
+
+def f1_race_flow_lines(race, flow, room):
+    """A Grand Prix at a glance (8.5.0), as NASCAR's (nascar_race_flow): who
+    led at the end of each lap, a lamp a lap (or a few) in his team's colour
+    with his code over the lap he took the lead; the flag under it - green,
+    orange for the safety car, yellow for a virtual one, red for a red flag;
+    each a row of LED segments (led_glyph). Then the laps, and who led how
+    many."""
+    laps = int(_num((flow or {}).get("laps")) or 0)
+    leaders = list((flow or {}).get("leaders") or [])
+    rows = race.get("results") or []
+    if rows and _num(rows[0].get("laps")):
+        laps = min(laps, int(_num(rows[0].get("laps"))))     # not the lap after the flag
+    if laps < 2 or len(leaders) < laps or not rows:
+        return []
+    leaders = leaders[:laps]
+    by_number = {clean(r.get("number") or ""): r for r in rows}
+    led = led_glyph()
+    label_w = 8
+    width = max(10, min(room - label_w - 1, laps))
+    per = laps / width
+
+    def cell_laps(cell):
+        return int(cell * per) + 1, max(int(cell * per) + 1, int((cell + 1) * per))
+
+    def team_style(number):
+        row = by_number.get(str(number))
+        return solo_style(f1_team(row)["color"], bold=True, fallback="accent") if row else "dim"
+    names = [" "] * width
+    name_styles = ["muted"] * width
+    lead = Line().add(f"{'Leader':<{label_w}}", "muted")
+    before = shown = None
+    for cell in range(width):
+        first, last = cell_laps(cell)
+        if cell == width - 1:
+            first = last        # the last cell is whoever led the last lap: the winner
+        span = [n for n in leaders[first - 1:last] if n is not None]
+        # the one who led most of the cell's laps, the later one on a tie
+        best = max(reversed(span), key=span.count) if span else None
+        lead.add(led, team_style(best) if best is not None else "dim")
+        if best is not None and best != before:
+            row = by_number.get(str(best))
+            code = f1_driver(row)["code"] if row else str(best)
+            if best != shown and cell + len(code) <= width and \
+                    all(c == " " for c in names[max(0, cell - 1):cell + len(code) + 1]):
+                names[cell:cell + len(code)] = list(code)
+                name_styles[cell:cell + len(code)] = [team_style(best)] * len(code)
+                shown = best
+            before = best
+    over = Line().add(" " * label_w)
+    for char, style in zip(names, name_styles):
+        over.add(char, style if char != " " else "normal")
+    neutral = [tuple(p) for p in (flow or {}).get("neutral") or []
+               if isinstance(p, (list, tuple)) and len(p) == 3]
+    rank = {"RED": 3, "SC": 2, "VSC": 1}
+    flags = Line().add(f"{'Flag':<{label_w}}", "muted")
+    for cell in range(width):
+        first, last = cell_laps(cell)
+        kinds = [k for a, b, k in neutral if int(a) <= last and int(b) >= first]
+        kind = max(kinds, key=lambda k: rank.get(k, 0)) if kinds else ""
+        flags.add(led, F1_FLAG_STYLE.get(kind, "good"))
+    scale = [" "] * width
+    for lap in [1] + list(range(10, laps, 10)) + [laps]:
+        text = str(lap)
+        at = min(width - len(text), int((lap - 1) / per))
+        if all(scale[i] == " " for i in range(max(0, at - 1), min(width, at + len(text) + 1))):
+            scale[at:at + len(text)] = list(text)
+    changes = sum(1 for a, b in zip(leaders, leaders[1:]) if a is not None and b is not None
+                  and a != b)
+    counted = {kind: sum(1 for p in neutral if p[2] == kind) for kind in ("SC", "VSC", "RED")}
+
+    def noted(short):
+        """The title's note: the laps, the neutralised spells and the lead
+        changes ('1 VSC' rather than '1 virtual safety car' where narrow)."""
+        note = [f"{laps} laps"]
+        for kind in ("SC", "VSC", "RED"):
+            count = counted[kind]
+            if count:
+                word = kind if short and kind != "RED" else F1_FLAG_WORDS[kind]
+                note.append(f"{count} {word}{'s' if count > 1 and word.islower() else ''}")
+        note.append(f"{changes} lead change{'s' if changes != 1 else ''}")
+        return " · ".join(note)
+    note = noted(False)
+    if len(note) + 15 > room:
+        note = noted(True)
+    lines = [panel_title("RACE FLOW", room, note), over, lead, flags,
+             Line().add(" " * label_w).add("".join(scale).rstrip(), "muted")]
+    tally = {}
+    for number in leaders:
+        if number is not None:
+            tally[number] = tally.get(number, 0) + 1
+    who = Line().add(" " * label_w)
+    for number, count in sorted(tally.items(), key=lambda item: -item[1]):
+        row = by_number.get(str(number))
+        code = f1_driver(row)["code"] if row else str(number)
+        who.add(led + " ", team_style(number)).add(f"{code} {count}   ", "muted")
+    keys = Line().add(" " * label_w)
+    for kind in ("SC", "VSC", "RED"):
+        if counted[kind]:
+            keys.add(led + " ", F1_FLAG_STYLE[kind]).add(F1_FLAG_WORDS[kind] + "   ", "muted")
+    if len(who.text) + len(keys.text) - label_w <= room:
+        lines.append(fit_line(who.extend_spans(list(keys)[1:]), room))
+    else:
+        lines += [fit_line(who, room)] + ([fit_line(keys, room)] if counted and
+                                          keys.text.strip() else [])
+    return lines
+
+
+def f1_tyre_spans(mine, laps, width, led):
+    """A driver's stints (first lap, last lap, compound) as `width` LED
+    segments the race long, each lit in its compound's colour, │ at a stop."""
+    per = laps / width
+    spans = []
+    for cell in range(width):
+        first = int(cell * per) + 1
+        last = max(first, int((cell + 1) * per))
+        stint = next((s for s in mine if s[0] <= last and s[1] >= first), None)
+        if not stint:
+            spans.append((" ", "normal"))
+            continue
+        stop = cell and any(first <= s[0] <= last for s in mine[1:])
+        colour = F1_COMPOUNDS.get(stint[2], ("8A8A8A", ""))[0]
+        spans.append(("│", "muted") if stop else
+                     (led, solo_style(colour, fallback="normal")))
+    return spans
+
+
+F1_TYRES_MIN = 18       # the fewest segments a driver's tyres take in the result's row
+
+
+def f1_classification_lines(race, stints, room, favorites):
+    """A Grand Prix's result as one table (8.5.0): each driver's place, his
+    team, where he started and the places he made, his laps, his time or
+    gap, his points (• the fastest lap) and the tyres he ran - LED segments
+    the race long, his stops counted - what 8.4.0 showed as a table, then a
+    chart of its own. (lines, tyres shown): the tyres are left for the
+    chart (f1_tyre_lines) where there is no room for them in the row."""
+    rows = race.get("results") or []
+    if not rows:
+        return [], False
+    by_number = (stints or {}).get("stints") or {}
+    laps = int((stints or {}).get("laps") or 0)
+    fixed = 51      # star, place, team, grid, laps, time, points, the mark
+    name_w = clamp(room - fixed - F1_TYRES_MIN - 4, 12, 17)
+    tyre_w = min(laps, room - fixed - name_w - 4) if by_number and laps else 0
+    inline = tyre_w >= F1_TYRES_MIN
+    if not inline:
+        name_w = clamp(room - fixed, 12, 22)
+    led = led_glyph()
+    head = Line().add(f" {'Pos':>3} ", "header").add(f"{'Driver':<{name_w}}", "header")
+    head.add(f"{'Team':<13}{'Grid':>4}    {'Laps':>4} {'Time / gap':<14}{'Pts':>4}  ", "header")
+    if inline:
+        head.add(f" {'Tyres':<{tyre_w}}", "header").add(" St", "header")
+    lines = [head]
+    for row in rows:
+        driver, team = f1_driver(row), f1_team(row)
+        line = Line()
+        solo_star(line, favorites, "f1", f1_fav(driver))
+        pos = clean(row.get("positionText") or row.get("position") or "")
+        line.add(f"{pos:>3} ", "accent" if pos in ("1", "2", "3") else "normal")
+        line.add(f"{solo_cut(driver['name'], name_w - 1):<{name_w}}",
+                 solo_style(team["color"], bold=pos == "1"))
+        line.add(f"{solo_cut(team['name'], 12):<13}", "dim")
+        grid = clean(row.get("grid") or "")
+        line.add(f"{'pit' if grid == '0' else grid:>4}", "muted")
+        try:
+            moved = int(grid) - int(row.get("position")) if grid not in ("", "0") else 0
+        except (TypeError, ValueError):
+            moved = 0
+        line.add(f" {'▲' if moved > 0 else '▼'}{abs(moved):<2}" if moved else "    ",
+                 "good" if moved > 0 else "bad")
+        status = clean(row.get("status") or "")
+        when = clean(dig(row, "Time", "time", default="") or "")
+        if not when:
+            when = status if status not in ("Finished",) else ""
+        line.add(f"{clean(row.get('laps') or ''):>4} ", "muted")
+        line.add(f"{solo_cut(when, 13):<14}", "normal" if dig(row, "Time", "time") else "bad")
+        points = _num(row.get("points")) or 0
+        line.add(f"{points:>4g}" if points else f"{'':>4}", "bold" if points else "muted")
+        fastest = dig(row, "FastestLap", "rank") == "1"
+        line.add(" •" if fastest else "  ", "accent")
+        if inline:
+            mine = by_number.get(clean(row.get("number") or "")) or []
+            line.add(" ")
+            if mine:
+                line.extend_spans(f1_tyre_spans(mine, laps, tyre_w, led))
+                line.add(f"{len(mine) - 1:>3}" if len(mine) > 1 else f"{'':>3}", "muted")
+        lines.append(line)
+    if inline:
+        keys = Line()
+        for name, (colour, word) in F1_COMPOUNDS.items():
+            keys.add(led, solo_style(colour, fallback="normal")).add(f" {word}  ", "muted")
+        keys.add("│ a stop · St the stops", "muted")
+        legend = Line().add(" " * max(1, min(fixed + name_w, room - len(keys.text))))
+        lines.append(fit_line(legend.extend_spans(list(keys)), room))
+    fastest = next((r for r in rows if dig(r, "FastestLap", "rank") == "1"), None)
+    if fastest:
+        driver = f1_driver(fastest)
+        lines.append(Line().add("  • ", "accent").add(
+            f"Fastest lap: {driver['name']} {dig(fastest, 'FastestLap', 'Time', 'time')}"
+            f" (lap {dig(fastest, 'FastestLap', 'lap')})", "muted"))
+    return lines, inline
+
+
+def f1_pit_lines(race, stops, room):
+    """Every pit stop of a Grand Prix in columns (8.5.0; a line a driver
+    before): his code, then each stop's lap and the time in the pit lane,
+    in finishing order, down the columns."""
+    by_driver = {}
+    for stop in stops or []:
+        if isinstance(stop, dict):
+            by_driver.setdefault(stop.get("driverId"), []).append(stop)
+    entries = []
+    for row in race.get("results") or []:
+        driver = f1_driver(row)
+        mine = by_driver.get(driver["id"]) or []
+        if not mine:
+            continue
+        line = Line().add(f"{driver['code']:<4}", solo_style(f1_team(row)["color"], bold=True))
+        for index, stop in enumerate(mine):
+            line.add(("  " if index else "") + f"{clean(stop.get('lap') or ''):>2}", "accent")
+            line.add(f" {clean(stop.get('duration') or '')}", "normal")
+        entries.append(line)
+    if not entries:
+        return []
+    col_w = max(len(e.text) for e in entries) + 3
+    cols = max(1, min(4, (room + 3) // col_w))
+    if cols == 1 or max(len(e.text) for e in entries) > room:
+        return [panel_title("PIT STOPS", room, "lap · seconds in the pit lane")] + \
+            [fit_line(e, room) for e in entries]
+    down = -(-len(entries) // cols)
+    lines = [panel_title("PIT STOPS", room, "lap · seconds in the pit lane")]
+    for r in range(down):
+        line = Line()
+        for c in range(cols):
+            index = c * down + r
+            if index >= len(entries):
+                break
+            if c:
+                line.add(" " * (c * col_w - len(line.text)))
+            line.extend_spans(list(entries[index]))
+        lines.append(line)
+    return lines
+
+
+def f1_session_lines(race, kind, favorites):
+    """Qualifying (Q1, Q2 and Q3) or the sprint in short, the drivers by
+    their codes (8.5.0): about 36 columns, to stand beside each other."""
+    rows = race.get(kind) or []
+    if not rows:
+        return []
+    timed = kind == "qualifying" and any(row.get(p) for row in rows for p in ("Q1", "Q2", "Q3"))
+    if kind == "qualifying":
+        head = Line().add(f" {'P':>3}  {'':<4}", "header")
+        if timed:
+            head.add(f"{'Q1':>9}{'Q2':>9}{'Q3':>9}", "header")
+    else:
+        head = Line().add(f" {'P':>3}  {'':<4}{'Laps':>4} {'Time / gap':<11}{'Pts':>3}"
+                          f"{'Grid':>5}", "header")
+    lines = [head]
+    for row in rows:
+        driver, team = f1_driver(row), f1_team(row)
+        line = Line()
+        solo_star(line, favorites, "f1", f1_fav(driver))
+        pos = clean(row.get("positionText") or row.get("position") or "")
+        line.add(f"{pos:>3}  ", "accent" if pos in ("1", "2", "3") else "normal")
+        line.add(f"{driver['code']:<4}", solo_style(team["color"], bold=pos == "1"))
+        if kind == "qualifying":
+            for part in ("Q1", "Q2", "Q3") if timed else ():
+                line.add(f"{clean(row.get(part) or ''):>9}", "normal")
+        else:
+            status = clean(row.get("status") or "")
+            when = clean(dig(row, "Time", "time", default="") or "")
+            if not when:
+                when = status if status not in ("Finished",) else ""
+            line.add(f"{clean(row.get('laps') or ''):>4} ", "muted")
+            line.add(f"{solo_cut(when, 10):<11}", "normal" if dig(row, "Time", "time") else "bad")
+            points = _num(row.get("points")) or 0
+            line.add(f"{points:>3g}" if points else f"{'':>3}", "bold" if points else "muted")
+            grid = clean(row.get("grid") or "")
+            line.add(f"{'pit' if grid == '0' else grid:>5}", "muted")
+        lines.append(line)
+    return lines
+
+
+def f1_sessions_block(race, room, favorites):
+    """Qualifying and the sprint under the result (8.5.0): side by side where
+    they fit, qualifying in two halves side by side on a weekend without a
+    sprint, else one under the other."""
+    quali = f1_session_lines(race, "qualifying", favorites)
+    sprint = f1_session_lines(race, "sprint", favorites)
+    gap = 4
+    if not quali and not sprint:
+        return []
+    widths = [max(len(l.text) for l in part) if part else 0 for part in (quali, sprint)]
+    if quali and sprint and widths[0] + gap + widths[1] <= room:
+        left = [panel_title("QUALIFYING", widths[0])] + quali
+        right = [panel_title("SPRINT", widths[1])] + sprint
+        return side_by_side([left, right], room, gap)
+    if quali and not sprint and 2 * widths[0] + gap <= room and len(quali) > 12:
+        half = 1 + (len(quali) - 1 + 1) // 2
+        left = quali[:half]
+        right = [quali[0]] + quali[half:]
+        return [panel_title("QUALIFYING", room)] + side_by_side([left, right], room, gap)
+    out = []
+    if sprint:
+        out += [panel_title("SPRINT", room)] + sprint
+    if quali:
+        out += ([blank()] if out else []) + [panel_title("QUALIFYING", room)] + quali
+    return out
 
 
 # -- 8.4.0: a driver's or a player's profile ---------------------------------------
@@ -51071,12 +51514,38 @@ def wiki_infobox_image(html):
     return ""
 
 
+def wiki_figures(text):
+    """The pictures in an article's body with their captions (8.5.0):
+    [(file name, caption, width, height)], 'en:' before a file kept on
+    English Wikipedia; the infobox's own picture is not among them."""
+    out = []
+    for match in re.finditer(r"<figure\b[^>]*>(.*?)</figure>", text or "", re.S):
+        body = match.group(1)
+        tag = re.search(r"<img\b[^>]*>", body)
+        src = re.search(r'\bsrc="([^"]+)"', tag.group(0)) if tag else None
+        found = re.search(r"/wikipedia/(commons|en)/(?:thumb/)?[0-9a-f]/[0-9a-f]{2}/([^/?\"]+)",
+                          src.group(1)) if src else None
+        if not found:
+            continue
+        size = [re.search(rf'data-file-{side}="(\d+)"', tag.group(0)) for side in
+                ("width", "height")]
+        caption = re.search(r"<figcaption\b[^>]*>(.*?)</figcaption>", body, re.S)
+        words = html.unescape(re.sub(r"<[^>]+>", "", caption.group(1))) if caption else ""
+        out.append((("en:" if found.group(1) == "en" else "") +
+                    urllib.parse.unquote(found.group(2)), " ".join(words.split()),
+                    int(size[0].group(1)) if size[0] else 0,
+                    int(size[1].group(1)) if size[1] else 0))
+    return out
+
+
 def wiki_lead(title, timeout=15, max_age=WIKI_LEAD_AGE):
     """The top of a Wikipedia article: {'title', 'missing', 'infobox', 'lead',
-    'image'} - its infobox tables, its first paragraph and the infobox's
-    picture (wiki_infobox_image), kept on disk for max_age."""
+    'image', 'figures'} - its infobox tables, its first paragraph, the
+    infobox's picture (wiki_infobox_image) and (8.5.0) the pictures further
+    down with their captions (wiki_figures), kept on disk for max_age."""
+    # v2 (8.5.0): with the figures
     path = os.path.join(WIKI_DIR, re.sub(r"[^A-Za-z0-9_.-]+", "_", title)[:150]
-                        + ".lead.v1.json")
+                        + ".lead.v2.json")
     try:
         if time.time() - os.path.getmtime(path) < max_age:
             with open(path, "r", encoding="utf-8") as handle:
@@ -51085,7 +51554,8 @@ def wiki_lead(title, timeout=15, max_age=WIKI_LEAD_AGE):
         pass
     text = wiki_fetch(title, timeout)
     if text is None:
-        page = {"title": title, "missing": True, "infobox": [], "lead": "", "image": ""}
+        page = {"title": title, "missing": True, "infobox": [], "lead": "", "image": "",
+                "figures": []}
     else:
         cut = text.find("<h2")
         top = text[:cut] if cut > 0 else text
@@ -51094,7 +51564,7 @@ def wiki_lead(title, timeout=15, max_age=WIKI_LEAD_AGE):
         parser.close()
         page = {"title": title, "missing": False, "infobox": parser.infobox,
                 "lead": parser.sections[0]["lead"] if parser.sections else "",
-                "image": wiki_infobox_image(top)}
+                "image": wiki_infobox_image(top), "figures": wiki_figures(text)}
     try:
         os.makedirs(WIKI_DIR, exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as handle:
@@ -51122,7 +51592,7 @@ def wiki_person(titles, wanted, timeout=15):
         if not wanted or any(word.lower() in text for word in wanted):
             return page
     return {"title": titles[0] if titles else "", "missing": True, "infobox": [],
-            "lead": "", "image": ""}
+            "lead": "", "image": "", "figures": []}
 
 
 def wiki_infobox_blocks(page):
@@ -51328,9 +51798,10 @@ def braille_lines(series, width, height, top=None, bottom=0.0):
 
 def h2h_line(label, mine, theirs, width, mine_style, theirs_style="muted", label_w=12,
              shown=None):
-    """'Qualifying    14 ██████████████░░░░░░░░ 10': one bar split in
-    proportion, his share in his style from the left and the other's after
-    it; `shown` the two numbers as text when they are not the counts."""
+    """'Qualifying    14 ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌ 10': one row of LED segments
+    (led_glyph, 8.5.0) split in proportion, his share lit in his style from
+    the left and the other's after it; `shown` the two numbers as text when
+    they are not the counts."""
     mine, theirs = mine or 0, theirs or 0
     left, right = (shown or (f"{mine:g}", f"{theirs:g}"))
     left, right = f"{left:>4} ", f" {right:<4}"
@@ -51338,7 +51809,8 @@ def h2h_line(label, mine, theirs, width, mine_style, theirs_style="muted", label
     total = mine + theirs
     cells = int(round(bar * mine / total)) if total else bar // 2
     line = Line().add(f"{label:<{label_w}}", "muted").add(left, "bold")
-    line.add("█" * cells, mine_style).add("█" * (bar - cells), theirs_style)
+    led = led_glyph()
+    line.add(led * cells, mine_style).add(led * (bar - cells), theirs_style)
     return line.add(right, "normal")
 
 
@@ -52248,17 +52720,231 @@ def nascar_car_picture(series, number, colour, width, height, timeout=15):
     return {"png": stock_car_png(width, height, body, badge)}
 
 
+# 8.5.0: a NASCAR driver's car, from the photos in his Wikipedia article -
+# NASCAR's own site turns sportst away and its feeds have no pictures of the
+# cars - by their captions: "Blaney's No. 12 Ford at Las Vegas Motor
+# Speedway in 2026." What a caption may not say for the picture to be his
+# car, now; then what belongs to another series than the one shown.
+NASCAR_PHOTO_NOT_CAR = re.compile(
+    r"(?i)celebrat|victory lane|after winning|after scoring|president|white house|\bson\b|"
+    r"daughter|\bwife\b|introduc|engine|\bhood\b|trophy|broadcast|\bshop\b|\blogo\b|climb|"
+    r"crash|wreck|standing|beside|member of|burnout|interview|helmet|\bfans?\b|autograph|"
+    r"alongside|battl|three.wide|tow truck|pit road|garage|panorama|damaged|memorial|flowers")
+NASCAR_PHOTO_OTHER = {
+    1: r"truck|f-150|silverado|tundra|xfinity|nationwide|busch|o'reilly|arca|k&n|"
+       r"east series|west series|midget|late model|modified|pass car|legends|sprint car|"
+       r"dirt|supercars|bathurst|le mans|commodore|holden|ferrari|mclaren|bmw|gt3|indy ?car|"
+       r"indianapolis 500|indy 500|12 hour|6 hour|imsa|rolex|trans.am|rallycross",
+    2: r"truck|f-150|silverado|tundra|cup car|cup series|sprint cup|arca|k&n|east series|"
+       r"west series|midget|late model|modified|legends|sprint car|dirt|supercars|indy ?car",
+    3: r"xfinity|nationwide|busch|o'reilly|cup car|cup series|sprint cup|arca|k&n|"
+       r"east series|west series|midget|late model|modified|legends|sprint car|dirt|indy ?car",
+}
+NASCAR_PHOTO_SHAPE = 2.6        # the band a photo is cut to: a stock car side on fills it
+
+
+def nascar_car_figure(figures, number, series=1, season=None):
+    """The photo of a driver's car among his article's pictures
+    (wiki_figures): (file, caption). One that shows his number now - in its
+    caption ("No. 12") or its file's name - from the last five years, the
+    newest; else one from this season or last that shows no other number;
+    ('', '') when none will do (a portrait, two cars, another series, him
+    and not his car)."""
+    season = int(season or nascar_season())
+    number = str(number or "").strip()
+    other = re.compile(r"(?i)" + NASCAR_PHOTO_OTHER.get(int(series or 1), NASCAR_PHOTO_OTHER[1]))
+    best, best_key = ("", ""), None
+    for name, caption, width, height in figures or []:
+        if not width or not height or width < 1.3 * height:
+            continue                    # a portrait, or a square: not a car side on
+        if NASCAR_PHOTO_NOT_CAR.search(caption) or \
+                other.search(f"{caption} {name.replace('_', ' ')}"):
+            continue
+        years = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20\d\d)(?!\d)", caption)] or \
+            [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20\d\d)(?!\d)", name)]
+        if not years:
+            continue
+        year = max(years)
+        shown = set(re.findall(r"(?i)(?:No\.?\s*|#)(\d{1,3})\b", caption))
+        mine = bool(number) and (number in shown or bool(re.search(
+            rf"(?:^|[_ ]){re.escape(number)}[_ ]", name)))
+        if len(shown) > 1:
+            continue                    # two cars
+        if (year < season - 5) if mine else (shown or year < season - 1):
+            continue
+        key = (mine, year, bool(re.search(r"(?i)\bcar\b|chevrolet|ford|toyota|camaro|"
+                                          r"mustang|camry", caption)))
+        if best_key is None or key > best_key:
+            best, best_key = (name, caption), key
+    return best
+
+
+def wiki_band_picture(name, width, height, timeout=15):
+    """{'png'}: a Wikimedia photo, 500 pixels wide, cut round its middle to
+    width x height's shape (8.5.0: a NASCAR car side on, nascar_car_figure)."""
+    image = image_decode(picture_bytes(wikimedia_thumb(name, 500), timeout))
+    if image is None:
+        raise ValueError(f"{name}: not a picture sportst can read")
+    src_w, src_h, data = image
+    shape = width / max(1, height)
+    cut_w, cut_h = src_w, src_h
+    if src_w / max(1, src_h) < shape:
+        cut_h = max(1, int(round(src_w / shape)))
+    else:
+        cut_w = max(1, int(round(src_h * shape)))
+    x0, y0 = (src_w - cut_w) // 2, (src_h - cut_h) // 2
+    out = bytearray(cut_w * cut_h * 4)
+    for y in range(cut_h):
+        start = ((y0 + y) * src_w + x0) * 4
+        out[y * cut_w * 4:(y + 1) * cut_w * 4] = data[start:start + cut_w * 4]
+    return {"png": png_encode(cut_w, cut_h, out)}
+
+
+# 8.5.0: a NASCAR driver's rating race by race, drawn as a picture under its
+# labels where the terminal shows pictures (UNDER): a smooth line over a
+# shaded area in his make's colour, a dot a race (a bigger gold one for a
+# win, the best ringed), on dashed lines at 50, 100 and 150 - NASCAR's
+# rating runs from 0 to 150, and 100 is a good day. Braille dots elsewhere,
+# as in 8.4.0.
+RATING_TOP = 150.0
+RATING_ROWS = 7         # the lines at 150, 100, 50 and 0 in the middle of rows 0, 2, 4, 6
+RATING_GOLD = (240, 192, 48)
+
+
+def rating_png(spec, cw, ch):
+    """The driver rating chart's picture (nascar_rating_lines): spec
+    {'cols', 'rows', 'c0', 'c1', 'points', 'wins', 'best', 'rgb'}."""
+    cw, ch = max(4, int(cw)), max(8, int(ch))
+    W, H = spec["cols"] * cw, spec["rows"] * ch
+    buf = bytearray(W * H * 4)
+    stride = W * 4
+    rows = spec["rows"]
+    X0, X1 = spec["c0"] * cw, min(W, spec["c1"] * cw)
+    points = spec.get("points") or ()
+    if X1 - X0 < 8 or len(points) < 2:
+        return png_encode(W, H, buf)
+    rgb = hex_to_rgb("#" + str(spec.get("rgb") or "")) or (200, 200, 200)
+    bright = _mix(rgb, (255, 255, 255), 0.2)
+    white = (255, 255, 255)
+
+    def ypx(value):
+        value = max(0.0, min(RATING_TOP, value))
+        return (0.5 + (RATING_TOP - value) / RATING_TOP * (rows - 1)) * ch
+    for value in (0.0, 50.0, 100.0, 150.0):
+        y = min(H - 1, int(ypx(value)))
+        alpha = 0.3 if value == 100.0 else 0.13
+        for x in range(X0, X1):
+            if (x // 3) % 2 == 0:
+                _blend(buf, y * stride + x * 4, white, alpha)
+    step = (X1 - X0) / len(points)
+    marks = [(X0 + (i + 0.5) * step, ypx(p)) if p is not None else None
+             for i, p in enumerate(points)]
+    known = [m for m in marks if m]
+    if len(known) < 2:
+        return png_encode(W, H, buf)
+    base = ypx(0.0)
+    # the shading under the line, strongest just under it
+    k = 0
+    for x in range(int(known[0][0]), int(known[-1][0]) + 1):
+        while k < len(known) - 2 and known[k + 1][0] < x + 0.5:
+            k += 1
+        (xa, ya), (xb, yb) = known[k], known[k + 1]
+        t = max(0.0, min(1.0, (x + 0.5 - xa) / max(1e-9, xb - xa)))
+        top = ya + (yb - ya) * t
+        span = max(1.0, base - top)
+        for y in range(max(0, int(top)), min(H, int(base) + 1)):
+            cover = min(1.0, max(0.0, min(y + 1, base) - max(y, top)))
+            if cover > 0:
+                _blend(buf, y * stride + x * 4, rgb,
+                       cover * (0.42 - 0.34 * (y + 0.5 - top) / span))
+    thick = max(1.6, ch / 9.0)
+    for (xa, ya), (xb, yb) in zip(known, known[1:]):
+        _aa_segment(buf, W, H, xa, ya, xb, yb, thick, bright, 0.95)
+    radius = max(1.8, min(step * 0.3, ch / 7.0))
+    pale = _mix(rgb, (255, 255, 255), 0.55)
+    wins = spec.get("wins") or ()
+    for index, mark in enumerate(marks):
+        if not mark:
+            continue
+        won = index < len(wins) and wins[index]
+        size = radius * (1.4 if won else 1.0)
+        _aa_disc(buf, W, H, mark[0], mark[1], size + 0.9, (12, 14, 18), 0.9)
+        _aa_disc(buf, W, H, mark[0], mark[1], size, RATING_GOLD if won else pale, 1.0)
+    best = spec.get("best")
+    if best is not None and 0 <= best < len(marks) and marks[best]:
+        _aa_ring(buf, W, H, marks[best][0], marks[best][1], radius + 2.6, 1.4, white, 0.9)
+    return png_encode(W, H, buf)
+
+
+def nascar_rating_lines(mine, colour, style, room):
+    """The DRIVER RATING panel of a NASCAR driver's profile (8.5.0): his
+    rating in each race of `mine` [(race, loop numbers)] - a picture under
+    its labels (rating_png) where the terminal shows pictures, braille dots
+    elsewhere - the race numbers under it, then his average and his best."""
+    ratings = [_num(numbers.get("rating")) for _, numbers in mine]
+    known = [(r, race) for (race, _), r in zip(mine, ratings) if r is not None]
+    if len(known) < 2:
+        return []
+    best_rating, best_race = max(known, key=lambda pair: pair[0])
+    best = next(i for i, r in enumerate(ratings) if r == best_rating)
+    average = sum(r for r, _ in known) / len(known)
+    gutter = 5
+    lines = [panel_title("DRIVER RATING", room, "race by race · 0 to 150")]
+    if UNDER["on"]:
+        chart_w = max(20, min(room - gutter - 1, 4 * len(ratings), 72))
+        labels = {0: "150", 2: "100", 4: "50", 6: "0"}
+        chart = [Line().add(f"{labels.get(row, ''):>4} ", "muted").add(" " * chart_w)
+                 for row in range(RATING_ROWS)]
+        wins = tuple(int(_num(numbers.get("ps")) or 0) == 1 for _, numbers in mine)
+        spec = {"cols": gutter + chart_w, "rows": RATING_ROWS, "c0": gutter,
+                "c1": gutter + chart_w, "points": tuple(ratings), "wins": wins,
+                "best": best, "rgb": str(colour or "")}
+        number = underlay_number(("rating", repr(spec)),
+                                 lambda cw, ch, s=spec: rating_png(s, cw, ch),
+                                 gutter + chart_w, RATING_ROWS)
+        lines += underlay_lines(chart, number)
+        # the races' numbers under their dots
+        scale = [" "] * chart_w
+        count = len(ratings)
+        for index in [0] + list(range(4, count, 5)) + ([count - 1] if count > 1 else []):
+            text = str(index + 1)
+            at = min(chart_w - len(text), max(0, int((index + 0.5) * chart_w / count)
+                                              - len(text) // 2))
+            if all(c == " " for c in scale[max(0, at - 1):at + len(text) + 1]):
+                scale[at:at + len(text)] = list(text)
+        lines.append(Line().add(" " * gutter).add("".join(scale).rstrip(), "muted"))
+    else:
+        chart_w = max(20, min(room - 12, 64))
+        plot = braille_lines([([100.0] * len(ratings), "hair"), (ratings, style)],
+                             chart_w, 4, RATING_TOP, 0.0)
+        for index, line in enumerate(plot):
+            label = " 150 " if index == 0 else "   0 " if index == len(plot) - 1 else "     "
+            lines.append(Line().add(label, "muted").extend_spans(line))
+    summary = Line().add(" " * gutter).add(f"average {average:.1f}", "normal")
+    summary.add(f" · best {best_rating:.1f} at {best_race.get('track') or best_race.get('name')}",
+                "muted")
+    note = " · gold dots, wins" if UNDER["on"] else " · the faint line is 100"
+    if len(summary.text) + len(note) <= room:
+        lines.append(summary.add(note, "muted"))
+    else:
+        lines.append(fit_line(summary, room) if len(summary.text) > room else summary)
+        lines.append(Line().add(" " * gutter + note[3:], "muted"))
+    return lines
+
+
 def nascar_race_flow(race, room):
     """A finished NASCAR race at a glance (8.4.0): who led it lap by lap, a
-    cell a few laps in the leader's make's colour; the cautions in yellow
-    under it with the stage breaks marked; then the laps each driver led, as
-    bars."""
+    lamp a few laps in the leader's make's colour; the flag under it, green
+    or the cautions' yellow, with the stage breaks marked (a row of LED
+    segments each since 8.5.0, led_glyph); then the laps each driver led,
+    as bars."""
     laps = int(_num(race.get("actual_laps")) or _num(race.get("scheduled_laps")) or 0)
     leaders = [r for r in race.get("race_leaders") or [] if isinstance(r, dict)]
     results = [r for r in race.get("results") or [] if isinstance(r, dict)]
     if laps < 2 or not leaders:
         return []
     by_car = {clean(r.get("car_number") or ""): r for r in results}
+    led = led_glyph()
     label_w = 8
     width = max(10, min(room - label_w - 1, laps))
     per = laps / width
@@ -52279,14 +52965,14 @@ def nascar_race_flow(race, room):
                 best, most = row, share
         car = by_car.get(clean((best or {}).get("car_number") or ""), {})
         colour = nascar_make(car.get("car_make"))[1]
-        lead.add("█", solo_style(colour, fallback="accent"))
+        lead.add(led, solo_style(colour, fallback="accent"))
     flags = Line().add(f"{'Flag':<{label_w}}", "muted")
     cautions = [r for r in race.get("caution_segments") or [] if isinstance(r, dict)]
     for cell in range(width):
         first, last = cell_laps(cell)
         yellow = any(int(c.get("start_lap") or 0) <= last and int(c.get("end_lap") or 0) >= first
                      for c in cautions)
-        flags.add("█" if yellow else "▁", "warn" if yellow else "good")
+        flags.add(led, "warn" if yellow else "good")
     stage_ends, total = [], 0
     for n in (1, 2, 3):
         length = int(_num(race.get(f"stage_{n}_laps")) or 0)
@@ -52317,9 +53003,9 @@ def nascar_race_flow(race, room):
     for make in dict.fromkeys(nascar_make(r.get("car_make"))[0] for r in results
                               if r.get("car_make")):
         colour = nascar_make(make)[1]
-        makes += [("█ ", solo_style(colour, fallback="accent")), (make + "   ", "muted")]
+        makes += [(led + " ", solo_style(colour, fallback="accent")), (make + "   ", "muted")]
     if makes:
-        lines.append(Line().add(" " * label_w).extend_spans(makes).add("█ ", "warn")
+        lines.append(Line().add(" " * label_w).extend_spans(makes).add(led + " ", "warn")
                      .add("caution", "muted"))
     led = sorted((r for r in results if int(_num(r.get("laps_led")) or 0) > 0),
                  key=lambda r: -int(_num(r.get("laps_led")) or 0))[:6]
@@ -52379,6 +53065,8 @@ def golf_board(event_id=None, timeout=15):
         return {"name": "", "players": []}
     event = next((e for e in events if e.get("primary")), events[0])
     comp = (event.get("competitions") or [{}])[0] or {}
+    if not isinstance(comp, dict):
+        comp = {}       # 8.5.0: a team event's (the Presidents Cup's) are its matches
     tournament = event.get("tournament") or {}
     status = dig(comp, "status", "type", default={}) or dig(event, "status", "type",
                                                            default={}) or {}
@@ -52510,6 +53198,785 @@ def golf_schedule(year, timeout=15):
             "purse": clean(dig(event, "purse", "displayValue", default="") or ""),
             "defending": clean(defending.get("displayName") or "")})
     return {"season": year, "events": out}
+
+
+# -- 8.5.0: the tournament on the golf Schedule tab -----------------------------------
+#
+# Beside the season's list on the PGA Schedule tab, the picked tournament in
+# full: its course drawn from the map with each hole numbered, the course in a
+# table (par and yardage, the nines, its longest and shortest holes, who
+# designed it), the scorecard with every hole's par and length, the
+# leaderboard's top five (this week's, or the final one), the tournament's
+# story and record from its Wikipedia article, and who has won it - the
+# latest champions, and the most wins as bars. ESPN has every course's holes;
+# the drawing is made here from OpenStreetMap's holes, fairways, greens,
+# bunkers and water (Nominatim finds the course, Overpass reads it: data ©
+# OpenStreetMap contributors, under the ODbL).
+
+OSM_SEARCH = "https://nominatim.openstreetmap.org/search"
+# Overpass: the main server, then a public mirror when it does not answer
+OSM_OVERPASS = ("https://overpass-api.de/api/interpreter",
+                "https://maps.mail.ru/osm/tools/overpass/api/interpreter")
+OSM_AGENT = f"sportst/{VERSION} (terminal sports scoreboard)"
+COURSE_MAP_AGE = 30 * 86400         # a course's map data, kept on disk
+COURSE_HOLES_MIN = 9                # holes told apart from the club's others that
+                                    # make a course (a nine): not a named hole
+_OSM_LOCK = threading.Lock()
+_OSM_LAST = [0.0]
+# the words of a course's name that do not tell it from another
+GOLF_NAME_NOISE = {"golf", "club", "course", "courses", "country", "the", "and", "at", "of",
+                   "gc", "cc", "gcc", "resort", "spa", "links", "a", "de", "la", "del", "el",
+                   "lodge", "inn", "hotel"}
+# OpenStreetMap's golf areas, as the drawing names them, in the order drawn
+GOLF_MAP_KINDS = {"driving_range": "range", "water_hazard": "water",
+                  "lateral_water_hazard": "water", "fairway": "fairway", "tee": "tee",
+                  "green": "green", "bunker": "bunker"}
+GOLF_MAP_ORDER = ("range", "water", "fairway", "tee", "green", "bunker")
+# why a course is not drawn, as the pane says it (golf_course_map's 'none')
+GOLF_MAP_NONE = {"not on the map": "OpenStreetMap does not have this course",
+                 "no outline": "OpenStreetMap does not have this course's outline",
+                 "holes not mapped": "OpenStreetMap does not have this course's holes",
+                 "several courses": "OpenStreetMap maps the club's courses as one, and does "
+                                    "not say which holes are this course's",
+                 "no course": "ESPN does not name the course"}
+GOLF_MAP_COLOURS = {"ground": (40, 76, 47), "range": (52, 90, 55), "water": (50, 110, 170),
+                    "fairway": (82, 144, 70), "tee": (100, 162, 84), "green": (134, 202, 106),
+                    "bunker": (226, 210, 160)}
+
+
+def osm_get(url, timeout=15, pause=1.0):
+    """An OpenStreetMap service's JSON answer: one request at a time, a
+    second apart (the rule for Nominatim's free use, and kind to Overpass)."""
+    with _OSM_LOCK:
+        wait = _OSM_LAST[0] + pause - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return json.loads(http_text(url, timeout, OSM_AGENT))
+        finally:
+            _OSM_LAST[0] = time.time()
+
+
+def golf_name_words(text, every=False):
+    """The words of a course's name that tell it from another: 'TPC Sawgrass
+    (Dye's Valley Course)' -> ['tpc', 'sawgrass', 'dyes', 'valley']; accents
+    and the okina dropped ('Waiʻalae' is 'waialae'), 'Tournament Players
+    Club' a TPC. `every`: 'golf', 'club' and the like kept too."""
+    text = unicodedata.normalize("NFKD", clean(text or "").lower())
+    text = "".join(c for c in text if not unicodedata.combining(c) and
+                   unicodedata.category(c) != "Lm")
+    text = re.sub(r"['’‘`´]", "", text.replace("&", " "))
+    text = re.sub(r"\btournament players club\b", "tpc", text)
+    return [w for w in re.findall(r"[a-z0-9]+", text) if every or w not in GOLF_NAME_NOISE]
+
+
+def golf_name_fit(want, have, place=""):
+    """How well a map's course name `have` fits a tournament's course `want`
+    in `place`: (the best of the whole name's, the club's and the course's
+    own (in brackets) fit, the own's, the whole's), each 0 to 1. 1 for the
+    same words; 0.6 to 1 when one name holds all of the other's ('Torrey
+    Pines South Course'), or the map's two words or more of it ('Bay Hill
+    Golf Club' for 'Arnold Palmer's Bay Hill Club & Lodge'); less when each
+    has words the other lacks ('The Hideaway (Pete Dye & Clive Clark
+    Courses)' is not the Pete Dye Stadium Course). The club's alone counts
+    only for a map's name that is all the club's ('TPC Sawgrass', not
+    'Torrey Pines North Course'), and the town's words only for a course
+    named for its town ('San Antonio Country Club' is not TPC San Antonio),
+    whose map's name must then be the same ('Yokohama Country Club' is not
+    the Yokohama Sports Complex).
+    Fourth, for two names of the same words, how much alike they are with
+    'golf', 'club' and the like counted ('Muirfield Village Golf Club', not
+    'The Country Club at Muirfield Village'). 0s when it has no name."""
+    found = golf_name_words(have)
+    if not found:
+        return (0.0, 0.0, 0.0, 0.0)
+    town = set(golf_name_words(place))
+
+    def fit(text):
+        words = golf_name_words(text)
+        strong = [w for w in words if w not in town]
+        mine = set(strong or words)
+        theirs = {w for w in found if w not in town} if strong else set(found)
+        hits = len(mine & theirs)
+        if not hits:
+            return 0.0
+        recall, precision = hits / len(mine), hits / len(theirs)
+        if not strong:
+            # a course named for its town: its words, and no others
+            return 1.0 if recall == precision == 1 else recall * precision
+        if recall == 1 or (precision == 1 and hits >= 2):
+            return 0.6 + 0.4 * min(recall, precision)
+        return recall * precision
+    want = clean(want or "")
+    club = re.sub(r"\(.*?\)", " ", want)
+    own = " ".join(re.findall(r"\((.*?)\)", want))
+    whole, mine = fit(want), fit(own)
+    clubs = whole
+    if own:
+        club_words = set(golf_name_words(club)) | town
+        clubs = fit(club) if all(w in club_words for w in found) else 0.0
+    every_want, every_have = set(golf_name_words(want, True)), set(golf_name_words(have, True))
+    alike = len(every_want & every_have) / len(every_want | every_have)
+    return (max(whole, clubs, mine), mine, whole, alike)
+
+
+def osm_course_names(tags):
+    """A course's names on the map: its name, its other names and its
+    English Wikipedia article's title (Pebble Beach Golf Links is named 'Us
+    open' on the map, but its article is Pebble Beach Golf Links)."""
+    names = []
+    for key in ("name", "name:en", "official_name", "alt_name", "short_name"):
+        names += str(tags.get(key) or "").split(";")
+    wiki = str(tags.get("wikipedia") or "")
+    if wiki.startswith("en:"):
+        names.append(wiki[3:])
+    return [clean(n) for n in names if n.strip()] or [""]
+
+
+def osm_town_box(rows, pad=0.06, most=0.35):
+    """A Nominatim answer's first place as a search box round it (its own
+    box, `pad` degrees wider each way, at most `most` from its middle):
+    'west,north,east,south'; '' when it has none."""
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            lat, lon = float(row["lat"]), float(row["lon"])
+            south, north, west, east = (float(v) for v in row.get("boundingbox") or ())
+        except (KeyError, TypeError, ValueError):
+            continue
+        south, north = max(south - pad, lat - most), min(north + pad, lat + most)
+        west, east = max(west - pad, lon - most), min(east + pad, lon + most)
+        return f"{west:.4f},{north:.4f},{east:.4f},{south:.4f}"
+    return ""
+
+
+def osm_course_search(names, place, timeout=15):
+    """Where OpenStreetMap has a tournament's course: the golf courses
+    Nominatim knows in its town; unless one of them is the course by name,
+    those in a box round the town too (the town's limits may leave it out:
+    Torrey Pines is San Diego's, not La Jolla's); else a search for the club
+    by its name. Of them all, the one whose names (osm_course_names) fit
+    best (golf_name_fit, at least 0.6). {'osm': 'way/123', 'name', 'bbox':
+    (south, west, north, east)}; {} when it has none."""
+    names = [n for n in names if n]
+    if not names:
+        return {}
+
+    def look(params, limit=50):
+        url = OSM_SEARCH + "?" + urllib.parse.urlencode(dict(params, format="jsonv2",
+                                                             limit=limit, extratags=1,
+                                                             namedetails=1))
+        for attempt in range(2):
+            try:
+                rows = osm_get(url, timeout)
+                break
+            except urllib.error.HTTPError as exc:
+                # too many at once (429, or 629 from its front servers): one
+                # more try a few seconds on
+                if exc.code not in (429, 503, 629) or attempt:
+                    raise
+                time.sleep(5)
+        return rows if isinstance(rows, list) else []
+
+    best = [None, None]         # its key, and the course
+
+    def weigh(rows):
+        for row in rows:
+            if not isinstance(row, dict) or row.get("category") != "leisure" or \
+                    row.get("type") != "golf_course" or \
+                    row.get("osm_type") not in ("way", "relation"):
+                continue
+            try:
+                south, north, west, east = (float(v) for v in row.get("boundingbox") or ())
+            except (TypeError, ValueError):
+                continue
+            tags = dict(row.get("namedetails") or {"name": row.get("name")})
+            tags["wikipedia"] = (row.get("extratags") or {}).get("wikipedia")
+            fit = max(golf_name_fit(n, have, place) for n in names
+                      for have in osm_course_names(tags))
+            if fit[0] < 0.6:
+                continue
+            key = fit + (-(north - south) * (east - west),)
+            if best[0] is None or key > best[0]:
+                best[:] = [key, {"osm": f"{row['osm_type']}/{row.get('osm_id')}",
+                                 "name": clean(row.get("name") or ""),
+                                 "bbox": (south, west, north, east)}]
+    if place:
+        weigh(look({"q": f"golf course in {place}"}))
+        if best[0] is None or best[0][0] < 1:
+            box = osm_town_box(look({"q": place}, 1))
+            if box:
+                weigh(look({"q": "golf course", "viewbox": box, "bounded": 1}))
+    if best[0] is None:
+        club = re.sub(r"\s*\(.*?\)", "", names[0]).strip()
+        weigh(look({"q": ", ".join(p for p in (club, place) if p)}))
+    return best[1] or {}
+
+
+def _rings_of(element, origin):
+    """An Overpass element's lines in metres east and north of `origin`: a
+    way's one ring (closed where it should be), a relation's member ways
+    (each a piece of its rings)."""
+    lat0, lon0 = origin
+    east = 111320.0 * math.cos(math.radians(lat0))
+
+    def metres(points):
+        out = []
+        for p in points or []:
+            if not isinstance(p, dict) or p.get("lat") is None or p.get("lon") is None:
+                continue
+            x = round((p["lon"] - lon0) * east * 2) / 2
+            y = round((p["lat"] - lat0) * 110540.0 * 2) / 2
+            if not out or abs(out[-1][0] - x) + abs(out[-1][1] - y) >= 1.5:
+                out.append((x, y))
+        return out
+    if element.get("type") == "way":
+        ring = metres(element.get("geometry"))
+        return [ring] if len(ring) >= 2 else []
+    rings = []
+    for member in element.get("members") or []:
+        if member.get("type") == "way" and member.get("role") in ("outer", "inner", ""):
+            ring = metres(member.get("geometry"))
+            if len(ring) >= 2:
+                rings.append(ring)
+    return rings
+
+
+def inside_rings(x, y, rings):
+    """Whether a point is inside a shape (even-odd, over every piece of its
+    rings, so a relation's rings need not be joined first)."""
+    hits = False
+    for ring in rings:
+        for (xa, ya), (xb, yb) in zip(ring, ring[1:]):
+            if (ya > y) != (yb > y) and x < xa + (y - ya) * (xb - xa) / (yb - ya):
+                hits = not hits
+    return hits
+
+
+def ring_area(rings):
+    """A shape's area (square metres), its rings' shoelaces added."""
+    total = 0.0
+    for ring in rings:
+        total += abs(sum(xa * yb - xb * ya for (xa, ya), (xb, yb) in zip(ring, ring[1:]))) / 2
+    return total
+
+
+def line_gap(x, y, line):
+    """How far (metres) a point is from a line of points."""
+    best = float("inf")
+    for (xa, ya), (xb, yb) in zip(line, line[1:]):
+        dx, dy = xb - xa, yb - ya
+        span = dx * dx + dy * dy
+        t = 0.0 if not span else max(0.0, min(1.0, ((x - xa) * dx + (y - ya) * dy) / span))
+        best = min(best, math.hypot(x - xa - t * dx, y - ya - t * dy))
+    return best
+
+
+def osm_course_layout(found, names, timeout=15, place=""):
+    """A course's ground from OpenStreetMap (Overpass): its outline, its
+    holes (number, par, the line from tee to green), and its fairways,
+    greens, tees, bunkers, water and range inside the outline, in metres
+    east and north of the outline's middle. The outline is the one in the
+    area that fits the tournament's course best: a resort's own course
+    where it is mapped on its own. Two courses in one outline (TPC
+    Sawgrass) are told apart by their holes' names ('Stadium 7'): the
+    tournament's holes, the ground near them, and 'view', the points the
+    drawing is fitted to; so are holes that fill a corner of their outline
+    alone (the club's other courses unmapped). {'name', 'osm', 'outline', 'holes', 'areas'};
+    {'none': why} when its holes are not mapped, or its courses' holes
+    cannot be told apart."""
+    south, west, north, east = found["bbox"]
+    pad = 0.08 * max(north - south, east - west)
+    box = f"{south - pad:.6f},{west - pad:.6f},{north + pad:.6f},{east + pad:.6f}"
+    query = (f'[out:json][timeout:40];(way["leisure"="golf_course"]({box});'
+             f'relation["leisure"="golf_course"]({box}););out geom qt;'
+             f'(way["golf"]({box});relation["golf"]({box});way["natural"="water"]({box}););'
+             f'out geom qt;')
+    data, error = None, None
+    for server in OSM_OVERPASS:
+        for attempt in range(2):
+            try:
+                data = osm_get(server + "?" + urllib.parse.urlencode({"data": query}),
+                               max(timeout, 45))
+            except urllib.error.HTTPError as exc:
+                # a busy server answers 429, 504 or (the mirror) 629 at
+                # once: one more try a few seconds on
+                data, error = None, exc
+                if exc.code in (429, 503, 504, 629) and not attempt:
+                    time.sleep(6)
+                    continue
+                break
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                data, error = None, exc
+                break
+            if isinstance(data, dict) and \
+                    "error" not in str(data.get("remark") or "").lower():
+                break
+            said = data.get("remark") if isinstance(data, dict) else "not a map's answer"
+            data, error = None, ValueError(f"Overpass: {str(said)[:80]}")
+            break
+        if data is not None:
+            break
+    if data is None:
+        raise error or ValueError("Overpass did not answer")
+    elements = [e for e in data.get("elements") or [] if isinstance(e, dict)]
+    origin = ((south + north) / 2, (west + east) / 2)
+    outlines = []
+    for element in elements:
+        tags = element.get("tags") or {}
+        if tags.get("leisure") != "golf_course":
+            continue
+        rings = _rings_of(element, origin)
+        if rings:
+            ident = f"{element.get('type')}/{element.get('id')}"
+            fit = max(golf_name_fit(n, have, place) for n in names
+                      for have in osm_course_names(tags))
+            outlines.append({"osm": ident, "name": clean(tags.get("name") or ""),
+                             "rings": rings, "fit": fit, "area": ring_area(rings),
+                             "found": ident == found["osm"]})
+    # the course's own outline where it has one (a resort's courses mapped
+    # one by one), else the one Nominatim found
+    fitting = [o for o in outlines if o["fit"][0] >= 0.6 or o["found"]]
+    if not fitting:
+        return {"none": "no outline"}
+    chosen = max(fitting, key=lambda o: (o["fit"][1], o["found"], o["fit"][0], o["fit"][3],
+                                         -o["area"]))
+    rings = chosen["rings"]
+    holes, areas = [], []
+    for element in elements:
+        tags = element.get("tags") or {}
+        golf = tags.get("golf") or ""
+        if tags.get("leisure") == "golf_course":
+            continue
+        kind = GOLF_MAP_KINDS.get(golf) or ("water" if tags.get("natural") == "water"
+                                            else "")
+        if golf == "hole":
+            ref = str(tags.get("ref") or "").strip()
+            line = (_rings_of(element, origin) or [[]])[0]
+            if not ref.isdigit() or not 1 <= int(ref) <= 27 or len(line) < 2:
+                continue
+            middle = line[len(line) // 2]
+            if not inside_rings(middle[0], middle[1], rings):
+                continue
+            par = str(tags.get("par") or "").strip()
+            # whose hole it is: its course's name, or its own less the
+            # number ('Stadium 7')
+            label = tags.get("golf:course:name") or tags.get("golf:course") or \
+                re.sub(r"\b(hole|no)\b|\d+|[#.:-]", " ", str(tags.get("name") or ""), flags=re.I)
+            holes.append([int(ref), int(par) if par.isdigit() else 0, line,
+                          " ".join(clean(label).split())])
+        elif kind:
+            shape = _rings_of(element, origin)
+            points = [p for ring in shape for p in ring]
+            if len(points) < 3:
+                continue
+            cx = sum(p[0] for p in points) / len(points)
+            cy = sum(p[1] for p in points) / len(points)
+            if inside_rings(cx, cy, rings):
+                if element.get("type") == "way" and shape[0][0] != shape[0][-1]:
+                    shape[0].append(shape[0][0])
+                areas.append([kind, shape])
+    numbers = [h[0] for h in holes]
+    view = None
+    if len(numbers) != len(set(numbers)):
+        # two courses in one outline: the holes whose course's name is all
+        # in the tournament's ('Stadium' of 'THE PLAYERS Stadium Course'),
+        # the one that has the most of its words; at least a nine of them
+        # (Innisbrook names one hole of its 61 'The Copperhead', its course's
+        # name, and the others' holes none)
+        wanted = {w for n in names for w in golf_name_words(n)}
+        groups = {}
+        for hole in holes:
+            groups.setdefault(hole[3].lower(), []).append(hole)
+        ranked = sorted(((len(words), label) for label, words in
+                         ((label, golf_name_words(label)) for label in groups)
+                         if words and all(w in wanted for w in words) and
+                         len(groups[label]) >= COURSE_HOLES_MIN and
+                         len({h[0] for h in groups[label]}) == len(groups[label])),
+                        reverse=True)
+        if not ranked or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
+            return {"none": "several courses", "osm": chosen["osm"]}
+        holes = groups[ranked[0][1]]
+        view = True
+    elif len(holes) >= COURSE_HOLES_MIN:
+        # the holes in a corner of the outline (a club whose other courses'
+        # holes are not mapped, TPC Toronto): drawn as for two courses; a
+        # few holes mapped are drawn in the whole outline
+        xs = [p[0] for h in holes for p in h[2]]
+        ys = [p[1] for h in holes for p in h[2]]
+        oxs = [p[0] for ring in rings for p in ring]
+        oys = [p[1] for ring in rings for p in ring]
+        whole = (max(oxs) - min(oxs)) * (max(oys) - min(oys))
+        view = bool(whole) and (max(xs) - min(xs)) * (max(ys) - min(ys)) < 0.4 * whole
+    if view:
+        # the ground near the tournament's holes, and the drawing fitted to them
+        kept = []
+        for kind, shape in areas:
+            points = [p for ring in shape for p in ring]
+            cx = sum(p[0] for p in points) / len(points)
+            cy = sum(p[1] for p in points) / len(points)
+            if min(line_gap(cx, cy, h[2]) for h in holes) <= 100:
+                kept.append([kind, shape])
+        areas = kept
+        view = [p for h in holes for p in h[2]] + [p for _, shape in areas
+                                                     for ring in shape for p in ring]
+    if not holes and not any(a[0] == "green" for a in areas):
+        return {"none": "holes not mapped", "osm": chosen["osm"]}
+    holes.sort(key=lambda h: h[0])
+    layout = {"name": chosen["name"], "osm": chosen["osm"], "outline": rings,
+              "holes": [h[:3] for h in holes], "areas": areas}
+    if view:
+        layout["view"] = view
+    return layout
+
+
+def golf_course_map(names, place, timeout=15):
+    """A tournament's course as OpenStreetMap has it (osm_course_search, then
+    osm_course_layout), kept on disk for COURSE_MAP_AGE: a course is
+    redrawn on the map now and then, not week by week. {'none': why} when
+    it has none."""
+    names = [clean(n) for n in names if n]
+    if not names:
+        return {"none": "no course"}
+    slug = re.sub(r"[^a-z0-9]+", "-", f"{names[0]} {place}".lower()).strip("-")[:90]
+
+    def build():
+        found = osm_course_search(names, place, timeout)
+        if not found:
+            return {"none": "not on the map"}
+        return osm_course_layout(found, names, timeout, place)
+    return disk_cached(f"golf-course-{slug}.v1.json", COURSE_MAP_AGE, build, keep_stale=True)
+
+
+def golf_course_png(layout, width, height):
+    """A course drawn from its map (osm_course_layout) in width x height
+    pixels, the rest see-through: the ground inside its outline deep green,
+    water blue, fairways, tees and greens in lighter greens, bunkers in
+    sand, each hole's line from tee to green and its number by the tee.
+    Turned to fill the picture best (north up where that fills it nearly as
+    well), fitted to its outline or, for one of two courses in it, to its
+    own holes ('view'); drawn twice the size and shrunk so its edges are
+    smooth."""
+    W, H = max(8, int(width)), max(8, int(height))
+    big_w, big_h = 2 * W, 2 * H
+    buf = bytearray(big_w * big_h * 4)
+    outline = layout.get("outline") or []
+    points = [p for ring in outline for p in ring]
+    view = [p for p in layout.get("view") or [] if isinstance(p, (list, tuple)) and
+            len(p) == 2]
+    if len(points) >= 3 and len(view) >= 3:
+        points = view
+    if len(points) < 3:
+        return png_encode(W, H, bytearray(W * H * 4))
+    best = north = None
+    for degrees in range(0, 180, 3):
+        a = math.radians(degrees)
+        c, s = math.cos(a), math.sin(a)
+        xs = [x * c - y * s for x, y in points]
+        ys = [x * s + y * c for x, y in points]
+        span_x, span_y = (max(xs) - min(xs)) or 1.0, (max(ys) - min(ys)) or 1.0
+        scale = min(big_w * 0.94 / span_x, big_h * 0.94 / span_y)
+        if best is None or scale > best[0]:
+            best = (scale, c, s, min(xs), min(ys), span_x, span_y)
+        if north is None:
+            north = best
+    if north[0] >= 0.9 * best[0]:
+        best = north
+    scale, c, s, x0, y0, span_x, span_y = best
+    off_x, off_y = (big_w - span_x * scale) / 2, (big_h - span_y * scale) / 2
+
+    def to_px(x, y):
+        return (off_x + (x * c - y * s - x0) * scale,
+                big_h - (off_y + (x * s + y * c - y0) * scale))
+
+    def fill(rings, rgb):
+        edges = []
+        for ring in rings:
+            pts = [to_px(x, y) for x, y in ring]
+            edges += [(xa, ya, xb, yb) for (xa, ya), (xb, yb) in zip(pts, pts[1:])
+                      if ya != yb]
+        if not edges:
+            return
+        top = max(0, int(min(min(e[1], e[3]) for e in edges)))
+        bottom = min(big_h - 1, int(max(max(e[1], e[3]) for e in edges)) + 1)
+        colour = bytes(rgb) + b"\xff"
+        for py in range(top, bottom + 1):
+            yc = py + 0.5
+            cuts = sorted(xa + (yc - ya) * (xb - xa) / (yb - ya) for xa, ya, xb, yb in edges
+                          if (ya <= yc < yb) or (yb <= yc < ya))
+            row = py * big_w * 4
+            for i in range(0, len(cuts) - 1, 2):
+                left = max(0, int(math.ceil(cuts[i] - 0.5)))
+                right = min(big_w - 1, int(math.floor(cuts[i + 1] - 0.5)))
+                if right >= left:
+                    buf[row + left * 4: row + (right + 1) * 4] = colour * (right - left + 1)
+
+    def dot(x, y, rgb, alpha, r=1):
+        for py in range(int(y) - r, int(y) + r + 1):
+            if 0 <= py < big_h:
+                for px in range(int(x) - r, int(x) + r + 1):
+                    if 0 <= px < big_w:
+                        _blend(buf, (py * big_w + px) * 4, rgb, alpha)
+
+    fill(outline, GOLF_MAP_COLOURS["ground"])
+    for kind in GOLF_MAP_ORDER:
+        for area_kind, rings in layout.get("areas") or []:
+            if area_kind == kind:
+                fill(rings, GOLF_MAP_COLOURS[kind])
+    # each hole's line, tee to green, faint
+    holes = layout.get("holes") or []
+    for _, _, line in holes:
+        pts = [to_px(x, y) for x, y in line]
+        for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+            steps = max(1, int(max(abs(xb - xa), abs(yb - ya))))
+            for k in range(steps + 1):
+                t = k / steps
+                dot(xa + (xb - xa) * t, ya + (yb - ya) * t, (236, 238, 228), 0.28, 1)
+    # the numbers, by each tee: white on a dark rim, moved off a number
+    # already placed where two tees are close
+    unit = max(2, min(5, int(round(min(big_w, big_h) / 120))))
+    placed = []
+    for number, _, line in holes:
+        pts = [to_px(x, y) for x, y in line]
+        text = str(number)
+        glyphs = [BIG_FONT.get(ch) for ch in text]
+        text_w = (sum(len(g[0]) for g in glyphs) + len(glyphs) - 1) * unit
+        text_h = 5 * unit
+        (tx, ty), (nx, ny) = pts[0], pts[1]
+        length = max(1e-6, ((nx - tx) ** 2 + (ny - ty) ** 2) ** 0.5)
+        back = 0.55 * (text_w + text_h) / 2 + unit
+        cx = tx - (nx - tx) / length * back
+        cy = ty - (ny - ty) / length * back
+        left = int(clamp(cx - text_w / 2, 1, big_w - text_w - 1))
+        top = int(clamp(cy - text_h / 2, 1, big_h - text_h - 1))
+        step_x, step_y = text_w + 2 * unit, text_h + 2 * unit
+        for far in (0, 1, 2):
+            spots = [(left, top)] if not far else [
+                (left + dx * step_x * far // 2, top + dy * step_y * far // 2)
+                for dx, dy in ((0, -2), (0, 2), (-2, 0), (2, 0), (-2, -2), (2, -2),
+                               (-2, 2), (2, 2))]
+            spots = [(x, y) for x, y in spots
+                     if 1 <= x <= big_w - text_w - 1 and 1 <= y <= big_h - text_h - 1 and
+                     not any(x < bx + bw + unit and bx < x + text_w + unit and
+                             y < by + bh + unit and by < y + text_h + unit
+                             for bx, by, bw, bh in placed)]
+            if spots:
+                left, top = spots[0]
+                break
+        placed.append((left, top, text_w, text_h))
+        cells = []
+        col = left
+        for glyph in glyphs:
+            for gy, row in enumerate(glyph):
+                for gx, ch in enumerate(row):
+                    if ch == "#":
+                        cells.append((col + gx * unit, top + gy * unit))
+            col += (len(glyph[0]) + 1) * unit
+        for px, py in cells:
+            for y in range(py - unit, py + 2 * unit):
+                for x in range(px - unit, px + 2 * unit):
+                    if 0 <= x < big_w and 0 <= y < big_h:
+                        _blend(buf, (y * big_w + x) * 4, (14, 26, 18), 0.55)
+        for px, py in cells:
+            for y in range(py, py + unit):
+                for x in range(px, px + unit):
+                    if 0 <= x < big_w and 0 <= y < big_h:
+                        _blend(buf, (y * big_w + x) * 4, (250, 250, 242), 1.0)
+    # shrunk to size: each pixel the mean of four, its colour weighted by
+    # how much of each is drawn (the see-through ones add none)
+    out = bytearray(W * H * 4)
+    stride = big_w * 4
+    for y in range(H):
+        r0 = buf[2 * y * stride:(2 * y + 1) * stride]
+        r1 = buf[(2 * y + 1) * stride:(2 * y + 2) * stride]
+        a0, a1, a2, a3 = r0[3::8], r0[7::8], r1[3::8], r1[7::8]
+        alphas = [p + q + u + v for p, q, u, v in zip(a0, a1, a2, a3)]
+        base = y * W * 4
+        out[base + 3:base + W * 4:4] = bytes(a // 4 for a in alphas)
+        for k in range(3):
+            out[base + k:base + W * 4:4] = bytes(
+                (p * pa + q * qa + u * ua + v * va) // t if t else 0
+                for p, pa, q, qa, u, ua, v, va, t in zip(r0[k::8], a0, r0[4 + k::8], a1,
+                                                          r1[k::8], a2, r1[4 + k::8], a3,
+                                                          alphas))
+    return png_encode(W, H, out)
+
+
+def golf_course_picture(names, place, width, height, timeout=15):
+    """{'png', 'name', 'holes'}: the course's drawing (golf_course_png) from
+    its map; {'none': why} when the map has no course to draw."""
+    layout = golf_course_map(names, place, timeout)
+    if layout.get("none"):
+        return {"none": layout["none"]}
+    return {"png": golf_course_png(layout, width, height), "name": layout.get("name") or "",
+            "holes": len(layout.get("holes") or [])}
+
+
+# ESPN's names of the tournaments whose Wikipedia articles go by another
+GOLF_WIKI_TITLES = {
+    "u.s. open": "U.S. Open (golf)", "the open": "The Open Championship",
+    "cognizant classic in the palm beaches": "Cognizant Classic",
+    "oneflight myrtle beach classic": "Myrtle Beach Classic",
+    "the cj cup byron nelson": "CJ Cup Byron Nelson",
+    "pga tour q-school": "PGA Tour Q-School",
+    "the sentry": "The Sentry (golf)",
+}
+
+
+def golf_wiki_titles(name):
+    """The titles a tournament's Wikipedia article may go by: ESPN's name
+    without its sponsor's 'presented by', in its own case and with words in
+    capitals made plain ('THE PLAYERS Championship'), with and without its
+    'The'; GOLF_WIKI_TITLES first where it knows better."""
+    base = re.sub(r"\s+(?:pres\.|presented)\s+by\b.*$", "", clean(name or ""),
+                  flags=re.I).strip()
+    if not base:
+        return []
+    out = [GOLF_WIKI_TITLES.get(base.lower(), "")]
+    plain = " ".join(w.capitalize() if w.isupper() and len(w) > 3 else w for w in base.split())
+    for title in (base, plain):
+        out += [title, title[4:] if title.lower().startswith("the ") else "The " + title]
+    seen = []
+    for title in out:
+        if title:
+            title = title[:1].upper() + title[1:]
+            if title not in seen:
+                seen.append(title)
+    return seen
+
+
+def golf_winners(page):
+    """A tournament article's champions, newest first: [{'year', 'winner',
+    'score', 'topar', 'margin', 'runner', 'share'}] from the first table
+    under a heading of winners, champions or results whose head has a Year
+    and a Winner (or Champion) column; a year it was not played, or not
+    yet won, left out."""
+    for section in page.get("sections") or []:
+        if not re.search(r"winner|champion|result", section.get("title") or "", re.I):
+            continue
+        for table in section.get("tables") or []:
+            rows = table.get("rows") or []
+            head = next((r for r in rows[:3] if any(c.get("th") for c in r) and
+                         any(re.match(r"\s*year", c.get("text") or "", re.I) for c in r)),
+                        None)
+            if head is None:
+                continue
+            cols = {}
+            for index, cell in enumerate(head):
+                text = (cell.get("text") or "").lower()
+                for key, pattern in (("year", r"^\s*year"), ("share", r"share"),
+                                     ("winner", r"winner|champion"), ("score", r"^\s*score"),
+                                     ("topar", r"to par"), ("margin", r"margin"),
+                                     ("runner", r"runner")):
+                    if key not in cols and re.search(pattern, text):
+                        cols[key] = index
+                        break
+            if "year" not in cols or "winner" not in cols:
+                continue
+            out = []
+            for row in rows:
+                if row is head:
+                    continue
+                cells = [clean(c.get("text") or "") for c in row]
+
+                def cell(key):
+                    at = cols.get(key)
+                    return cells[at] if at is not None and at < len(cells) else ""
+                year = re.match(r"\s*((?:18|19|20)\d\d)\b", cell("year"))
+                who = cell("winner")
+                if not year or not who or who == cell("score") or who == cell("margin"):
+                    continue            # a year not played (a note across the row), or not yet
+                wins = re.search(r"\((\d+)\)\s*$", who)
+                out.append({"year": int(year.group(1)),
+                            "winner": re.sub(r"\s*\(\d+\)\s*$", "", who).strip(),
+                            "wins": int(wins.group(1)) if wins else 1,
+                            "score": cell("score"), "topar": cell("topar"),
+                            "margin": cell("margin"),
+                            "runner": re.sub(r"\s*\(\d+\)", "", cell("runner")).strip(),
+                            "share": cell("share")})
+            if out:
+                out.sort(key=lambda w: -w["year"])
+                return out
+    return []
+
+
+def golf_tournament_wiki(name, timeout=15):
+    """What a tournament's Wikipedia article says (the first of
+    golf_wiki_titles whose infobox is a golf tournament's): {'title',
+    'missing', 'lead', 'facts' {label: value}, 'record' {label: value},
+    'champion', 'course' (its course's article, from the infobox's link),
+    'winners' (golf_winners), 'share' (the latest winner's share listed)}.
+    An article about golf without a tournament's infobox (the PGA Tour's
+    Q-School) gives its first paragraph alone."""
+    for title in golf_wiki_titles(name)[:4]:
+        page = wiki_page(title, timeout, max_age=7 * 86400)
+        if page.get("missing"):
+            continue
+        blocks = wiki_infobox_blocks(page)
+        info = wiki_block(blocks, "Tournament information")
+        if not info:
+            lead = (page.get("sections") or [{}])[0].get("lead") or ""
+            if re.search(r"\bgolf", lead, re.I):
+                return {"title": title, "missing": False, "lead": lead, "facts": {},
+                        "record": {}, "champion": "", "course": "", "winners": [],
+                        "share": ""}
+            continue            # another article of the name
+        course = ""
+        for box in page.get("infobox") or []:
+            for row in box.get("rows") or []:
+                if len(row) >= 2 and row[0].get("th") and \
+                        re.match(r"\s*course", row[0].get("text") or "", re.I):
+                    course = course or row[-1].get("link") or ""
+        winners = golf_winners(page)
+        share = next((w.get("share") for w in winners if w.get("share")), "")
+        upcoming = ""
+        for section in page.get("sections") or []:
+            for table in section.get("tables") or []:
+                for row in table.get("rows") or []:
+                    texts = [clean(c.get("text") or "") for c in row]
+                    if texts and re.match(rf"\s*{Date.today().year}\b", texts[0]) and \
+                            not any(t for t in texts[1:3]):
+                        upcoming = next((t for t in texts[::-1] if re.match(r"[\d,]{5,}$", t)),
+                                        "")
+        lead = (page.get("sections") or [{}])[0].get("lead") or ""
+        return {"title": title, "missing": False, "lead": lead,
+                "facts": dict(info), "record": dict(wiki_block(blocks,
+                                                               "Tournament record score")),
+                "champion": next((v for _, v in wiki_block(blocks, "Current champion")), ""),
+                "course": course, "winners": winners, "share": upcoming or share}
+    return {"title": "", "missing": True, "lead": "", "facts": {}, "record": {},
+            "champion": "", "course": "", "winners": [], "share": ""}
+
+
+def golf_scorecard(holes, room):
+    """A course's card, a nine at a time: each hole's number, par and yards
+    in a column four wide, the nine's total at the end and the course's
+    after the back nine; the yards in the colour of the hole's par (threes
+    one colour, fives another), so the long and the short holes stand out."""
+    holes = [(int(n), int(p or 0), int(y or 0)) for n, p, y in holes
+             if str(n).isdigit() or isinstance(n, int)]
+    if len(holes) < 9 or room < 56:
+        return []
+    styles = {3: "accent", 5: "medalgold"}
+    lines = []
+    for nine, rest in ((holes[:9], "Out"), (holes[9:18], "In")):
+        if not nine:
+            continue
+        number, par, yards = (Line().add(f"{'Hole':<6}", "muted"),
+                              Line().add(f"{'Par':<6}", "muted"),
+                              Line().add(f"{'Yards':<6}", "muted"))
+        for n, p, y in nine:
+            number.add(f"{n:>4}", "header")
+            par.add(f"{p:>4}", styles.get(p, "normal"))
+            yards.add(f"{y:>4}" if y else f"{'':>4}", styles.get(p, "muted"))
+        number.add(f"{rest:>7}", "header")
+        par.add(f"{sum(p for _, p, _ in nine):>7}", "bold")
+        yards.add(f"{sum(y for _, _, y in nine):>7,}", "bold")
+        if rest == "In" and len(holes) >= 18:
+            number.add(f"{'Total':>7}", "header")
+            par.add(f"{sum(p for _, p, _ in holes[:18]):>7}", "bold")
+            yards.add(f"{sum(y for _, _, y in holes[:18]):>7,}", "bold")
+        lines += [number, par, yards]
+    return lines
 
 
 GOLF_STAT_COLUMNS = [
@@ -53007,18 +54474,21 @@ SOLO_SOURCES = {
                       "Jolpica (api.jolpi.ca, the Ergast database's successor) for the "
                       "calendar, results, qualifying, sprints, pit stops, the "
                       "championship and the winners at each circuit; OpenF1 for practice "
-                      "and qualifying lap times, the tyres and the drivers' photos when it "
-                      "answers (it shuts to the public while a session is on); "
+                      "and qualifying lap times, the tyres, the drivers' photos and who "
+                      "led each lap when it answers (it shuts to the public while a "
+                      "session is on); "
                       "formula1.com for the cars' pictures; Wikipedia for careers and "
                       "circuits; Kalshi for the markets."),
     "nascar": ("sources", "NASCAR's own feeds (cf.nascar.com): the schedule, every "
                           "session's results, the live timing, the points, the loop data, "
                           "the drivers' details and the cars' numbers; ESPN for the Cup "
-                          "Series drivers' photos; Wikipedia for careers and tracks; "
-                          "Kalshi for the markets."),
+                          "Series drivers' photos; Wikipedia for careers, tracks and the "
+                          "photos of the cars; Kalshi for the markets."),
     "pga": ("sources", "ESPN: the leaderboard, each player's scorecard, the schedule, "
                        "the season's numbers and FedExCup points, and each player's "
-                       "photo and latest events; Wikipedia for careers; Kalshi for the "
+                       "photo and latest events; Wikipedia for careers and each "
+                       "tournament's story, champions and records; OpenStreetMap for the "
+                       "courses' maps (© OpenStreetMap contributors); Kalshi for the "
                        "markets."),
     "tennis": ("sources", "ESPN: each week's tournaments, matches and draws, the "
                           "calendar, the rankings and the players' photos; Wikipedia for "
@@ -53051,10 +54521,17 @@ SOLO_INFO = {
     ],
     ("f1", "Results"): [
         ("results", "Every round raced this season, newest first, with its winner and "
-                    "pole. Beside it the full classification (grid, laps, time or gap, "
-                    "points), the tyres each driver ran (a bar the race long, each stint "
-                    "in its compound's colour, from OpenF1), the sprint, qualifying (Q1, "
-                    "Q2, Q3) and every pit stop with its time in the pit lane."),
+                    "pole."),
+        ("the round", "Beside it, in a page and a bit: the race's flow (who led each "
+                      "lap, a lamp a lap in his team's colour with his code where he took "
+                      "the lead, and the flag under it - orange for the safety car, "
+                      "yellow for a virtual one, red for a red flag - from OpenF1); one "
+                      "table of the result - grid and places made, laps, time or gap, "
+                      "points, • the fastest lap - with the tyres each driver ran in his "
+                      "row (LED segments the race long, each stint in its compound's "
+                      "colour, │ a stop) and his stops counted; every pit stop with its "
+                      "time in the pit lane, in columns; then qualifying (Q1, Q2, Q3) "
+                      "beside the sprint, or in two halves."),
     ],
     ("f1", "Standings"): [
         ("the championship", "The drivers': points, wins, the gap to the leader, and Max - "
@@ -53064,8 +54541,9 @@ SOLO_INFO = {
         ("a driver", "The picked one in full beside the table: his photo and his car "
                      "(in Kitty and Ghostty), who he is, his season in tiles, a column "
                      "a round for his finishes, his points against his nearest rival, "
-                     "how he fares against his teammate, his career from Wikipedia, and "
-                     "his season round by round."),
+                     "how he fares against his teammate in qualifying, races and "
+                     "points (rows of LED segments), his career from Wikipedia, and his "
+                     "season round by round."),
     ],
     ("f1", "Stats"): [
         ("season numbers", "Each driver's season from the results: points, wins, podiums, "
@@ -53084,9 +54562,10 @@ SOLO_INFO = {
                  "flag; it asks every 15 seconds."),
         ("the session", "Beside the list: the picked session's results - a race's with "
                         "start, laps, laps led, points and status, then its flow (who "
-                        "led lap by lap in his make's colour, the cautions under it), the "
-                        "laps led as bars, its stages, cautions, lead changes and what "
-                        "happened; practice and qualifying with best lap, speed and gap."),
+                        "led lap by lap in his make's colour, the flag under it, green or "
+                        "the cautions' yellow, each a row of LED segments), the laps led "
+                        "as bars, its stages, cautions, lead changes and what happened; "
+                        "practice and qualifying with best lap, speed and gap."),
         ("the track", "Under the points: the track's picture from its Wikipedia article "
                       "(in Kitty and Ghostty) beside its lap, the race, banking, opening "
                       "and seats, and who has won there in the last five seasons."),
@@ -53100,17 +54579,22 @@ SOLO_INFO = {
     ("nascar", "Results"): [
         ("results", "Every race run this season, newest first; beside it the full "
                     "finishing order with start, laps, laps led, points and status, then "
-                    "the race's flow and laps led, the stages' top three, cautions, lead "
-                    "changes and the race's story."),
+                    "the race's flow (LED segments: the leader's make, the flag) and laps "
+                    "led, the stages' top three, cautions, lead changes and the race's "
+                    "story."),
     ],
     ("nascar", "Standings"): [
         ("the points", "Drivers': points, behind the leader, wins, top fives and the Chase "
                        "seeding. g switches to the owners' and the manufacturers' points."),
         ("a driver", "The picked one in full beside the table: his photo and his car - "
-                     "drawn, with its real number - who he is, his season in tiles from "
-                     "the points and NASCAR's loop data (average start, finish and running "
-                     "spot, driver rating), a column a race for his finishes, his driver "
-                     "rating race by race, his career from Wikipedia and every race."),
+                     "a photo of it from his Wikipedia article, the latest that shows his "
+                     "number, with its caption; drawn with its real number where there "
+                     "is none - who he is, his season in tiles from the points and "
+                     "NASCAR's loop data (average start, finish and running spot, driver "
+                     "rating), a column a race for his finishes, his driver rating race "
+                     "by race (in Kitty and Ghostty a chart drawn under its labels: a "
+                     "dot a race, gold a win, the best ringed, on lines at 50, 100 and "
+                     "150), his career from Wikipedia and every race."),
     ],
     ("nascar", "Stats"): [
         ("season numbers", "Points, starts, wins, top fives and tens, poles, laps led, "
@@ -53137,9 +54621,19 @@ SOLO_INFO = {
     ],
     ("pga", "Schedule"): [
         ("the season", "Every tournament of the PGA Tour season: dates, the event (gold: "
-                       "a major), the winner or how long until it. Beside it the course, "
-                       "purse, winner and defending champion; enter shows its "
-                       "leaderboard."),
+                       "a major), the winner or how long until it; enter shows its "
+                       "leaderboard (under 118 columns, the tournament first and its "
+                       "leaderboard on enter again)."),
+        ("the tournament", "Beside it, in full: where and when, its story from "
+                           "Wikipedia; the course drawn from OpenStreetMap's map of it "
+                           "(in Kitty and Ghostty: the holes numbered, fairways, greens, "
+                           "bunkers and water) beside its facts - par and yards, the "
+                           "nines, the par 3s and 5s, the longest and shortest holes, "
+                           "the designer, the purse and the winner's share, the "
+                           "defending champion, the record; the scorecard, par and "
+                           "yards hole by hole; this week's leaderboard or the final "
+                           "one; the latest champions, by how much and over whom; and "
+                           "who has won it most. J / K scrolls it."),
     ],
     ("pga", "Standings"): [
         ("FedExCup", "The season's FedExCup points race: points, events, wins, top tens "
@@ -53755,7 +55249,8 @@ DATA_SOURCES = [
      "their Wikipedia articles show them; asked for as sportst, as Wikimedia's robot "
      "policy wants; and (8.4.0) a Grand Prix's circuit map, a NASCAR track's picture, "
      "and a driver's, golfer's or tennis player's portrait where the sport's own "
-     "sources have none",
+     "sources have none; (8.5.0) a NASCAR driver's car, from the photos in his "
+     "article, and a golf course's photo where its map is not to be had",
      {"cbase", "f1", "nascar", "pga", "tennis"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
@@ -53831,7 +55326,9 @@ DATA_SOURCES = [
      "an F1 session's times once it is over (8.3.0): practice laps, gaps and "
      "teams, when ESPN has only the order; it answers between sessions, not "
      "during one, and needs no key; the drivers' photos and each race's tyre "
-     "stints, for the tyres every driver ran (8.4.0)",
+     "stints, for the tyres every driver ran (8.4.0); who ran first, the leader's "
+     "laps and the race control's messages, for who led each lap and when the "
+     "safety car was out (8.5.0), a race kept on disk a week",
      {"f1"}),
     ("media.formula1.com", "Formula 1 images",
      "each team's car as formula1.com shows it this season, for a driver's page "
@@ -53852,8 +55349,25 @@ DATA_SOURCES = [
     ("en.wikipedia.org", "Wikipedia",
      "Olympic sports ESPN does not cover: events, results, medallists; the careers "
      "of F1 and NASCAR drivers, golfers and tennis players, a Grand Prix and its "
-     "circuit, and a NASCAR track (8.4.0), each article kept on disk for three days",
+     "circuit, and a NASCAR track (8.4.0), each article kept on disk for three days; "
+     "a golf tournament's story, champions, records and purse, and its course "
+     "(8.5.0), kept a week; the captions of the photos in a NASCAR driver's article, "
+     "to find his car (8.5.0)",
      {"owg", "osg", "f1", "nascar", "pga", "tennis"}),
+    ("nominatim.openstreetmap.org", "OpenStreetMap Nominatim",
+     "where a golf tournament's course is, by its name and its town (8.5.0): one "
+     "request a second at most, as its usage policy asks, under sportst's own name",
+     {"pga"}),
+    ("overpass-api.de", "OpenStreetMap Overpass",
+     "the course's ground - its outline, holes, tees, fairways, greens, bunkers and "
+     "water - for the drawing of it beside a tournament on golf's Schedule tab "
+     "(8.5.0), kept on disk a month. Map data © OpenStreetMap contributors, under the "
+     "Open Database Licence",
+     {"pga"}),
+    ("maps.mail.ru", "Overpass (a public copy)",
+     "the same OpenStreetMap ground from a public copy of Overpass, asked when "
+     "overpass-api.de does not answer (8.5.0)",
+     {"pga"}),
 ]
 
 
@@ -66584,6 +68098,16 @@ class App:
                 self.status_message = "Results for that round."
                 return
         if league == "pga" and tab == "Schedule":
+            page = getattr(self, "_solo_page", None)
+            width = getattr(self, "_solo_width", 0) or self.stdscr.getmaxyx()[1] - 1
+            if page and page.get("detail") and width < SOLO_SPLIT_MIN and \
+                    not self.solo_open:
+                # a narrow screen: the tournament first (its course, facts and
+                # card are not beside the list), its leaderboard on enter again
+                self.solo_open = True
+                self.scroll[(self.solo_key(), "detail")] = 0
+                return
+            self.solo_open = False
             self.golf_event = None if chosen == getattr(self, "_golf_current", None) \
                 else chosen
             self.tab = tabs.index("Leaderboard")
@@ -67170,25 +68694,32 @@ class App:
         done = [r for r in sorted(races) if races[r].get("results")]
         if not done:
             return solo_message(caption, "No races yet this season.", width)
-        lines = [Line().add(f" {'Rd':>3}  {'Grand Prix':<22}{'Winner':<16}Pole", "header")]
+        # 8.5.0: the pole by its code, the names cut shorter - the round
+        # beside the list has the room
+        lines = [Line().add(f" {'Rd':>3}  {'Grand Prix':<19}{'Winner':<15}Pole", "header")]
         picks = []
         for rnd in reversed(done):
             race = races[rnd]
             line = solo_row()
             line.add(f"{rnd:>3}  ", "accent")
-            line.add(f"{solo_cut(race['name'].replace(' Grand Prix', ' GP'), 21):<22}",
+            line.add(f"{solo_cut(race['name'].replace(' Grand Prix', ' GP'), 18):<19}",
                      "normal")
             winner = race["results"][0]
             driver, team = f1_driver(winner), f1_team(winner)
-            line.add(f"{solo_cut(driver['short'], 15):<16}", solo_style(team["color"]))
+            line.add(f"{solo_cut(driver['short'], 14):<15}", solo_style(team["color"]))
             if race.get("qualifying"):
-                pole = f1_driver(race["qualifying"][0])
-                line.add(solo_cut(pole["short"], 14), "dim")
+                pole = race["qualifying"][0]
+                line.add(f1_driver(pole)["code"], solo_style(f1_team(pole)["color"], dim=True,
+                                                             fallback="dim"))
             picks.append((len(lines), rnd))
             lines.append(line)
         year = f1_season()
+        printing = getattr(self, "printing", False)
 
         def detail(key, room):
+            """A round in a page and a bit (8.5.0): the race flow, one table
+            of the result and the tyres, the pit stops in columns, then
+            qualifying and the sprint side by side."""
             race = races.get(key)
             if not race:
                 return None
@@ -67196,40 +68727,43 @@ class App:
                     Line().add(" · ".join(p for p in (race["circuit"], race["place"],
                                                       solo_when(race["date"], "%a %b %-d"))
                                           if p), "muted"), blank()]
-            body += f1_result_rows(race, room, self.favorites, "results")
-            # 8.4.0: the tyres each driver ran, from OpenF1
-            tyres = self.solo_get(("f1", "stints", year, key),
-                                  Loader("api.openf1.org", openf1_race_stints, year,
-                                         race["date"]), ttl=6 * 3600, retry=600)
-            chart = f1_tyre_lines(race, tyres.data, room, self.favorites)
-            if chart:
-                body += [blank()] + chart
-            if race.get("sprint"):
-                body += [blank(), heading("Sprint")] + f1_result_rows(race, room,
-                                                                     self.favorites, "sprint")
-            if race.get("qualifying"):
-                body += [blank(), heading("Qualifying")] + f1_result_rows(
-                    race, room, self.favorites, "qualifying")
-            stops = self.solo_get(("f1", "pits", year, key),
-                                  Loader("api.jolpi.ca", f1_pitstops, year, key),
-                                  ttl=6 * 3600)
-            rows = (stops.data or {}).get("stops") or []
+            settled = self.pick_settled(("f1-results", key))
+
+            def held(fkey, source, ttl, retry=600):
+                """(Result or None, data): asked for once the round has
+                stayed picked half a second, only peeked at before."""
+                if settled:
+                    result = self.solo_get(fkey, source, ttl=ttl, retry=retry)
+                    return result, result.data
+                return None, self.fetcher.peek(fkey)
+            # who led each lap, and the safety cars, from OpenF1
+            if not printing:
+                _, flow = held(("f1", "flow", year, key),
+                               Loader("api.openf1.org", openf1_race_flow, year, race["date"]),
+                               6 * 3600)
+                chart = f1_race_flow_lines(race, flow, room)
+                if chart:
+                    body += chart + [blank()]
+            # the result, each driver's tyres (OpenF1, 8.4.0) in his row
+            _, tyres = held(("f1", "stints", year, key),
+                            Loader("api.openf1.org", openf1_race_stints, year, race["date"]),
+                            6 * 3600)
+            table, inline = f1_classification_lines(race, tyres, room, self.favorites)
+            body += table
+            if not inline:
+                chart = f1_tyre_lines(race, tyres, room, self.favorites)
+                if chart:
+                    body += [blank()] + chart
+            stops, data = held(("f1", "pits", year, key),
+                               Loader("api.jolpi.ca", f1_pitstops, year, key), 6 * 3600)
+            rows = (data or {}).get("stops") or []
             if rows:
-                by_driver = {}
-                for stop in rows:
-                    by_driver.setdefault(stop.get("driverId"), []).append(stop)
-                body += [blank(), heading("Pit stops"),
-                         Line().add("lap (time in the pit lane, s)", "muted")]
-                for row in race.get("results") or []:
-                    driver = f1_driver(row)
-                    mine = by_driver.get(driver["id"]) or []
-                    if not mine:
-                        continue
-                    text = "  ".join(f"{s.get('lap')} ({s.get('duration')})" for s in mine)
-                    body += [Line().add(f"{solo_cut(driver['short'], 16):<17}", solo_style(
-                        f1_team(row)["color"])).add(text[: max(10, room - 18)], "normal")]
-            elif stops.loading:
+                body += [blank()] + f1_pit_lines(race, rows, room)
+            elif stops is not None and stops.loading:
                 body += [blank(), Line().add("Loading the pit stops…", "muted")]
+            sessions = f1_sessions_block(race, room, self.favorites)
+            if sessions:
+                body += [blank()] + sessions
             return f"Round {key}", body
 
         return solo_page(caption, lines, picks, detail, "", 0)
@@ -67421,11 +68955,13 @@ class App:
                 not self.graphics.enabled:
             photo = render_badge({"abbr": driver["number"], "color": team.get("color")},
                                  "f1", 12, 6)
-        car_w = min(48, max(24, room - 14 - 2 - max(len(l.text) for l in info) - 2))
-        if room < 70:
-            car_w = min(room, 48)
+        # 8.5.0: a size up - beside who he is where it can be 40 wide there
+        # (six rows), else under him, four rows tall rather than squeezed
+        # into what was left beside him
+        beside = room - 14 - 2 - max(len(l.text) for l in info) - 2
+        car_w, car_rows = (min(56, beside), 6) if beside >= 40 else (min(room, 48), 4)
         car = self.picture_lines(f"f1car-{year}-{team.get('id')}",
-                                 f1_car_url(team.get("id"), year), car_w, 5)
+                                 f1_car_url(team.get("id"), year), car_w, car_rows)
         body = self.profile_band(photo, info, car, room)
         # the season in tiles
         # the season's numbers once for the data on hand, not every frame
@@ -68030,9 +69566,9 @@ class App:
 
     def nascar_profile(self, row, races, standings, room):
         """A NASCAR driver in full beside the points: his photo and his car
-        (drawn, with its real number), who he is, his season in tiles and in
-        charts from NASCAR's loop data, his career from Wikipedia, then his
-        season race by race."""
+        (8.5.0: a photo from his Wikipedia article, nascar_car_lines), who he
+        is, his season in tiles and in charts from NASCAR's loop data, his
+        career from Wikipedia, then his season race by race."""
         ident = str(row.get("driver_id") or "")
         name = clean(row.get("driver_name") or "")
         make, colour = nascar_make(row.get("manufacturer"))
@@ -68102,19 +69638,8 @@ class App:
         if not photo and not printing and number and self.team_logos != "off" and \
                 self.logo_style != "off" and not self.graphics.enabled:
             photo = render_badge({"abbr": number, "color": colour}, "nascar", 12, 6)
-        # his car, drawn
-        car = []
-        if not printing:
-            car_w = min(44, room)
-            cw, ch = self.cell if self.graphics.enabled else (10.0, 20.0)
-            rows_ = max(2, min(5, int(round(car_w * cw / 4.4 / ch))))
-            px_w, px_h = int(car_w * cw), int(rows_ * ch)
-            made = self.solo_get(("nascar", "car", series, number, colour, px_w, px_h),
-                                 Loader("cf.nascar.com", nascar_car_picture, series, number,
-                                        colour, px_w, px_h), ttl=7 * 86400, retry=600)
-            if made.data and made.data.get("png"):
-                car = self.picture_lines(f"nascar-car-{series}-{number}-{px_w}x{px_h}",
-                                         None, car_w, rows_, png=made.data["png"])
+        # his car: a photo, else drawn
+        car = self.nascar_car_lines(page, wiki, number, colour, series, room)
         body = self.profile_band(photo, info, car, room)
         # the season, from the points and the loop data
         # the points races run (not the Clash, the Duels or the All-Star Race)
@@ -68166,27 +69691,10 @@ class App:
             if chart:
                 body += [blank(), panel_title("FINISHES", room, "a column a race")]
                 body += chart
-            ratings = [_num(n.get("rating")) for _, n in mine]
-            if sum(1 for r in ratings if r is not None) > 1:
-                chart_w = max(20, min(room - 12, 64))
-                plot = braille_lines([([100.0] * len(ratings), "hair"),
-                                      (ratings, mstyle)], chart_w, 4, 150.0, 0.0)
-                best = max(((r, race) for (race, _), r in zip(mine, ratings) if r is not None),
-                           key=lambda pair: pair[0])
-                body += [blank(), panel_title("DRIVER RATING", room, "race by race")]
-                for index, line in enumerate(plot):
-                    label = " 150 " if index == 0 else "   0 " if index == len(plot) - 1 \
-                        else "     "
-                    body.append(Line().add(label, "muted").extend_spans(line))
-                summary = Line().add("     ").add(f"average {mean('rating'):.1f}", "normal")
-                summary.add(f" · best {best[0]:.1f} at {best[1]['track']}", "muted")
-                note = " · the faint line is 100"
-                if len(summary.text) + len(note) <= room:
-                    body.append(summary.add(note, "muted"))
-                else:
-                    body.append(fit_line(summary, room) if len(summary.text) > room
-                                else summary)
-                    body.append(Line().add("     the faint line is 100", "muted"))
+            # 8.5.0: a picture under its labels (nascar_rating_lines)
+            rating = nascar_rating_lines(mine, colour, mstyle, room)
+            if rating:
+                body += [blank()] + rating
         elif loops is not None and loops.data is None and loops.loading:
             body += [blank(), Line().add("Race by race: reading NASCAR's loop data…",
                                          "muted")]
@@ -68236,6 +69744,53 @@ class App:
                 line.add(f"{rating:>8.1f}" if rating is not None else f"{'':>8}", "normal")
                 body.append(line)
         return body
+
+    def nascar_car_lines(self, page, wiki, number, colour, series, room):
+        """A NASCAR driver's car under who he is (8.5.0): a photo of it from
+        his Wikipedia article (nascar_car_figure), cut to a band, with its
+        caption under it; the drawing of 8.4.0 (nascar_car_picture, his real
+        number on the door) where his article has none, or none comes. []
+        in the one-shot modes, and while his article is on its way."""
+        if getattr(self, "printing", False):
+            return []
+        cw, ch = self.cell if self.graphics.enabled else (10.0, 20.0)
+        name, caption = nascar_car_figure((page or {}).get("figures"), number, series,
+                                          nascar_season())
+        if name:
+            car_w = min(50, room)
+            rows = clamp(int(round(car_w * cw / NASCAR_PHOTO_SHAPE / ch)), 4, 12)
+            px_w, px_h = int(car_w * cw), int(rows * ch)
+            made = self.solo_get(("nascar", "carphoto", name, px_w, px_h),
+                                 Loader(WIKIMEDIA_THUMBS, wiki_band_picture, name, px_w, px_h),
+                                 ttl=7 * 86400, retry=600)
+            if made.data and made.data.get("png"):
+                lines = self.picture_lines(f"nascar-photo-{name}-{px_w}x{px_h}", None, car_w,
+                                           rows, png=made.data["png"])
+                if lines:
+                    # its caption under it, on two lines at most: where
+                    # and when it was taken comes last
+                    used = max(len(line.text) for line in lines)
+                    notes = wrap_spans(caption.rstrip("."), used, "muted")
+                    if len(notes) > 2:
+                        notes = notes[:1] + [Line().add(solo_cut(notes[1].text + " …", used),
+                                                        "muted")]
+                    if notes and len(notes[-1].text) + 12 <= used:
+                        notes[-1].add(" · Wikipedia", "dim")
+                    return lines + notes
+            elif made.data is None and (made.loading or not made.error):
+                return []       # on its way: no drawing to flash up first
+        elif wiki is not None and wiki.data is None and (wiki.loading or not wiki.error):
+            return []           # his article is on its way
+        car_w = min(44, room)
+        rows = max(2, min(5, int(round(car_w * cw / 4.4 / ch))))
+        px_w, px_h = int(car_w * cw), int(rows * ch)
+        made = self.solo_get(("nascar", "car", series, number, colour, px_w, px_h),
+                             Loader("cf.nascar.com", nascar_car_picture, series, number,
+                                    colour, px_w, px_h), ttl=7 * 86400, retry=600)
+        if made.data and made.data.get("png"):
+            return self.picture_lines(f"nascar-car-{series}-{number}-{px_w}x{px_h}", None,
+                                      car_w, rows, png=made.data["png"])
+        return []
 
     def page_nascar_standings(self, width):
         races, points = self.nascar_loads()
@@ -68505,20 +70060,268 @@ class App:
             event = by_id.get(key)
             if not event:
                 return None
-            body = [heading(event["name"]), Line().add(event["place"], "muted"),
-                    Line().add(event["detail"], "dim"), blank()]
-            if event["purse"]:
-                body.append(Line().add(f"Purse {event['purse']}", "normal"))
-            if event["winner"]:
-                body.append(Line().add("Winner: ", "muted").add(event["winner"], "bold"))
-                if event["money"]:
-                    body.append(Line().add(f"earned ${event['money']:,.0f}", "good"))
-            if event["defending"]:
-                body.append(Line().add(f"Defending champion: {event['defending']}", "muted"))
-            if event["major"]:
-                body.append(Line().add("One of the four majors", "accent"))
-            return "Tournament", body
+            # 8.5.0: the tournament in full (golf_event_lines)
+            return "Tournament", self.golf_event_lines(event, room)
         return solo_page(caption, lines, picks, detail, "", default)
+
+    def pick_settled(self, key, wait=0.5):
+        """Whether the row picked in a list has stayed picked `wait` seconds
+        (8.5.0): a golf tournament's course map and articles, an F1 round's
+        race flow and tyres, are asked for then, not for every row j runs
+        past (the screen is drawn at least once a second)."""
+        if getattr(self, "printing", False):
+            return True
+        now = time.time()
+        held = getattr(self, "_pick_dwell", None)
+        if not held or held[0] != key:
+            self._pick_dwell = held = (key, now)
+        return now - held[1] >= wait
+
+    def golf_event_lines(self, event, room):
+        """The picked tournament in full beside the Schedule tab's list (8.5.0):
+        what and where, its story from Wikipedia, the course drawn from its
+        map beside a table of facts, the scorecard, this week's leaderboard or
+        the final one, the latest champions and the most wins."""
+        printing = getattr(self, "printing", False)
+        settled = self.pick_settled(("pga", event["id"]))
+
+        def held(key, source, ttl, retry=600):
+            """(Result or None, data) - asked for once the pick has settled,
+            only peeked at before; nothing in the one-shot modes."""
+            if printing and key[0] != "pga":
+                return None, None
+            if settled:
+                result = self.solo_get(key, source, ttl=ttl, retry=retry)
+                return result, result.data
+            return None, self.fetcher.peek(key)
+        state = event.get("state") or ""
+        board_result, board = held(("pga", "board", event["id"]),
+                                   Loader("site.web.api.espn.com", golf_board, event["id"]),
+                                   60 if state == "in" else 6 * 3600 if state == "post"
+                                   else 3600, 300)
+        board = board or {}
+        courses = board.get("courses") or []
+        course = board.get("course") or {}
+        wiki_result, info = held(("golfwiki", event["name"]),
+                                 Loader("en.wikipedia.org", golf_tournament_wiki, event["name"]),
+                                 24 * 3600)
+        info = info or {}
+        facts_wiki = info.get("facts") or {}
+        # what and where
+        lines = [heading(event["name"])]
+        where = " · ".join(p for p in (course.get("name"), course.get("place")) if p)
+        lines.append(Line().add(where or event.get("place") or "", "muted"))
+        status = Line().add(event.get("detail") or "", "dim")
+        if event.get("canceled"):
+            status.add(" · canceled", "bad")
+        elif state == "in":
+            status.add(" · " + (board.get("detail") or "this week"), "live")
+        elif state == "post":
+            status.add(" · final", "muted")
+        elif solo_until(event.get("start")):
+            status.add(f" · {solo_until(event.get('start'))}", "muted")
+        if event.get("major"):
+            status.add(" · one of the four majors", "accent")
+        lines.append(status)
+        lead = info.get("lead") or ""
+        if lead:
+            told = wrap_spans(lead, room, "dim")
+            if len(told) > 2:
+                told = told[:1] + [Line().add(solo_cut(told[1].text + " …", room), "dim")]
+            lines += told
+        lines.append(blank())
+        if not board:
+            # the course comes with the leaderboard: what the schedule says meanwhile
+            if board_result is not None and board_result.error:
+                lines.append(Line().add(f"The course did not load ({board_result.error}).",
+                                        "muted"))
+            elif settled:
+                lines.append(Line().add("Loading the course…", "muted"))
+            for label, value in (("Purse", event.get("purse")),
+                                 ("Defending", event.get("defending"))):
+                if value:
+                    lines.append(Line().add(f"{label:<11}", "muted").add(value, "normal"))
+            return lines
+        # the course: its drawing beside its facts
+        holes = [h for h in course.get("holes") or [] if h and h[0]]
+        names = [n for n in (course.get("name"), facts_wiki.get("Course") or
+                             facts_wiki.get("Course(s)")) if n]
+        place = course.get("place") or (event.get("place") or "").split(" - ")[-1]
+        course_page = {}
+        if info.get("course"):
+            _, course_page = held(("golfwiki", "course", info["course"]),
+                                  Loader("en.wikipedia.org", wiki_lead, info["course"]),
+                                  7 * 86400)
+            course_page = course_page or {}
+        pic_cols, pic_rows = clamp(room * 45 // 100, 20, 40), 11
+        drawn = not printing and (self.graphics.enabled or (
+            self.team_logos == "drawn" and self.logo_style != "off"))
+        picture, note, why = [], "", ""
+        drawing = None
+        if names and drawn and not printing:
+            cw, ch = self.cell if self.graphics.enabled else (10.0, 20.0)
+            px_w, px_h = int(pic_cols * cw), int(pic_rows * ch)
+            map_result, drawing = held(("golfmap", tuple(names), place, px_w, px_h),
+                                       Loader("nominatim.openstreetmap.org",
+                                              golf_course_picture, tuple(names), place,
+                                              px_w, px_h), 7 * 86400, 900)
+            if drawing and drawing.get("png"):
+                slug = re.sub(r"[^a-z0-9]+", "-", names[0].lower())
+                picture = self.picture_lines(f"golfmap-{slug}-{px_w}x{px_h}", None, pic_cols,
+                                             pic_rows, png=drawing["png"])
+                note = "map © OpenStreetMap contributors"
+            elif drawing and drawing.get("none"):
+                why = GOLF_MAP_NONE.get(drawing["none"], GOLF_MAP_NONE["holes not mapped"])
+            elif map_result is not None and map_result.error:
+                why = f"the course map did not load ({map_result.error})"
+            elif settled:
+                why = "Drawing the course from OpenStreetMap…"
+        image = course_page.get("image") or ""
+        if not picture and drawing and drawing.get("none") and image and \
+                not image.startswith("en:"):
+            # no map: the course's own photo from its article (a free one)
+            picture = self.picture_lines(f"wiki-{image}", wikimedia_thumb(image, 330),
+                                         pic_cols, pic_rows)
+            note, why = ("photo: Wikipedia", "") if picture else (note, why)
+        facts = []
+        if course.get("name"):
+            facts.append(("Course", course["name"]))
+            others = [c["name"] for c in courses if c is not course and c.get("name")]
+            if others:
+                facts.append(("Also", " · ".join(others)))
+        if course.get("par"):
+            facts.append(("Par", f"{course['par']}" + (f" · {course['yards']:,} yards"
+                                                      if course.get("yards") else "")))
+        card = [(int(n), int(p or 0), int(y or 0)) for n, p, y in holes][:18]
+        if len(card) == 18:
+            out_p, in_p = sum(h[1] for h in card[:9]), sum(h[1] for h in card[9:])
+            out_y, in_y = sum(h[2] for h in card[:9]), sum(h[2] for h in card[9:])
+            facts.append(("Nines", f"out {out_p} ({out_y:,} yd) · in {in_p} ({in_y:,} yd)"))
+            counts = {}
+            for _, par, _ in card:
+                counts[par] = counts.get(par, 0) + 1
+            facts.append(("Holes", " · ".join(f"{counts[p]} par {p}s" for p in sorted(counts)
+                                              if p)))
+            if all(h[2] for h in card):
+                longest = max(card, key=lambda h: h[2])
+                shortest = min(card, key=lambda h: h[2])
+                facts.append(("Longest", f"no. {longest[0]} · {longest[2]} yards, par "
+                                         f"{longest[1]}"))
+                facts.append(("Shortest", f"no. {shortest[0]} · {shortest[2]} yards, par "
+                                          f"{shortest[1]}"))
+        rows = wiki_rows(wiki_infobox_blocks(course_page))
+        for label, wanted in (("Designer", ("Designed by", "Architect", "Designer")),
+                              ("Opened", ("Opened", "Established", "Founded")),
+                              ("Low round", ("Course record",))):
+            value = wiki_value(rows, *wanted)
+            if value:
+                facts.append((label, wiki_year(value) if label == "Opened" else value))
+        purse = event.get("purse") or board.get("purse") or ""
+        if purse:
+            share = re.search(r"\d{1,3}(?:,\d{3})+|\d+", info.get("share") or "")
+            facts.append(("Purse", purse + (f" · winner ${share.group(0)}" if share else "")))
+        defending = event.get("defending") or (info.get("champion") if state != "post"
+                                               else "")
+        if defending and state != "post":
+            facts.append(("Defending", defending))
+        record = info.get("record") or {}
+        if record.get("Aggregate"):
+            # '262 Jordan Spieth (2014)', or the 72 holes' first where it
+            # keeps more than one ('72 holes: / 259 Nick Dunlap (2024) / ...')
+            low = re.search(r"\b(\d{3})\s+([^/()\d][^/()]*?)\s*(?:\(((?:19|20)\d\d)[^)]*\))?"
+                            r"\s*(?:/|$)", record["Aggregate"])
+            to_par = re.search(r"([−–\-+]\d+)\b", record.get("To par") or "")
+            if low:
+                facts.append(("Record", low.group(1) + (f" ({to_par.group(1)})" if to_par else "")
+                              + f" · {family_name(low.group(2))}"
+                              + (f", {low.group(3)}" if low.group(3) else "")))
+        established = wiki_year(facts_wiki.get("Established") or facts_wiki.get("Founded")
+                                or "")
+        if established:
+            played = len(info.get("winners") or [])
+            facts.append(("Since", established + (f" · {played} played" if played else "")))
+        tour = facts_wiki.get("Tour(s)") or facts_wiki.get("Tour") or ""
+        if tour and tour.strip() != "PGA Tour":
+            facts.append(("Tour", tour))
+        kind = facts_wiki.get("Format") or ""
+        if kind and kind.lower() != "stroke play":
+            facts.append(("Format", kind))
+        weather = board.get("weather") or {}
+        if state == "in" and weather.get("temperature") is not None:
+            facts.append(("Weather", f"{weather.get('temperature')}°F · wind "
+                                     f"{weather.get('windSpeed', '?')} mph "
+                                     f"{weather.get('windDirection', '')}".strip()))
+        lines += self.event_panel("the course", note, picture, facts, room)
+        if why and not picture:
+            lines.append(Line().add(why, "muted"))
+        scorecard = golf_scorecard(card, room)
+        if scorecard:
+            lines += [blank(), panel_title("SCORECARD", room, "par 3s and 5s in colour")]
+            lines += scorecard
+        # this week's leaderboard, or the final one
+        players = board.get("players") or []
+        if players and state in ("in", "post"):
+            cut_round, cut_score, cut_count = board.get("cut") or (0, None, 0)
+            note = f"{len(players)} players"
+            if cut_score is not None and cut_count:
+                note += f" · cut {golf_topar(cut_score) or cut_score} ({cut_count})"
+            lines += [blank(), panel_title("FINAL" if state == "post" else "LEADERBOARD",
+                                           room, note)]
+            name_w = clamp(room - 30, 14, 24)
+            for player in players[:5]:
+                line = Line()
+                solo_star(line, self.favorites, "pga", golf_fav(player))
+                pos = player.get("status") or player.get("pos") or ""
+                line.add(f"{solo_cut(pos, 4):>3}  ", "accent" if golf_place(pos) == 1
+                         else "normal")
+                line.add(f"{solo_cut(player['name'], name_w - 1):<{name_w}}",
+                         "bold" if golf_place(pos) == 1 else "normal")
+                line.add(f"{player.get('score') or '':>5}", "bold")
+                if state == "post" and player.get("earnings"):
+                    line.add(f"  ${player['earnings']:,.0f}", "good")
+                elif state == "in":
+                    thru = player.get("thru")
+                    today = player.get("today") or ""
+                    extra = (f"  today {today}" if today else "") + \
+                        (f" · thru {thru}" if thru not in (None, "", 0) else "")
+                    line.add(extra, "muted")
+                lines.append(line)
+        # who has won it
+        winners = info.get("winners") or []
+        if winners:
+            first = min(w["year"] for w in winners)
+            lines += [blank(), panel_title("PAST CHAMPIONS", room,
+                                           f"since {first} · Wikipedia")]
+            name_w = clamp(room - 38, 14, 24)
+            for win in winners[:5]:
+                line = Line().add(f" {win['year']}  ", "accent")
+                line.add(f"{solo_cut(win['winner'], name_w - 1):<{name_w}}", "normal")
+                score = re.sub(r"^.*=\s*", "", win.get("score") or "")
+                line.add(f"{solo_cut(score, 4):>4}", "muted")
+                line.add(f"{solo_cut(win.get('topar') or '', 4):>5}", "bold")
+                margin = (win.get("margin") or "").lower()
+                by = re.match(r"\s*(\d+)\s+strokes?", margin)
+                said = "playoff" if "playoff" in margin else f"by {by.group(1)}" if by \
+                    else solo_cut(margin, 10)
+                rest = room - len(line.text) - 2
+                if said and rest > 4:
+                    runner = win.get("runner") or ""
+                    tail = said + (f" over {family_name(runner)}" if runner and
+                                   not re.search(r" and | / |,", runner) else "")
+                    line.add("  " + solo_cut(tail, rest), "muted")
+                lines.append(line)
+            counts = {}
+            for win in winners:
+                counts[win["winner"]] = counts.get(win["winner"], 0) + 1
+            if max(counts.values()) > 1:
+                lines += [blank(), panel_title("MOST WINS", room,
+                                               f"{len(winners)} played")]
+                lines += winners_bars([{"season": w["year"], "winner": w["winner"]}
+                                       for w in winners[::-1]], room, 3,
+                                      name_of=lambda w: family_name(w["winner"]))
+        elif wiki_result is not None and wiki_result.data is None and wiki_result.loading:
+            lines += [blank(), Line().add("Asking Wikipedia about the tournament…", "muted")]
+        return lines
 
     def golf_stats_result(self):
         return self.solo_get(("pga", "stats"), Loader("site.web.api.espn.com",
@@ -69208,11 +71011,14 @@ class App:
         """The bottom line's keys on a solo sport's tab."""
         tab, league = self.tab_name, self.league
         if self.solo_open:
+            if league == "pga" and tab == "Schedule":
+                return [("j/k", "scroll"), ("enter", "leaderboard"), ("esc", "back")]
             return [("j/k", "scroll"), ("esc", "back")]
         hints = [("j/k", "move")]
         if tab in ("Schedule",):
-            hints.append(("enter", {"pga": "leaderboard", "tennis": "draw"}.get(league,
-                                                                              "results")))
+            narrow = (getattr(self, "_solo_width", 0) or SOLO_SPLIT_MIN) < SOLO_SPLIT_MIN
+            hints.append(("enter", "tournament" if league == "pga" and narrow else
+                          {"pga": "leaderboard", "tennis": "draw"}.get(league, "results")))
         elif tab == "Leaderboard":
             hints.append(("enter", "card"))
         elif tab == "Scorecard":
