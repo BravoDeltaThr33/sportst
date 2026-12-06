@@ -1649,7 +1649,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The license covers sportst's own code and text. It does not cover the data, logos, clips or pages sportst shows, which belong to the people who publish them.
+The license covers sportst's own code and text. It does not cover the data, logos, clips or pages sportst shows, which belong to the people who publish them, nor the two things from others that come inside it: the photos of the Game Center's footballs and the golf courses' maps (below).
 
 ### Not affiliated with anyone
 
@@ -1657,7 +1657,7 @@ sportst is an independent hobby project, made for fun and given away free. It is
 
 ### The data is theirs
 
-sportst does not host, copy or resell anyone's data. It ships with no scores, stats, odds, logos or clips: each copy asks the public sources itself, from your own computer, as you use it, and keeps only a small cache on that computer (section 2). Each source's own terms of use apply to that use; please respect them, and do not use sportst to republish their data or for anything commercial. Clips play or open from their own sites (ESPN, MLB, the NHL, YouTube) exactly as they are published there; sportst never downloads or redistributes them.
+sportst does not host or resell anyone's data. It ships with no scores, stats, odds or clips: each copy asks the public sources itself, from your own computer, as you use it, and keeps only a small cache on that computer (section 2). Two things come inside it. The Game Center's footballs are photos of real Wilson balls bearing the NFL's, the NCAA's and the conferences' marks; the balls, the photos and the marks belong to their owners, none of whom is connected with sportst, and they are there only to show which ball is in play. The PGA Tour's courses, their maps from OpenStreetMap and their facts (names, places, pars and yards), come inside it so that a course's pop-up opens without a wait. The maps are © OpenStreetMap contributors and stay under the Open Database Licence (opendatacommons.org/licenses/odbl/1-0/), which lets anyone use them as long as they credit OpenStreetMap and keep any database made from them under the same licence. Each source's own terms of use apply to that use; please respect them, and do not use sportst to republish their data or for anything commercial. Clips play or open from their own sites (ESPN, MLB, the NHL, YouTube) exactly as they are published there; sportst never downloads or redistributes them.
 
 ### No guarantees
 
