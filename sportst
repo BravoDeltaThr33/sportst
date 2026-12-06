@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.8.0"
+VERSION = "8.9.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2760,7 +2760,7 @@ class Fetcher:
                                                       "golfwiki", "golfmap"))
                 # 8.0.0: no poll published (college baseball and softball
                 # between seasons) is ESPN's 404, not a fault
-                if isinstance(key, tuple) and key and key[0] == "rankings" and \
+                if isinstance(key, tuple) and key and key[0] in ("rankings", "cfprank") and \
                         str(error or "").startswith("HTTP 404"):
                     quiet = True
                 if error and not quiet:
@@ -7033,20 +7033,21 @@ def _jpeg_basis():
     return _JPEG_BASIS
 
 
-def jpeg_decode(blob):
+def jpeg_decode(blob, most=JPEG_MAX_PIXELS):
     """A baseline JPEG - what Wikimedia's thumbnails are - or (8.2.0) a
     progressive one - College Hockey News's players' photos - as (width,
     height, RGBA bytearray), for a trophy's photo (7.6.0) or a player's;
-    None for one it cannot read (arithmetic-coded, lossless, 12-bit, CMYK)
-    or a damaged one. Pure Python, so meant for thumbnails, off the main
-    thread."""
+    None for one it cannot read (arithmetic-coded, lossless, 12-bit, CMYK),
+    a damaged one, or one of more than `most` pixels (8.9.0: a pop-up's
+    picture may be bigger, CARD_MAX_PIXELS). Pure Python, so meant for
+    thumbnails, off the main thread."""
     try:
-        return _jpeg_decode(bytes(blob))
+        return _jpeg_decode(bytes(blob), most)
     except Exception:  # noqa: BLE001 - a picture that cannot be read is no picture
         return None
 
 
-def _jpeg_decode(data):
+def _jpeg_decode(data, most=JPEG_MAX_PIXELS):
     if data[:2] != b"\xff\xd8":
         return None
     quant, huff, frame, restart, adobe = {}, {}, None, 0, None
@@ -7100,7 +7101,7 @@ def _jpeg_decode(data):
             progressive = marker == 0xC2
             height = int.from_bytes(body[1:3], "big")
             width = int.from_bytes(body[3:5], "big")
-            if not width or not height or width * height > JPEG_MAX_PIXELS:
+            if not width or not height or width * height > most:
                 return None                          # a thumbnail is a few hundred wide
             comps = []
             for i in range(body[5]):
@@ -7525,11 +7526,12 @@ def _jpeg_pixels(frame, adobe):
     return width, height, out
 
 
-def image_decode(blob):
+def image_decode(blob, most=JPEG_MAX_PIXELS):
     """A PNG or (7.6.0) a JPEG - baseline, or progressive since 8.2.0 - as
-    (width, height, RGBA); None for anything else."""
+    (width, height, RGBA); None for anything else, and for a JPEG of more
+    than `most` pixels."""
     if blob and bytes(blob[:2]) == b"\xff\xd8":
-        return jpeg_decode(blob)
+        return jpeg_decode(blob, most)
     return png_decode(blob)
 
 
@@ -10697,15 +10699,22 @@ def crt_png(png, phosphor):
     if not decoded:
         return png
     width, height, rgba = decoded
-    ramp = [bytes(crt_tint((v, v, v), phosphor)) for v in range(256)]
-    out = bytearray(rgba)
-    for i in range(0, len(out), 4):
-        out[i:i + 3] = ramp[(54 * out[i] + 183 * out[i + 1] + 19 * out[i + 2]) >> 8]
-    result = png_encode(width, height, out)
+    result = png_encode(width, height, crt_rgba(rgba, phosphor))
     if len(CRT_PNGS) > 40:
         CRT_PNGS.clear()
     CRT_PNGS[key] = result
     return result
+
+
+def crt_rgba(rgba, phosphor):
+    """RGBA pixels in the phosphor's colours, as a new bytearray (crt_png's
+    work; 8.9.0: on its own, for a picture made off the main thread - F1's
+    circuit map - that would hold the screen up a moment there)."""
+    ramp = [bytes(crt_tint((v, v, v), phosphor)) for v in range(256)]
+    out = bytearray(rgba)
+    for i in range(0, len(out), 4):
+        out[i:i + 3] = ramp[(54 * out[i] + 183 * out[i + 1] + 19 * out[i + 2]) >> 8]
+    return out
 
 
 def kitty_raw(image_id, rgba, width, height):
@@ -19048,9 +19057,10 @@ def football_picture(width, height, college=False):
     return png
 
 
-# 8.8.0: the Game Center's football is the owner's own photo of a real ball,
-# one for the NFL and one for each FBS conference, with the NCAA's for the
-# rest (GameCenter_NFL, _SEC, _B1G, _Big12 ... _NCAA, December 2026). Each was
+# 8.8.0: the Game Center's football is a photo of a real Wilson ball, one for
+# the NFL and one for each FBS conference, with the NCAA's for the rest, as
+# the owner supplied them (GameCenter_NFL, _SEC, _B1G, _Big12 ... _NCAA,
+# December 2026; whose the photos and marks are: CREDITS). Each was
 # cut out of the grey checkerboard painted round it - a football side on is
 # convex, so its outline is the hull of everything that is not checkerboard,
 # taken in two and a half pixels so no grey is left at the rim - shrunk to
@@ -24885,6 +24895,611 @@ def render_ranking_picture(data, league, width, favorites, field=12):
     blocks = [poll_block(poll, league, favorites, field if index == 0 else 0, name_w)
               for index, poll in enumerate(top[:count])]
     return flow_columns([b for b in blocks if b], width)
+
+
+# --------------------------------------------------------------------------
+# the College Football Playoff's bracket (8.9.0)
+# --------------------------------------------------------------------------
+#
+# College football's Playoffs tab has the bracket where the title odds were:
+# the committee's field and seeds once it has picked them, with each game's
+# date, bowl and score from ESPN's postseason scoreboard as they come; before
+# that, the field the committee's latest rankings would make under the
+# 2026-27 rules (the AP Top 25's until the committee's first rankings).
+
+CFP_RANKINGS = ("https://sports.core.api.espn.com/v2/sports/football/leagues/"
+                "college-football/rankings/{}")
+CFP_RANKING_ID, CFP_SEEDING_ID = "21", "22"     # ESPN's: the committee's top 25, its seeds
+CFP_TEAMS = 12
+# the first round top to bottom - the higher seed (at home), the lower, and
+# the seed on a bye its winner meets in the quarterfinals - and the seeds in
+# each half of the bracket (no reseeding)
+CFP_FIRST_ROUND = ((8, 9, 1), (5, 12, 4), (6, 11, 3), (7, 10, 2))
+CFP_HALVES = ((1, 8, 9, 4, 5, 12), (3, 6, 11, 2, 7, 10))
+CFP_POWER_FOUR = (("atlantic coast", "ACC"), ("big 12", "Big 12"), ("big ten", "Big Ten"),
+                  ("southeastern", "SEC"))
+NOTRE_DAME_ID = "87"
+CFP_ROUND_WORDS = (("first round", "First Round"), ("quarterfinal", "Quarterfinal"),
+                   ("semifinal", "Semifinal"), ("championship", "National Championship"))
+CFP_SHORT_ROUNDS = {"First Round": "First round", "Quarterfinal": "Quarterfinals",
+                    "Semifinal": "Semifinals", "National Championship": "Final"}
+
+
+def cfp_round(headline):
+    """The CFP round an ESPN game note names ('College Football Playoff
+    Quarterfinal at the Vrbo Fiesta Bowl'), or '' for any other bowl."""
+    low = (headline or "").lower()
+    if "playoff" not in low and "national championship" not in low:
+        return ""
+    for word, name in CFP_ROUND_WORDS:
+        if word in low:
+            return name
+    return ""
+
+
+def cfp_bowl(headline):
+    """The bowl a CFP game is played in, its sponsor's name left off: 'Vrbo
+    Fiesta Bowl' is the Fiesta, 'Goodyear Cotton Bowl Classic' the Cotton."""
+    found = re.findall(r"([A-Z][\w'.-]*) Bowl\b", headline or "")
+    return found[-1] if found else ""
+
+
+def cfp_games(events):
+    """ESPN's College Football Playoff games among a bowl season's, each with
+    its round: [(round, event)]."""
+    out = []
+    for event in events or []:
+        headline = next((clean(n) for n in event.get("notes") or [] if clean(n)), "")
+        name = cfp_round(headline)
+        if name:
+            out.append((name, dict(event, cfp_note=headline)))
+    return out
+
+
+def core_ranking(data, teams=None):
+    """A ranking from ESPN's core API (the committee's top 25, or its seeds)
+    as {'season', 'kind', 'name', 'week', 'date', 'rows': [{'rank', 'team',
+    'record'}]}, each team filled in from the league's teams ({id: team})."""
+    if not isinstance(data, dict) or not data.get("ranks"):
+        return {}
+    teams = teams or {}
+    season = dig(data, "season", "year")
+    if not isinstance(season, int):
+        found = re.search(r"/seasons/(\d{4})", str(data.get("$ref") or ""))
+        season = int(found.group(1)) if found else None
+    rows = []
+    for row in data.get("ranks") or []:
+        found = re.search(r"/teams/(\d+)", str(dig(row, "team", "$ref", default="") or ""))
+        rank = row.get("current")
+        if not found or not isinstance(rank, int) or rank < 1:
+            continue
+        team = dict(teams.get(found.group(1)) or {"id": found.group(1), "abbr": "",
+                                                  "name": "", "short": "", "location": ""})
+        rows.append({"rank": rank, "team": team,
+                     "record": clean(dig(row, "record", "summary", default="") or "")})
+    rows.sort(key=lambda row: row["rank"])
+    return {"season": season, "kind": clean(data.get("type") or ""),
+            "name": clean(data.get("shortName") or data.get("name") or ""),
+            "week": clean(dig(data, "occurrence", "displayValue", default="") or ""),
+            "date": str(data.get("date") or ""), "rows": rows}
+
+
+def site_poll(data, kind="ap"):
+    """A poll from ESPN's site rankings (the AP Top 25) as core_ranking's
+    shape, its ranked teams first, then those receiving votes (rank None)."""
+    poll = next((p for p in dig(data, "rankings", default=[]) or []
+                 if p.get("type") == kind and p.get("ranks")), None)
+    if not poll:
+        return {}
+    rows = []
+    for row in (poll.get("ranks") or []) + (poll.get("others") or []):
+        team = row.get("team") or {}
+        if not team.get("id"):
+            continue
+        rank = row.get("current")
+        record = clean(row.get("recordSummary") or "")
+        rows.append({"rank": rank if isinstance(rank, int) and rank > 0 else None,
+                     "team": {"id": str(team["id"]),
+                              "abbr": clean(team.get("abbreviation") or ""),
+                              "name": clean(team.get("displayName") or team.get("name") or ""),
+                              "short": clean(team.get("shortDisplayName") or ""),
+                              "location": clean(team.get("location") or ""),
+                              "color": clean(team.get("color") or "")},
+                     "record": "" if record == "0-0" else record})
+    season = dig(poll, "season", "year") or dig(data, "requestedSeason", "year")
+    return {"season": season if isinstance(season, int) else None, "kind": kind,
+            "name": clean(poll.get("shortName") or poll.get("name") or ""),
+            "week": clean(dig(poll, "occurrence", "displayValue", default="") or ""),
+            "date": str(poll.get("date") or ""),
+            "regular": dig(poll, "season", "type", "type") in (2, None), "rows": rows}
+
+
+def team_conferences(data):
+    """{team id: (its conference's name, its overall record)} from college
+    football's standings."""
+    out = {}
+    for team_id, (_, table, path) in standings_rows(data).items():
+        names = [p for p in path if p and p not in GROUP_ROOTS]
+        if names:
+            out[team_id] = (names[0], clean(stat_display(table, ["overall"]) or ""))
+    return out
+
+
+def cfp_conference(name):
+    """A conference's short name for the field's list ('SEC', 'Pac-12')."""
+    if not name:
+        return ""
+    if "independ" in name.lower():
+        return "Ind."
+    return GROUP_SHORT.get(name, short_group(name))
+
+
+def cfp_projection(rows, conferences, spare=()):
+    """The field the 2026-27 rules would make from a ranking's `rows` (rank
+    order): the highest-ranked team of each Power Four conference standing
+    in for its champion, the highest-ranked team of the other six FBS
+    conferences, Notre Dame when it is in the top twelve - these in on an
+    automatic bid - and the rest at large by rank; seeded straight by rank,
+    the top four on a bye. A team the ranking leaves out (an unranked Group
+    of Six team) comes from `spare` (the AP poll and its others receiving
+    votes) and is seeded below every ranked team.
+    Returns ([{'seed', 'rank', 'team', 'record', 'auto'}], [the next four out])."""
+    def conference(row):
+        return (conferences.get(str(row["team"].get("id"))) or ("", ""))[0]
+
+    def power(row):
+        low = conference(row).lower()
+        return next((short for word, short in CFP_POWER_FOUR if word in low), "")
+
+    def group_of_six(row):
+        name = conference(row)
+        return bool(name) and not power(row) and "independ" not in name.lower()
+
+    ranked = [dict(row, order=index) for index, row in enumerate(rows)
+              if str(row.get("team", {}).get("id") or "")]
+    seen = {str(row["team"]["id"]) for row in ranked}
+    extra = []
+    for row in spare:
+        team_id = str(row.get("team", {}).get("id") or "")
+        if team_id and team_id not in seen:
+            seen.add(team_id)
+            extra.append(dict(row, rank=None, order=len(ranked) + len(extra)))
+    autos = {}
+    for _, short in CFP_POWER_FOUR:
+        best = next((row for row in ranked + extra if power(row) == short), None)
+        if best:
+            autos.setdefault(str(best["team"]["id"]), best)
+    best = next((row for row in ranked + extra if group_of_six(row)), None)
+    if best:
+        autos.setdefault(str(best["team"]["id"]), best)
+    for row in ranked[:CFP_TEAMS]:
+        if str(row["team"]["id"]) == NOTRE_DAME_ID:
+            autos.setdefault(NOTRE_DAME_ID, row)
+    field = list(autos.values())
+    for row in ranked:
+        if len(field) >= CFP_TEAMS:
+            break
+        if str(row["team"]["id"]) not in autos:
+            field.append(row)
+    field.sort(key=lambda row: row["order"])
+    chosen = {str(row["team"]["id"]) for row in field}
+    out = []
+    for seed, row in enumerate(field[:CFP_TEAMS], 1):
+        # the standings' record is newer than the ranking's (Tuesday's)
+        record = (conferences.get(str(row["team"]["id"])) or ("", ""))[1] or \
+            row.get("record") or ""
+        out.append({"seed": seed, "rank": row.get("rank"), "team": row["team"],
+                    "record": record, "auto": str(row["team"]["id"]) in autos})
+    following = [row for row in ranked if str(row["team"]["id"]) not in chosen][:4]
+    return out, following
+
+
+def cfp_field_seeds(games, seeding=None, ranking=None):
+    """{seed: team} for the field the committee picked, or {} before it has:
+    its seedings (ESPN's), else the twelve teams in ESPN's first-round and
+    quarterfinal games in rank order (straight seeding: each game's own rank,
+    then the committee's) - kept only if the games pair as the bracket does."""
+    pairs = {frozenset((high, low)) for high, low, _ in CFP_FIRST_ROUND}
+
+    def fits(seeds):
+        if sorted(seeds) != list(range(1, CFP_TEAMS + 1)):
+            return False
+        seed_of = {str(team.get("id")): seed for seed, team in seeds.items()}
+        for name, event in games:
+            found = [seed_of.get(str(event[w].get("id"))) for w in ("home", "away")
+                     if real_team(event[w])]
+            if name == "First Round" and len(found) == 2 and \
+                    frozenset(found) not in pairs:
+                return False
+            if name == "Quarterfinal" and len(found) == 2 and \
+                    not any(s and s <= 4 for s in found):
+                return False
+        return True
+
+    if seeding and len(seeding.get("rows") or []) == CFP_TEAMS:
+        seeds = {row["rank"]: row["team"] for row in seeding["rows"]}
+        if fits(seeds):
+            return seeds
+    teams = {}
+    for name, event in games:
+        if name in ("First Round", "Quarterfinal"):
+            for which in ("home", "away"):
+                team = event[which]
+                if real_team(team) and team.get("id"):
+                    teams.setdefault(str(team["id"]), team)
+    committee = {str(row["team"].get("id")): row["rank"]
+                 for row in (ranking or {}).get("rows") or []}
+    if len(teams) == CFP_TEAMS - 4:
+        # the first round filled in before the quarterfinals: the byes are
+        # the highest-ranked of the rest
+        for row in (ranking or {}).get("rows") or []:
+            if len(teams) < CFP_TEAMS and str(row["team"].get("id")) not in teams:
+                teams[str(row["team"]["id"])] = row["team"]
+    if len(teams) != CFP_TEAMS:
+        return {}
+    # each game's rank (ESPN's: the seed, in 2025's games), the committee's
+    # for a team on a bye whose game has no teams yet; else the committee's
+    orders = (lambda team: (team.get("rank") or committee.get(str(team["id"]), 99),
+                            committee.get(str(team["id"]), 99)),
+              lambda team: (committee.get(str(team["id"]), 99), team.get("rank") or 99))
+    for order in orders:
+        listed = sorted(teams.values(), key=order)
+        seeds = dict(enumerate(listed, 1))
+        if fits(seeds):
+            return seeds
+    return {}
+
+
+def cfp_when(event):
+    """When a CFP game is: 'Dec 18 7 PM' in your time, the day alone while
+    its kickoff is still to be set."""
+    moment = parse_iso(event.get("date") or "")
+    if event.get("time_tba") or not moment:
+        day = parse_iso(str(event.get("date") or "")[:10] + "T12:00Z")
+        return strf(day, "%b %-d") if day else ""
+    local = moment.astimezone()
+    return strf(local, "%b %-d") + " " + strf(local, "%-I:%M %p").replace(":00", "")
+
+
+def cfp_status(event):
+    """The line under a CFP game in the bracket: its bowl and day (or its
+    day and kickoff) before it, the clock during it, the bowl after it."""
+    if not event:
+        return ""
+    bowl = cfp_bowl(event.get("cfp_note") or "")
+    if event.get("state") == "in":
+        return status_text(event)
+    if event.get("state") == "post":
+        return f"{bowl} Bowl" if bowl else "Final"
+    when = cfp_when(event)
+    day = " ".join(when.split(" ")[:2])
+    if bowl:
+        return f"{bowl}, {day}" if day else bowl
+    return when
+
+
+def cfp_rounds(seeds, games=()):
+    """The bracket from the twelve seeds ({seed: team}) for bracket_layout:
+    the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10, at the higher seed), the
+    quarterfinals (each winner against the seed on a bye), the semifinals
+    and the final, each series naming the ones that feed it so the wires
+    stand before anyone has won. Each of ESPN's CFP games ([(round, event)])
+    is found by the seeds in it, for its score, its winner and the line
+    under it; a place not decided yet is a placeholder."""
+    seed_of = {str(team.get("id")): seed for seed, team in seeds.items() if team.get("id")}
+    by_round = {}
+    for name, event in games or ():
+        by_round.setdefault(name, []).append(event)
+
+    def find(name, wanted):
+        for event in by_round.get(name, []):
+            if any(seed_of.get(str(event[w].get("id"))) in wanted for w in ("home", "away")):
+                return event
+        return None
+
+    def spot(team, seed, event):
+        score, won = None, False
+        for which in ("home", "away"):
+            if event and team.get("id") and str(event[which].get("id")) == str(team["id"]):
+                score = event[which].get("score")
+                won = bool(event[which].get("winner")) and event.get("state") == "post"
+        return side(team, seed, score, won)
+
+    def winner(entry):
+        return next(((entry[w]["team"], entry[w]["seed"]) for w in ("top", "bottom")
+                     if entry[w].get("winner")), None)
+
+    def place(text):
+        return side({"name": text})
+
+    first, quarters = [], []
+    for high, low, bye in CFP_FIRST_ROUND:
+        event = find("First Round", {high, low})
+        entry = series("First Round", "", spot(seeds[high], high, event),
+                       spot(seeds[low], low, event), cfp_status(event))
+        first.append(entry)
+        won = winner(entry)
+        event = find("Quarterfinal", {bye, high, low})
+        top = spot(won[0], won[1], event) if won else place(f"({high}/{low})")
+        quarter = series("Quarterfinal", "", top, spot(seeds[bye], bye, event),
+                         cfp_status(event))
+        quarter["from"] = (entry,)
+        quarters.append(quarter)
+    semis = []
+    for index, half in enumerate(CFP_HALVES):
+        fed = quarters[index * 2: index * 2 + 2]
+        event = find("Semifinal", set(half))
+        sides = []
+        for quarter in fed:
+            won = winner(quarter)
+            sides.append(spot(won[0], won[1], event) if won else place("TBD"))
+        semi = series("Semifinal", "", sides[0], sides[1], cfp_status(event))
+        semi["from"] = tuple(fed)
+        semis.append(semi)
+    event = next(iter(by_round.get("National Championship", [])), None)
+    sides = []
+    for semi in semis:
+        won = winner(semi)
+        sides.append(spot(won[0], won[1], event) if won else place("TBD"))
+    final = series("National Championship", "", sides[0], sides[1], cfp_status(event))
+    final["from"] = tuple(semis)
+    return [("First Round", first), ("Quarterfinal", quarters), ("Semifinal", semis),
+            ("National Championship", [final])]
+
+
+def cfp_picture(season, games, seeding=None, ranking=None, polls=None, conferences=None,
+                conference_season=None):
+    """What the bracket pane shows for a season: {'mode', 'rounds', 'field',
+    'next', 'source', 'season', 'games'}. mode is 'official' once the
+    committee has picked the field (its seeds, or ESPN's playoff games with
+    teams in them), 'projected' while a ranking of this season can stand in
+    (the committee's latest, else the AP Top 25), 'generic' when ESPN's games
+    do not fit the twelve-team bracket (drawn as they come), else ''."""
+    conferences = conferences or {}
+    if conference_season and conference_season != season:
+        # another season's standings: their conferences, not their records
+        conferences = {key: (name, "") for key, (name, _) in conferences.items()}
+    seeding = seeding if (seeding or {}).get("season") == season else {}
+    ranking = ranking if (ranking or {}).get("season") == season else {}
+    info = {"mode": "", "rounds": [], "field": [], "next": [], "source": {},
+            "season": season, "games": games, "conferences": conferences}
+    seeds = cfp_field_seeds(games, seeding, ranking)
+    if seeds:
+        committee = {str(row["team"].get("id")): row for row in (ranking or {}).get("rows")
+                     or []}
+        picked = parse_iso(str((seeding or {}).get("date") or ""))
+        ranked = parse_iso(str((ranking or {}).get("date") or ""))
+        if picked and ranked and ranked < picked:
+            # the committee's ranks beside its seeds only from the rankings
+            # it picked them by: Tuesday's would not match them
+            committee = {}
+        records = {}
+        for _, event in sorted(games, key=lambda g: str(g[1].get("date") or "")):
+            for which in ("home", "away"):
+                team = event[which]
+                if real_team(team) and team.get("record"):
+                    records.setdefault(str(team.get("id")), team["record"])
+        for row in (ranking or {}).get("rows") or []:
+            if row.get("record"):
+                records[str(row["team"].get("id"))] = row["record"]
+        for key, (_, record) in conferences.items():
+            if record and key in records:
+                records[key] = record       # this season's standings: the newest
+        for row in (seeding or {}).get("rows") or []:
+            if row.get("record"):
+                records[str(row["team"].get("id"))] = row["record"]
+        info["mode"], info["source"] = "official", (seeding or ranking or {})
+        info["rounds"] = cfp_rounds(seeds, games)
+        for seed, team in sorted(seeds.items()):
+            row = committee.get(str(team.get("id"))) or {}
+            info["field"].append({"seed": seed, "rank": row.get("rank"), "team": team,
+                                  "record": records.get(str(team.get("id")), ""),
+                                  "auto": False})
+        return info
+    plain = bracket_from_events([event for _, event in games], "cfb", CFB_ROUNDS)
+    if count_real_teams(plain) >= 2:
+        info["mode"], info["rounds"] = "generic", plain    # a format this does not know
+        return info
+    ap = site_poll(polls) if polls else {}
+    if ap and (ap.get("season") != season or not ap.get("regular")):
+        ap = {}
+    base = ranking if ranking.get("rows") else ap
+    if not base.get("rows"):
+        return info
+    rows = [row for row in base["rows"] if row.get("rank")]
+    spare = (ap.get("rows") or []) if base is not ap else \
+        [row for row in base["rows"] if not row.get("rank")]
+    field, following = cfp_projection(rows, conferences, spare)
+    if len(field) < CFP_TEAMS:
+        return info
+    info["mode"], info["source"] = "projected", base
+    info["field"], info["next"] = field, following
+    info["rounds"] = cfp_rounds({row["seed"]: row["team"] for row in field}, games)
+    return info
+
+
+def cfp_schedule_lines(games, width):
+    """Each round's days and sites, from ESPN's playoff games (teams or not):
+    the first round's days on campus, each bowl on its day, the final's
+    stadium and city."""
+    rounds = {}
+    for name, event in games or ():
+        rounds.setdefault(name, []).append(event)
+    lines = []
+    for name in CFB_ROUNDS:
+        events = sorted(rounds.get(name) or [], key=lambda e: str(e.get("date") or ""))
+        if not events:
+            continue
+        days = []
+        for event in events:
+            when = cfp_when(event)
+            day = " ".join(when.split(" ")[:2])
+            bowl = cfp_bowl(event.get("cfp_note") or "")
+            found = next((d for d in days if d[0] == day), None)
+            if not found:
+                found = (day, [])
+                days.append(found)
+            if bowl and bowl not in found[1]:
+                found[1].append(bowl)
+        if name == "First Round":
+            # 'Dec 18, 19': a month named once
+            shown, month = [], ""
+            for day, _ in days:
+                head, _, tail = day.partition(" ")
+                shown.append(tail if head == month and tail else day)
+                month = head
+            text = ", ".join(shown) + " · at the higher seed"
+        elif name == "National Championship":
+            venue = events[0].get("venue") or ""
+            city = events[0].get("venue_city") or ""
+            text = days[0][0] + (" · " + venue if venue else "") + \
+                (", " + city if city and city not in venue else "")
+        else:
+            text = " · ".join((", ".join(bowls) + " " if bowls else "") + day
+                              for day, bowls in days)
+        head = f" {CFP_SHORT_ROUNDS[name]:<14}"
+        for index, chunk in enumerate(wrap_spans(text, max(10, width - len(head)))):
+            line = Line().add(head, "header") if index == 0 else \
+                Line().add(" " * len(head), "normal")
+            lines.append(line.extend_spans(chunk))
+    if lines:
+        lines.insert(0, heading("Schedule"))
+    return lines
+
+
+def cfp_field_lines(info, width, favorites):
+    """The twelve as a list under the bracket: seed, school, record, the
+    committee's rank and the conference (* in on an automatic bid in a
+    projection), then the next four out."""
+    field = info.get("field") or []
+    if not field:
+        return []
+    projected = info.get("mode") == "projected"
+    conferences = info.get("conferences") or {}
+    name_w = clamp(width - 30, 12, 22)
+    # the committee's rank, while its rankings are of this season's
+    ranked = any(row.get("rank") for row in field)
+    lines = [heading("The field"),
+             Line().add(f" {'seed':<5}{'school':<{name_w + 2}}{'record':<8}"
+                        + (f"{'rank':>4}  " if ranked else "") + "conf", "header")]
+    for row in field:
+        team = row["team"]
+        star = fav_rank(favorites, "cfb", team) >= 0
+        conference = cfp_conference((conferences.get(str(team.get("id"))) or ("", ""))[0])
+        line = Line().add(f" {row['seed']:>3}  ", "accent")
+        line.add("★" if star else " ", "star" if star else "normal")
+        name = standings_name("cfb", team) if (team.get("location") or team.get("short")
+                                               or team.get("name")) else team.get("abbr", "?")
+        line.add(f"{name[:name_w]:<{name_w + 1}}", THEME.style("cfb", team, bold=row["seed"]
+                                                               <= 4))
+        line.add(f"{row.get('record') or '':<8}", "normal")
+        if ranked:
+            line.add(f"{row['rank'] if row.get('rank') else '-':>4}  ", "muted")
+        line.add(conference + ("*" if projected and row.get("auto") else ""), "dim")
+        lines.append(fit_line(line, width))
+    if projected:
+        lines.extend(wrap_spans("* in on an automatic bid: each Power Four conference's "
+                                "highest-ranked team (for its champion), the highest-"
+                                "ranked team of the other six, Notre Dame in the top 12. "
+                                "Seeds 1 to 4 have a bye.", width, "muted"))
+        following = info.get("next") or []
+        if following:
+            text = "Next in line: " + ", ".join(
+                f"{standings_name('cfb', row['team'])} ({row['rank']})"
+                for row in following if row.get("rank"))
+            lines.extend(wrap_spans(text, width, "dim"))
+    return lines
+
+
+def cfp_due(games, now=None):
+    """Is one of the playoff games on, or about to begin (postseason_due)?"""
+    return postseason_due({"events": [event.get("raw") or {} for _, event in games or ()]},
+                          now)
+
+
+def cfp_pane_lines(info, width, favorites):
+    """College football's bracket pane (8.9.0), where the championship odds
+    were: what the bracket is drawn from, the champion once there is one,
+    the bracket, the field and the schedule."""
+    season = info.get("season")
+    title = "College Football Playoff"
+    if isinstance(season, int):
+        title += f" · {season}-{(season + 1) % 100:02d}"
+    lines = [Line().add(title, "title")]
+    mode, source = info.get("mode"), info.get("source") or {}
+    stamp = parse_iso(source.get("date") or "")
+    when = strf(stamp.astimezone(), "%b %-d") if stamp else ""
+    week = (source.get("week") or "").lower()
+    week = "final" if "final" in week else week
+    note = ""
+    if mode == "official":
+        note = "The committee's field and seeds" + (
+            f", picked {when}" if when and source.get("kind") == "tournament" else "") + \
+            ". Each game's day, bowl and score as ESPN has them."
+    elif mode == "projected" and source.get("kind") == "cfp":
+        note = (f"Projected from the committee's {week} rankings"
+                + (f" ({when})" if when else "") + ", by its rules, until it picks the "
+                "field.")
+    elif mode == "projected":
+        note = ("Projected from the AP Top 25" + (f" ({week})" if week else "") +
+                " by the committee's rules, until the committee's own rankings come out.")
+    elif mode == "generic":
+        note = "ESPN's playoff games as they stand."
+    if note:
+        lines.extend(wrap_spans(note, width, "muted"))
+    lines.append(blank())
+    if not info.get("rounds"):
+        if info.get("loading"):
+            lines.append(Line().add("Loading the bracket…", "dim"))
+        elif info.get("error"):
+            lines.extend(wrap_spans(f"The bracket did not load: {info['error']}", width,
+                                    "err"))
+        else:
+            lines.extend(wrap_spans(
+                "No playoff field yet. The bracket is projected from the committee's "
+                "rankings once they come out in November (from the AP Top 25 before "
+                "them), then drawn from the field it picks.", width, "dim"))
+        return lines
+    champion = champion_line(info["rounds"], "cfb")
+    if champion:
+        lines += [champion, blank()]
+    lines += bracket_layout(info["rounds"], width, "cfb", favorites)
+    field = cfp_field_lines(info, width, favorites)
+    if field:
+        lines += [blank()] + field
+    schedule = cfp_schedule_lines(info.get("games"), width)
+    if schedule:
+        lines += [blank()] + schedule
+    return lines
+
+
+def oneshot_cfp(api, timeout):
+    """The bracket pane's makings for the command line (cfp_picture): this
+    season's, or last season's finished bracket until the new one has games."""
+    def get(source):
+        try:
+            return fetch_first(source, timeout) if isinstance(source, tuple) \
+                else http_json(source, timeout)
+        except Exception:  # noqa: BLE001 - a missing part leaves its piece out
+            return None
+
+    teams_data = get(api.teams("cfb"))
+    teams = {t["id"]: t for t in parse_teams(teams_data)} if teams_data else {}
+    standings = get(api.standings("cfb"))
+    seeding = core_ranking(get(CFP_RANKINGS.format(CFP_SEEDING_ID)), teams)
+    ranking = core_ranking(get(CFP_RANKINGS.format(CFP_RANKING_ID)), teams)
+    polls = get(api.rankings("cfb"))
+    conferences = team_conferences(standings) if standings else {}
+    current, played = standings_season(standings) if standings else (None, 0)
+    year = Date.today().year
+    info = {}
+    for season in (year, year - 1):
+        data = get(api.scoreboard("cfb", week=1, seasontype=3, year=season, groups="80"))
+        games = cfp_games(parse_scoreboard(data)) if data else []
+        info = cfp_picture(season, games, seeding, ranking, polls, conferences, current)
+        if info["mode"] or (current and played and current > season - 1):
+            break
+    return info
 
 
 # how many make the postseason from each group, and where the cut lines go
@@ -32886,6 +33501,21 @@ def info_title_race(league):
 
 
 def info_playoffs(league):
+    if league == "cfb":
+        # 8.9.0: the polls, and the bracket where the odds were (info_cfp_bracket)
+        return [("This screen", [
+            _p("College football's playoffs: the polls, and beside them (above them on "
+               "a screen under 149 columns) the College Football Playoff's bracket, "
+               "where the championship odds were. Each pane scrolls on its own."),
+        ]), ("The polls", [
+            _p("The Playoff Committee's (the AP's until it is out), the AP Top 25 and "
+               "the coaches' poll, each a single column of 25 side by side, as many as "
+               "fit. No line across them: the committee's rules can take a team from "
+               "below the top twelve, so the field is in the bracket."),
+            ("1 ▲2", "the rank and how far it moved since the last poll (▼ down, new: "
+                     "unranked last time)"),
+            ("8-1", "the record; ★ one of your teams"),
+        ])]
     sections = _info_playoffs(league)
     if league == "chky":
         return [("Before the postseason", [
@@ -33656,6 +34286,8 @@ def screen_info_sections(app):
     if tab in ("Playoffs", "Medal Round"):
         if is_olympic(league) or league in NO_ODDS_LEAGUES:
             return info_playoffs(league)
+        if league == "cfb":
+            return info_playoffs(league) + [info_cfp_bracket()]     # 8.9.0: no odds
         return info_playoffs(league) + [info_championship(league)]
     if tab == "Betting":
         return info_betting(league)
@@ -34683,9 +35315,10 @@ HELP_TEXT = [
                             "photo (and car), who he is, his season in tiles and "
                             "charts, his career from Wikipedia. F1 and NASCAR (8.7.0): "
                             "a tighter page - two charts to a row, the season race by "
-                            "race in bands - F1's car beside the season's numbers, "
-                            "NASCAR's (8.8.0) the photo of it, small, in the page's top "
-                            "right corner"),
+                            "race in bands - and the car small in the page's top right "
+                            "corner: F1's (8.9.0) his team's as formula1.com shows it, "
+                            "NASCAR's (8.8.0) the photo of it from his Wikipedia "
+                            "article"),
     ("Race tab", "under the championship: the circuit or the track, its facts and "
                  "who has won there"),
     ("Results tab", "a round or race in full beside the list: its flow lap by lap in "
@@ -34696,7 +35329,8 @@ HELP_TEXT = [
                               "and fastest lap (F1), the race's history and its story "
                               "from Wikipedia; in the pane's top right corner (8.8.0) "
                               "the race's logo - F1's the circuit's map, its Grands "
-                              "Prix's logos not being free to show"),
+                              "Prix's logos not being free to show; NASCAR's (8.9.0) "
+                              "the pane's only picture"),
     ("Schedule (golf)", "the picked tournament in full: its facts and scorecard, the "
                         "leaderboard and past champions (under 118 columns enter opens "
                         "it, enter again its leaderboard)"),
@@ -34710,6 +35344,21 @@ HELP_TEXT = [
                           "sportst (one not among them comes from OpenStreetMap and is "
                           "kept a month), and kept on disk: only the first launch draws "
                           "them all"),
+    ("m (F1 Schedule)", "the picked round's circuit in a pop-up (8.9.0): its map from "
+                        "Wikipedia as large as the screen allows and as sharp, on a "
+                        "light plate where its lines would vanish on the dark screen; "
+                        "the lap, the race, the lap record, when the circuit opened and "
+                        "who designed it under it, and the map's file on Wikimedia "
+                        "Commons, where its author and licence are. j or ] the round "
+                        "after, k or [ the one before, any other key closes it; a click "
+                        "on the circuit's rule in the pane opens it too"),
+    ("m (Standings)", "F1 and NASCAR: the picked driver's car in a pop-up (8.9.0), as "
+                      "large as the screen allows and as sharp - F1's picture of his "
+                      "team's car (on the constructors' table the picked team's), "
+                      "NASCAR's the photo of his car from his Wikipedia article, whole; "
+                      "who he is over it, the season under it, whose the picture is at "
+                      "its foot. j or ] the driver after, k or [ the one before, any "
+                      "other key closes it"),
     ("Schedule (tennis)", "the picked tournament in full: its venue's photo and facts, "
                           "the final and semifinals (or the round on now), how the seeds "
                           "did, past champions and most titles (under 118 columns enter "
@@ -34811,7 +35460,7 @@ HELP_TEXT = [
     ("", ""),
     ("Settings tab (O)", ""),
     ("j / k", "pick a title: a group of settings (General, Display ...) or a part "
-              "of About sportst (System, Data sources ...)"),
+              "of About sportst (System, Data sources ... Credits)"),
     ("h / l  ← →", "over to About sportst, back to the settings"),
     ("enter or space", "open the title's card over the tab (a click, a second click)"),
     ("", ""),
@@ -34932,6 +35581,10 @@ HELP_TEXT = [
     ("", ""),
     ("Standings (college)", ""),
     ("h / l", "the previous / next conference in the list (j / k walk every team)"),
+    ("Playoffs (college football)", "the College Football Playoff's bracket beside the "
+                                    "polls, where the title odds were: the committee's "
+                                    "field and seeds once picked, projected from its "
+                                    "rankings before (8.9.0)"),
     ("Playoffs (college hockey)", "the championship odds beside the poll and the field "
                                   "from 128 columns: the whole page on one screen at 174 "
                                   "(8.7.0)"),
@@ -36540,6 +37193,37 @@ def render_championship(board, league, width, favorites, sources, note="", loadi
                                  c0 + bar_width, count)
         lines[first:first + count] = underlay_lines(lines[first:first + count], number)
     return lines
+
+
+def info_cfp_bracket():
+    """College football's playoff bracket pane (8.9.0), where the odds were."""
+    return ("The playoff bracket", [
+        _p("The College Football Playoff: twelve teams, the four highest-ranked on a "
+           "bye; 5 v 12, 8 v 9, 6 v 11 and 7 v 10 in the first round at the higher "
+           "seed, the winners against 4, 1, 3 and 2 in the quarterfinals, and the "
+           "bracket fixed from there (no reseeding)."),
+        ("committee's", "once the committee has picked the field: its seeds, and each "
+                        "game's day, kickoff (in your time), bowl and score from ESPN "
+                        "as they come"),
+        ("Projected", "before that, the field the committee's latest rankings would "
+                      "make by its 2026-27 rules: the highest-ranked team of the ACC, "
+                      "Big Ten, Big 12 and SEC (standing in for its champion), the "
+                      "highest-ranked of the other six FBS conferences and Notre Dame "
+                      "in the top 12 are in, then the rest by rank, seeded straight by "
+                      "rank. Before the committee's first rankings in November the AP "
+                      "Top 25 stands in"),
+        ("(8/9)", "the place the first round's winner fills; TBD a place still to be "
+                  "decided"),
+        ("Fiesta, Dec 30", "under a game: its bowl and day (or its day and kickoff), "
+                           "the clock while it is on, the bowl once it is over"),
+        ("The field", "the twelve by seed: the record, the committee's rank (- not in "
+                      "its top 25; left out where its rankings are older than the field or "
+                      "of another season) and the conference; * in on an automatic bid (in "
+                      "a projection); Next in line, the four after them"),
+        ("Schedule", "each round's days and bowls, and where the final is played"),
+        ("♛", "the national champion, once the final is decided"),
+        ("★", "one of your favourite teams"),
+    ])
 
 
 def info_championship(league):
@@ -55921,12 +56605,22 @@ F1_CAR_SLUGS = {"red_bull": "redbullracing", "aston_martin": "astonmartin",
                 "kick_sauber": "kicksauber"}
 
 
-def f1_car_url(team_id, year):
-    """F1's picture of a team's car this year, side on (640 pixels wide)."""
+# 8.9.0: the team's car small in the top right corner of a driver's profile,
+# as NASCAR's since 8.8.0 (F1's picture is 640 by 141 pixels: 26 columns are
+# three rows)
+F1_CAR_COLS = 30        # its width at most
+F1_CAR_MIN = 16         # and at least, or it is left out
+
+
+def f1_car_url(team_id, year, width=640):
+    """F1's picture of a team's car this year, side on, `width` pixels wide
+    (formula1.com's image server makes it at any width: 640 for a driver's
+    page, 8.9.0 wider for the car's pop-up, F1_CAR_WIDTHS)."""
     slug = F1_CAR_SLUGS.get(team_id) or re.sub(r"[^a-z0-9]", "", str(team_id or "").lower())
     if not slug:
         return ""
-    return f"{F1_MEDIA}/w_640/q_auto/common/f1/{year}/{slug}/{year}{slug}carright.png"
+    return (f"{F1_MEDIA}/w_{int(width)}/q_auto/common/f1/{year}/{slug}/"
+            f"{year}{slug}carright.png")
 
 
 def openf1_drivers(timeout=15):
@@ -56710,16 +57404,6 @@ NASCAR_PHOTO_COLS = 30          # its width at most (42 in 8.6.0)
 NASCAR_CORNER_MIN = 16          # and at least, or it is left out
 
 
-def nascar_photo_note(caption):
-    """Where and when a car's photo was taken, short: "Larson's No. 5 car at
-    Las Vegas Motor Speedway in 2025" is "No. 5 at Las Vegas in 2025"."""
-    note = re.sub(r"^[^,;]*?'s\s+", "", clean(caption or "").rstrip("."), count=1)
-    note = re.sub(r"\bcar\s+(?=at\b)", "", note)
-    note = re.sub(r"\s+(?:Motor\s+)?(?:Super)?[Ss]peedway\b|\s+International\s+Raceway\b|"
-                  r"\s+Raceway\b", "", note).strip()
-    return note[:1].upper() + note[1:]
-
-
 # 8.8.0: the racing Schedules' corner picture on a light plate where it would
 # all but vanish on a dark screen (a circuit's map in black lines, a navy
 # logo), as the Scoreboard's corner does a dark logo
@@ -56748,39 +57432,132 @@ def picture_detail(image, back):
     return total
 
 
-def corner_plate(picture, timeout=15):
-    """{'png', 'plated'}: a corner's picture (PNG or JPEG bytes) as a PNG -
-    on a light rounded plate (CORNER_PLATE) when it shows under half the
-    detail on a dark screen that it shows on the plate (judged on a copy 96
-    pixels wide), as it came otherwise. {'png': b''} for bytes that are not
-    a picture."""
-    image = image_decode(picture)
-    if image is None:
-        return {"png": b"", "plated": False}
-    w, h, data = image
+def dark_on_screen(image):
+    """Whether a picture would all but vanish on a dark screen: it shows
+    under CORNER_PLATE_DIM of the detail there that it shows on the light
+    plate, judged on a copy 96 pixels wide (8.8.0's judgment for the
+    corner; 8.9.0 on its own, for F1's circuit map too)."""
+    w, h, _ = image
     small = scale_rgba(image, 96, max(1, int(round(h * 96 / w)))) if w > 96 else image
-    if picture_detail(small, CORNER_SCREEN) >= \
-            CORNER_PLATE_DIM * picture_detail(small, CORNER_PLATE):
-        png = bytes(picture) if bytes(picture[:4]) == b"\x89PNG" else png_encode(w, h, data)
-        return {"png": png, "plated": False}
+    return picture_detail(small, CORNER_SCREEN) < \
+        CORNER_PLATE_DIM * picture_detail(small, CORNER_PLATE)
+
+
+def on_plate(image):
+    """(width, height, rgba): a picture on a light rounded plate
+    (CORNER_PLATE), a twentieth of its shorter side round it."""
+    w, h, _ = image
     pad = max(3, min(w, h) // 20)
     pw, ph = w + 2 * pad, h + 2 * pad
     plate = _rounded((pw, ph, bytearray(bytes(CORNER_PLATE) + b"\xff") * (pw * ph)), 2 * pad)
     canvas = bytearray(plate[2])
     paste_rgba(canvas, pw, ph, image, pad, pad)
-    return {"png": png_encode(pw, ph, canvas), "plated": True}
+    return pw, ph, canvas
 
 
-def fit_photo_note(note, width):
-    """nascar_photo_note's words in `width` columns (8.8.0): 'No. 20 at Las
-    Vegas in 2025', else 'No. 20 at Las Vegas, 2025', else 'Las Vegas,
-    2025', else cut with '…'."""
-    short = re.sub(r"\s+in\s+((?:19|20)\d\d)$", r", \1", note)
-    place = re.sub(r"^No\.\s*\d+\s+at\s+", "", short)
-    for form in (note, short, place[:1].upper() + place[1:]):
-        if len(form) <= width:
-            return form
-    return solo_cut(short, width)
+def corner_plate(picture, timeout=15):
+    """{'png', 'plated'}: a corner's picture (PNG or JPEG bytes) as a PNG -
+    on a light rounded plate (on_plate) where it would all but vanish on a
+    dark screen (dark_on_screen), as it came otherwise. {'png': b''} for
+    bytes that are not a picture."""
+    image = image_decode(picture)
+    if image is None:
+        return {"png": b"", "plated": False}
+    if not dark_on_screen(image):
+        png = bytes(picture) if bytes(picture[:4]) == b"\x89PNG" else png_encode(*image)
+        return {"png": png, "plated": False}
+    return {"png": png_encode(*on_plate(image)), "plated": True}
+
+
+# 8.9.0: the pop-ups with a big picture - F1's circuit (m on the Schedule), a
+# racing car (m on F1's and NASCAR's Standings) - ask for it at the narrowest
+# width that fills the pop-up: sharp, and no more bytes than that takes.
+# Wikimedia turns any thumbnail width but its own away; formula1.com's image
+# server makes any width, and these few keep its answers shared.
+WIKIMEDIA_WIDTHS = (500, 960, 1280, 1920)
+F1_CAR_WIDTHS = (960, 1280, 1600, 1920, 2560)
+F1_CAR_SIZE = (640, 141)        # an F1 car's picture's shape (3840 by 845 at its widest)
+# and none bigger than this many pixels: Python reads a JPEG this size in about
+# three seconds, off the main thread (a NASCAR car's photo 1920 wide)
+CARD_MAX_PIXELS = 2_600_000
+
+
+def card_width(size, box, widths=WIKIMEDIA_WIDTHS):
+    """The narrowest of `widths` that fills `box` (width, height in pixels)
+    with a picture of `size`'s shape - a tenth short is near enough, the
+    terminal scales it the rest of the way - else the widest; none whose
+    picture would be over CARD_MAX_PIXELS (the narrowest if all would)."""
+    width, height = size
+    fit = [px for px in widths if px * px * height / max(1, width) <= CARD_MAX_PIXELS] or \
+        [widths[0]]
+    need = min(box[0], box[1] * width / max(1, height)) * 0.9
+    return next((px for px in fit if px >= need), fit[-1])
+
+
+def card_picture(urls, box=None, phosphor=None, timeout=15):
+    """{'png', 'plated', 'index'}: a big picture for a pop-up (8.9.0: F1's
+    circuit map, a racing car) from the first of `urls` that sends one, and
+    `index`, which that was - one that answers 400 or 404 (Wikimedia's
+    thumbnail at a width the file does not reach) gives way to the next; any
+    other failure, or the last one's, is raised. Shrunk to fit `box` (width,
+    height) when one is given (Team logos drawn in blocks, where the picture
+    is read again each time the screen is drawn); on a light plate where it
+    would all but vanish on the dark screen (dark_on_screen, as the corner
+    judges); in CRT mode's `phosphor` where one tints pictures - made here,
+    off the main thread, as a picture this large takes a moment. The
+    picture's own bytes where none of that changes it."""
+    blob, index = None, 0
+    for index, url in enumerate(urls):
+        try:
+            blob = picture_bytes(url, timeout)
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (400, 404) or index == len(urls) - 1:
+                raise
+    image = image_decode(blob, CARD_MAX_PIXELS) if blob else None
+    if image is None:
+        name = urls[index].rsplit("/", 1)[-1] if urls else "nothing"
+        raise ValueError(f"{name}: not a picture sportst can read")
+    changed = False
+    if box and (image[0] > box[0] or image[1] > box[1]):
+        scale = min(box[0] / image[0], box[1] / image[1])
+        image = scale_rgba(image, max(1, int(image[0] * scale)), max(1, int(image[1] * scale)))
+        changed = True
+    plated = dark_on_screen(image)
+    if plated:
+        image, changed = on_plate(image), True
+    spec = CRT_PHOSPHORS.get(phosphor) if phosphor else None
+    if spec and spec[2] is not None:
+        image, changed = (image[0], image[1], crt_rgba(image[2], phosphor)), True
+    png = png_encode(*image) if changed or bytes(blob[:4]) != b"\x89PNG" else bytes(blob)
+    return {"png": png, "plated": plated, "index": index}
+
+
+def wiki_card_picture(name, px, box=None, phosphor=None, timeout=15):
+    """{'png', 'plated', 'px'}: Wikimedia's file `name` for a pop-up (8.9.0:
+    F1's circuit map, a NASCAR car's photo), through card_picture: its
+    thumbnail `px` pixels wide, else a narrower one of WIKIMEDIA_WIDTHS -
+    down to the Schedule corner's 330 - where the file is not that wide."""
+    widths = sorted({w for w in WIKIMEDIA_WIDTHS if w <= px} or {WIKIMEDIA_WIDTHS[0]},
+                    reverse=True) + [330]
+    made = card_picture([wikimedia_thumb(name, w) for w in widths], box, phosphor, timeout)
+    made["px"] = widths[made.pop("index")]
+    return made
+
+
+def wiki_credit_forms(word, name):
+    """Whose a Wikimedia file is, for a pop-up's foot (8.9.0), fullest first:
+    `word` ("map", "photo") and its file page - on Commons, or for an "en:"
+    name English Wikipedia - where its author and licence are, down to the
+    site alone, then nothing; [""] for no file."""
+    if not name:
+        return [""]
+    site, file = (("en.wikipedia.org", name[3:]) if name.startswith("en:") else
+                  ("commons.wikimedia.org", name))
+    where = "Wikipedia" if site.startswith("en.") else "Wikimedia Commons"
+    page = f"{site}/wiki/File:{file.replace(' ', '_')}"
+    return [f"{word}: {page} (its author and licence are there)", f"{word}: {page}",
+            f"{word}: {where}, {file.replace('_', ' ')}", f"{word}: {where}", ""]
 
 
 def wiki_band_picture(name, width, height, timeout=15):
@@ -63137,6 +63914,19 @@ SOLO_INFO = {
                        "its circuit's - the circuit's map, as F1's own logos for its "
                        "Grands Prix are not free to show - as large as the lines beside "
                        "it leave room for."),
+        ("m: the circuit", "8.9.0: the picked round's circuit in a pop-up (in Kitty, "
+                           "Ghostty and WezTerm, or with Team logos drawn): its map from "
+                           "Wikipedia - the Grand Prix's article's, else the circuit's, "
+                           "never a logo - as large as the screen allows, asked for at "
+                           "the width the pop-up needs (Wikimedia keeps it at 500, 960, "
+                           "1280 and 1920 pixels) so it is sharp, on a light plate where "
+                           "its black lines would vanish on the dark screen; under it "
+                           "the lap and its turns, the race, the lap record, when the "
+                           "circuit opened and who designed it; at its foot the map's "
+                           "file on Wikimedia Commons, where its author and licence are. "
+                           "j or ] the round after, k or [ the one before; any other key "
+                           "closes it. A click on the circuit's rule in the pane opens it "
+                           "too."),
     ],
     ("f1", "Results"): [
         ("results", "Every round raced this season, newest first, with its winner and "
@@ -63157,17 +63947,26 @@ SOLO_INFO = {
                              "the most a driver can still reach with every race and sprint "
                              "left won (dim once that is short of the leader). g switches "
                              "to the constructors'."),
-        ("a driver", "The picked one in full beside the table: his photo and his car "
-                     "(in Kitty and Ghostty), who he is, his season in tiles, his "
+        ("a driver", "The picked one in full beside the table: his photo (in Kitty and "
+                     "Ghostty), who he is with his team's car small in the page's top "
+                     "right corner (8.9.0), his season in tiles, his "
                      "finishes a column a round (in Kitty and Ghostty a chart under its "
                      "labels, each column outlined, a win outlined in white, ✕ a race "
                      "not finished), his points against his nearest rival, "
                      "how he fares against his teammate in qualifying, races and "
                      "points (rows of LED segments), his career from Wikipedia, and his "
                      "season round by round. 8.7.0: tighter, so most of it is on one "
-                     "screen - the car beside the season's numbers in a table, the "
+                     "screen - the season's numbers in a table, the "
                      "finishes and the points side by side where there is room, the "
                      "rounds in bands (grid, finish, points a column a round)."),
+        ("m: the car", "8.9.0: the picked driver's car in a pop-up (in Kitty, Ghostty and "
+                       "WezTerm, or with Team logos drawn): F1's own picture of his team's "
+                       "car this season - on the constructors' table (g) the picked "
+                       "team's - as large as the screen allows, asked for at the width "
+                       "the pop-up needs so it is sharp; who drives it over it, the "
+                       "team's place in the constructors' championship and its drivers' "
+                       "places under it. j or ] the driver after, k or [ the one before; "
+                       "any other key closes it."),
     ],
     ("f1", "Stats"): [
         ("season numbers", "Each driver's season from the results: points, wins, podiums, "
@@ -63200,15 +63999,14 @@ SOLO_INFO = {
                        "the Duels, the All-Star Race). Beside it the weekend's sessions, "
                        "TV and radio; enter on a race run opens its results."),
         ("the race", "8.7.0: under its weekend, the race in full - its track's table "
-                     "(the lap, banking, opening, seats) with the track's picture beside "
-                     "it (in Kitty and Ghostty) unless it is the one in the corner, who "
+                     "(the lap, banking, opening, seats), who "
                      "has won there, then the race itself from its Wikipedia article - "
                      "when it was first run, what it was called before, who has won it "
                      "most - and its story. J / K scrolls it."),
         ("the corner", "8.8.0: in the pane's top right corner (in Kitty and Ghostty) the "
                        "race's logo from its Wikipedia article, else its track's picture "
                        "(mostly the track's logo), as large as the lines beside it leave "
-                       "room for."),
+                       "room for - the pane's only picture (8.9.0)."),
     ],
     ("nascar", "Results"): [
         ("results", "Every race run this season, newest first; beside it the full "
@@ -63223,7 +64021,7 @@ SOLO_INFO = {
         ("a driver", "The picked one in full beside the table: his photo and who he is, "
                      "his car in the page's top right corner (8.8.0) - the photo of it "
                      "from his Wikipedia article, the latest that shows his number, "
-                     "small, with where and when it was taken under it; none where his "
+                     "small (8.9.0: with no caption); none where his "
                      "article has no photo of it - his season in tiles from the points "
                      "and NASCAR's loop "
                      "data (average start, finish and running spot, driver rating), his "
@@ -63234,6 +64032,15 @@ SOLO_INFO = {
                      "dot a race, gold a win, the best ringed, on lines at 50, 100 and "
                      "150) beside them where there is room, his career from Wikipedia "
                      "and every race."),
+        ("m: the car", "8.9.0: the picked driver's car in a pop-up (in Kitty, Ghostty and "
+                       "WezTerm, or with Team logos drawn): the photo of it from his "
+                       "Wikipedia article - the corner's, whole - as large as the screen "
+                       "allows, asked for at the width the pop-up needs (Wikimedia keeps "
+                       "it at 500, 960, 1280 and 1920 pixels) so it is sharp; who he is "
+                       "over it, his season under it, and the photo's file on Wikimedia "
+                       "Commons, where its author and licence are, at its foot. j or ] "
+                       "the driver after, k or [ the one before; any other key closes "
+                       "it. On the drivers' points (g)."),
     ],
     ("nascar", "Stats"): [
         ("season numbers", "Points, starts, wins, top fives and tens, poles, laps led, "
@@ -63855,6 +64662,10 @@ ABOUT_SECTIONS = (
     ("Controls", "Every key in the app - the same list ? shows anywhere."),
     ("Command line", "Every option sportst takes when it is started from the shell, as "
                      "sportst --help prints them."),
+    ("Credits", "Whose the data, logos, photos and maps sportst shows are, and on what "
+                "terms: the credit and the licence each asks for; the two things from "
+                "others that come inside sportst (the football photos and the golf "
+                "courses' maps); and the software it works with."),
 )
 
 # the Settings tab's titles, top to bottom: ("group", n) for each group of
@@ -63892,7 +64703,8 @@ DATA_SOURCES = [
      "for the shot map, each player's minutes, chances made, tackles and saves for "
      "the top performers (NWSL and Premier League matches too, 8.3.0); each "
      "action's spot and minute, for the Plays tab's momentum, xG race and average "
-     "positions (8.8.0)",
+     "positions (8.8.0); the College Football Playoff committee's rankings and its "
+     "seeds, for college football's bracket (8.9.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "mls", "nwsl", "epl"}),
     ("cdn.espn.com", "ESPN CDN", "standings fallback",
@@ -63920,7 +64732,9 @@ DATA_SOURCES = [
      "and a driver's, golfer's or tennis player's portrait where the sport's own "
      "sources have none; (8.5.0) a NASCAR driver's car, from the photos in his "
      "article, and a golf course's photo where its map is not to be had; (8.6.0) a "
-     "tennis venue's photo; (8.8.0) a NASCAR race's logo, for the Schedule's corner",
+     "tennis venue's photo; (8.8.0) a NASCAR race's logo, for the Schedule's corner; "
+     "(8.9.0) a circuit's map and a NASCAR driver's car photo again, large, for their "
+     "pop-ups, at the width each needs (500, 960, 1280 or 1920 pixels)",
      {"cbase", "f1", "nascar", "pga", "tennis"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
@@ -64004,7 +64818,7 @@ DATA_SOURCES = [
      {"f1"}),
     ("media.formula1.com", "Formula 1 images",
      "each team's car as formula1.com shows it this season, for a driver's page "
-     "(8.4.0)",
+     "(8.4.0) and (8.9.0) large, for the car's pop-up, at the width it needs",
      {"f1"}),
     ("cf.nascar.com", "NASCAR feeds",
      "the feeds NASCAR's own site and app read (8.3.0): the Cup, O'Reilly Auto Parts "
@@ -64047,6 +64861,112 @@ DATA_SOURCES = [
      "overpass-api.de does not answer (8.5.0)",
      {"pga"}),
 ]
+
+# 8.8.1: whose everything sportst shows is, and on what terms - About
+# sportst's Credits card on the Settings tab; README section 23's Credits
+# says the same, with the pictures in the repository's screenshots. Each
+# group: (its title, what it holds, [(whose, what of theirs sportst shows,
+# the credit and the terms, the DATA_SOURCES hosts it covers)]). Every host
+# in DATA_SOURCES is under exactly one entry.
+CREDITS = (
+    ("As it runs", "The data, logos and photos each copy of sportst asks for itself, "
+                   "from your computer, as you use it. It keeps a cache on your "
+                   "computer and passes none of it on.",
+     [("ESPN", "scores, box scores, plays, stats, standings, schedules, rankings, news "
+               "and betting lines for most leagues; golf's leaderboards, tennis's draws "
+               "and F1's weekends; "
+               "team logos, flags and the photos of players, drivers, golfers and "
+               "tennis players",
+       "© ESPN Enterprises, Inc.; ESPN's terms of use apply",
+       ("site.api.espn.com", "site.web.api.espn.com", "sports.core.api.espn.com",
+        "cdn.espn.com", "content.core.api.espn.com", "a.espncdn.com")),
+      ("MLB", "MLB's and Minor League Baseball's games, numbers and clips; the Minor "
+              "League teams' logos",
+       "© MLB Advanced Media, L.P.: individual, non-commercial, non-bulk use only "
+       "(gdx.mlb.com/components/copyright.txt)",
+       ("statsapi.mlb.com", "img.mlbstatic.com")),
+      ("The NHL", "the bracket, the goals' clips, the three stars and their headshots, "
+                  "the teams' numbers",
+       "© NHL", ("api-web.nhle.com", "api.nhle.com", "assets.nhle.com")),
+      ("The AHL", "everything AHL, from its HockeyTech service; the teams' logos from "
+                  "LeagueStat",
+       "© American Hockey League", ("lscluster.hockeytech.com", "assets.leaguestat.com")),
+      ("NCAA.com", "college baseball's, softball's and hockey's team numbers, "
+                   "D1Baseball.com's top 25 and college hockey's box scores, through "
+                   "ncaa-api",
+       "© NCAA; ncaa-api is open source (MIT License, © 2024 henrygd; "
+       "github.com/henrygd/ncaa-api)", ("ncaa-api.henrygd.me",)),
+      ("College Hockey News", "college hockey's standings, the NPI, box scores, rosters "
+                              "and the players' photos",
+       "© College Hockey News", (CHN_HOST,)),
+      ("MLS", "its players and their photos", "© Major League Soccer",
+       ("dapi.mlssoccer.com", MLS_IMAGES)),
+      ("The NWSL", "its players' photos", "© National Women's Soccer League",
+       ("api-sdp.nwslsoccer.com", NWSL_IMAGES)),
+      ("The Premier League", "its clubs' squads and the players' photos",
+       "© The Premier League",
+       ("sdp-prem-prod.premier-league-prod.pulselive.com", PL_RESOURCES)),
+      ("Formula 1", "the drivers' photos and the teams' cars",
+       "© Formula One World Championship Limited; F1, FORMULA 1 and related marks are "
+       "trade marks of Formula One Licensing B.V.", ("media.formula1.com",)),
+      ("Jolpica F1", "F1's calendar, results, standings, pit stops and who has won where",
+       "data under CC BY-NC-SA 4.0 (creativecommons.org/licenses/by-nc-sa/4.0): "
+       "non-commercial use, with credit; github.com/jolpica/jolpica-f1",
+       ("api.jolpi.ca",)),
+      ("OpenF1", "F1's session times, the tyres, the laps led and race control's messages",
+       "data under CC BY-NC-SA 4.0: non-commercial use; openf1.org",
+       ("api.openf1.org",)),
+      ("NASCAR", "the schedules, results, live timing, points and loop data",
+       "© NASCAR", ("cf.nascar.com",)),
+      ("Action Network", "the sportsbooks' lines and the public's bets",
+       "© Action Network", ("api.actionnetwork.com",)),
+      ("Kalshi", "the prediction markets' prices", "© Kalshi",
+       ("api.elections.kalshi.com",)),
+      ("Wikipedia", "Olympic results; careers; tournaments', races' and venues' stories "
+                    "and facts, shortened, under a Wikipedia label",
+       "text under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), by the "
+       "authors in each article's history", ("en.wikipedia.org",)),
+      ("Wikimedia Commons", "bowl logos, caps' marks, circuit maps, tracks, cars, "
+                            "venues, race logos and some portraits",
+       "each picture's licence and author are on its own file page (on Commons or "
+       "Wikipedia); some logos are not free and belong to their owners", (WIKIMEDIA_HOST, WIKIMEDIA_THUMBS)),
+      ("OpenStreetMap", "where a golf course is (Nominatim) and its ground (Overpass, "
+                        "at overpass-api.de or maps.mail.ru), for its map",
+       "map data © OpenStreetMap contributors, under the Open Database Licence 1.0 "
+       "(openstreetmap.org/copyright)",
+       ("nominatim.openstreetmap.org", "overpass-api.de", "maps.mail.ru")),
+      ("YouTube", "the NFL's and the AHL's channels' feeds, for clips",
+       "the videos belong to the channels that post them", ("www.youtube.com",)),
+      ("Polls", "the AP's, the coaches', USCHO's, D1Baseball.com's and the rest, as ESPN "
+                "and NCAA.com list them",
+       "they belong to whoever publishes them", ()),
+      ]),
+    ("Inside sportst", "The only parts of the sportst file that are not its own, and not "
+                       "under its MIT License.",
+     [("The footballs", "the Game Center's 12 photos of Wilson footballs: the NFL's, "
+                        "the NCAA's, and the SEC's, the Big Ten's, the Big 12's, the "
+                        "ACC's, the Pac-12's, the American's, Conference USA's, the "
+                        "MAC's, the Mountain West's and the Sun Belt's",
+       "the photos belong to their photographers, and Wilson's and the leagues' and "
+       "conferences' names and marks are their trademarks; shown only to say which "
+       "ball is in play", ()),
+      ("The golf courses", "the 2026 and 2027 PGA Tour seasons' course maps, with their "
+                           "names, places, pars and yards from ESPN and Wikipedia",
+       "map data © OpenStreetMap contributors, packed under the Open Database Licence "
+       "1.0 (opendatacommons.org/licenses/odbl/1-0)", ()),
+      ]),
+    ("With thanks", "Software sportst works with. None of it comes inside sportst.",
+     [("Python", "runs sportst, with its standard library and your system's curses",
+       "Python Software Foundation License", ()),
+      ("Clip players", "mpv, FFmpeg, VLC and yt-dlp play the clips where they are "
+                       "installed", "each under its own licence", ()),
+      ("Kitty", "Kovid Goyal's graphics protocol, which draws the pictures in Kitty, "
+                "Ghostty and WezTerm", "", ()),
+      ("Windows download", "WezTerm, Microsoft's ConPTY and Python's embeddable package, "
+                           "bundled with sportst", "their licences are in its NOTICE.txt",
+       ()),
+      ]),
+)
 
 
 class NetStats:
@@ -64317,6 +65237,8 @@ def about_summary(app, number):
         return [(f"{len(errors)} · the latest {_ago(time.time() - at)}: {text}", "warn")]
     if number == 3:
         return [("every key in the app · ? shows them anywhere", "muted")]
+    if number == 5:
+        return [("whose it all is, and on what terms", "muted")]
     count = getattr(about_summary, "options", None)
     if count is None:
         count = about_summary.options = len(cli_options())
@@ -64476,7 +65398,7 @@ def about_lines(app, number, width):
     """The lines of About sportst's part `number` (ABOUT_SECTIONS), as its
     card shows them."""
     return (about_system, about_sources, about_problems, about_controls,
-            about_options)[number](app, width)
+            about_options, about_credits)[number](app, width)
 
 
 def about_system(app, width):
@@ -64605,10 +65527,9 @@ def about_sources(app, width):
                      .add(f"{host:<{name_width}}", "dim")
                      .add(f"{entry['ok']} ok · {entry['fail']} failed", "muted"))
     lines.append(blank())
-    lines.extend(wrap_spans("Data: ESPN, MLB, NHL, HockeyTech, NCAA, College Hockey "
-                            "News, Action Network, Kalshi and Wikipedia, read through "
-                            "their public endpoints. "
-                            "Not affiliated with any of them.", width, "muted", " "))
+    lines.extend(wrap_spans("Whose each source's data and pictures are, and on what "
+                            "terms: Credits, the last part of About sportst. sportst is "
+                            "not affiliated with any of them.", width, "muted", " "))
     return lines
 
 
@@ -64652,6 +65573,51 @@ def about_options(app, width):
         lines.append(Line().add(f"   {flags:<{column}}", "normal").extend_spans(chunks[0]))
         for chunk in chunks[1:]:
             lines.append(Line().add(" " * (column + 3), "normal").extend_spans(chunk))
+    return lines
+
+
+def about_credits(app, width):
+    """8.8.1: whose everything sportst shows is, and on what terms (CREDITS):
+    each group under its title, each entry its name beside what of theirs
+    sportst shows (dim) and the credit and terms (bright)."""
+    lines = wrap_spans("sportst's own code and text are under the MIT License. "
+                       "Everything else it shows is someone else's:", width, "muted", " ")
+    name_width = 2 + max(len(who) for _, _, entries in CREDITS for who, *_ in entries)
+    name_width = min(name_width, max(8, width // 3))
+    text_width = max(10, width - name_width - 1)
+
+    def column(text, style):
+        # `text` wrapped to the column; a word too long for it (an address)
+        # cut where the column ends
+        out = []
+        for chunk in wrap_spans(text, text_width, style):
+            words = "".join(part for part, _ in chunk)
+            while len(words) > text_width:
+                out.append(Line().add(words[:text_width], style))
+                words = words[text_width:]
+            out.append(Line().add(words, style))
+        return out
+
+    for title, what, entries in CREDITS:
+        lines.append(blank())
+        lines.append(Line().add(f" {title}", "accent"))
+        lines.extend(wrap_spans(what, width, "muted", " "))
+        for who, shown, terms, _hosts in entries:
+            chunks = column(shown, "dim") + (column(terms, "normal") if terms else [])
+            if len(who) + 2 > name_width:       # too long for the column: a line of its own
+                lines.append(Line().add(f" {who}", "bold"))
+                head = ""
+            else:
+                head = who
+            for chunk in chunks:
+                lines.append(Line().add(f" {head:<{name_width - 1}}", "bold")
+                             .extend_spans(chunk))
+                head = ""
+    lines.append(blank())
+    lines.extend(wrap_spans("README section 23 has this list too, with the credits for "
+                            "the pictures in the repository's screenshots. Something of "
+                            "yours here? Open an issue on sportst's GitHub page.",
+                            width, "muted", " "))
     return lines
 
 
@@ -64720,6 +65686,11 @@ def info_settings():
                             "succeeded since"),
         ("Controls", "every key in the app, the same list ? shows"),
         ("Command line", "every option sportst takes when started from the shell"),
+        ("Credits", "whose the data, logos, photos and maps are and on what terms (the "
+                    "credit and the licence each asks for), the two things from others "
+                    "inside sportst (the football photos and the golf courses' maps), "
+                    "and the software it works with; README section 23 has the same "
+                    "list"),
     ]))
     return sections
 
@@ -64963,7 +65934,9 @@ class App:
         self._card_order, self._card_fits = [], 1
         self.calendar = None        # {"cursor": Date} while the calendar is open
         self.crt_card = None        # the CRT effects card (Settings, Display), while open
-        self.course_card = None     # golf's course pop-up (8.7.0): {"event"}, while open
+        # golf's course pop-up (8.7.0): {"event"}; F1's circuit's (8.9.0):
+        # {"round"}; a racing car's (8.9.0): {"car", "league"} - while open
+        self.course_card = None
         self._golf_drawer = None    # golf's courses drawn ahead of time (8.7.0)
         self._golf_events = []      # golf's season, as the Schedule tab lists it
         self.post = None            # the POST screen (CRT mode), while it runs
@@ -67813,8 +68786,15 @@ class App:
         elif self.crt_card:
             self.draw_crt_card(height, width)
         elif self.course_card:
-            if self.league == "pga" and self.tab_name == "Schedule":
-                self.draw_course_card(height, width)
+            # golf's course (8.7.0); F1's circuit and a racing car (8.9.0), each
+            # over its own screen
+            kind = "car" if "car" in self.course_card else \
+                "round" if "round" in self.course_card else "event"
+            where = {"car": (self.course_card.get("league"), "Standings"),
+                     "round": ("f1", "Schedule"), "event": ("pga", "Schedule")}[kind]
+            if (self.league, self.tab_name) == where:
+                {"car": self.draw_car_card, "round": self.draw_circuit_card,
+                 "event": self.draw_course_card}[kind](height, width)
             else:
                 self.course_card = None
         elif self.popup:
@@ -71647,7 +72627,9 @@ class App:
         """(lines, caption) for the bracket, or the playoff picture before
         there is one."""
         meta = LEAGUES[self.league]
-        rounds, loading, error = self.load_playoffs()
+        # 8.9.0: college football's bracket has a pane of its own (cfb_bracket_lines)
+        rounds, loading, error = ([], False, None) if self.league == "cfb" else \
+            self.load_playoffs()
         caption = (f"{meta['label']} · medal round" if is_olympic(self.league)
                    else f"{meta['name']} playoffs")
         if self.league in TABLE_LEAGUES:
@@ -71699,8 +72681,11 @@ class App:
         elif self.league == "milb":
             lines.extend(wrap_spans(MILB_PLAYOFF_NOTE, inner_width, "dim"))
         else:
-            lines.append(Line().add("No postseason games yet. Here is the playoff "
-                                    "picture as it stands.", "dim"))
+            lines.append(Line().add(
+                "The polls as they stand. The bracket has the playoff field."
+                if self.league == "cfb" else
+                "No postseason games yet. Here is the playoff picture as it stands.",
+                "dim"))
             lines.append(blank())
             picture = []
             if self.league in RANKED_LEAGUES - UNPOLLED_LEAGUES:
@@ -71708,10 +72693,11 @@ class App:
                 poll = self.fetcher.get(("rankings", self.league), url, ttl=1800,
                                         fallbacks=spare)
                 # 8.0.0: no rule across college hockey's poll, whose
-                # field the NPI picks (below)
+                # field the NPI picks (below); 8.9.0: nor college football's,
+                # whose field (not always the top twelve) is in its bracket
                 picture = render_ranking_picture(
                     poll.data, self.league, inner_width, self.favorites,
-                    field=0 if self.league == "chky" else 12) if poll.data else []
+                    field=0 if self.league in ("chky", "cfb") else 12) if poll.data else []
             if picture:
                 lines.extend(picture)
                 if self.league == "chky":
@@ -71849,6 +72835,80 @@ class App:
                     "a minute or two.")
         return board, sources, loading, note
 
+    # -- college football's playoff bracket (8.9.0) -------------------------
+
+    def cfp_season_games(self, season):
+        """ESPN's College Football Playoff games of a season ([(round, event)],
+        loading, error), from the FBS bowl season's scoreboard; asked again as
+        often as a live day while a playoff game is on or about to start. The
+        games are kept with the payload they came from, so they are read once."""
+        url, spare = self.api.scoreboard("cfb", week=1, seasontype=3, year=season,
+                                         groups="80")
+        key = ("cfppost", season)
+        held = getattr(self, "_cfp_games", {})
+        kept = self.fetcher.cache.get(key)
+        before = held.get(season)
+        games = before[1] if before and kept is not None and before[0] is kept.data else []
+        ttl = clamp(self.interval // 2, 10, 60) if cfp_due(games) else 900
+        result = self.fetcher.get(key, url, ttl=ttl, fallbacks=spare)
+        before = held.get(season)
+        if before and before[0] is result.data:
+            games = before[1]
+        else:
+            games = cfp_games(parse_scoreboard(result.data)) if result.data else []
+            held[season] = (result.data, games)
+            self._cfp_games = held
+        return games, result.loading and not result.data, result.error
+
+    def cfp_info(self):
+        """The bracket pane's makings (cfp_picture): this season's field and
+        games or, in the off-season, last season's finished bracket until the
+        new season has a field, a ranking or a poll (or games played). Each
+        season's is kept while none of its sources has changed."""
+        year = self.season_year or Date.today().year
+        teams_result = self.load_teams()
+        standings = self.load_standings()
+        seeding = self.fetcher.get(("cfprank", CFP_SEEDING_ID),
+                                   CFP_RANKINGS.format(CFP_SEEDING_ID), ttl=1800)
+        ranking = self.fetcher.get(("cfprank", CFP_RANKING_ID),
+                                   CFP_RANKINGS.format(CFP_RANKING_ID), ttl=1800)
+        url, spare = self.api.rankings("cfb")
+        polls = self.fetcher.get(("rankings", "cfb"), url, ttl=1800, fallbacks=spare)
+        loading = any(r.loading and not r.data
+                      for r in (teams_result, standings, seeding, ranking, polls))
+        seasons = [year] if self.bracket_is_old(year - 1) else [year, year - 1]
+        base = (id(teams_result.data), id(standings.data), id(seeding.data),
+                id(ranking.data), id(polls.data))
+        kept = getattr(self, "_cfp_kept", None)
+        if not isinstance(kept, dict):
+            kept = self._cfp_kept = {}
+        info = {}
+        for season in seasons:
+            games, games_loading, error = self.cfp_season_games(season)
+            key = base + (id(games), games_loading, error)
+            if season in kept and kept[season][0] == key:
+                info = kept[season][1]
+            else:
+                teams = {t["id"]: t for t in parse_teams(teams_result.data)} \
+                    if teams_result.data else {}
+                conferences = team_conferences(standings.data) if standings.data else {}
+                current = standings_season(standings.data)[0] if standings.data else None
+                info = cfp_picture(season, games, core_ranking(seeding.data, teams),
+                                   core_ranking(ranking.data, teams), polls.data,
+                                   conferences, current)
+                info["error"] = error
+                kept[season] = (key, info)
+            loading = loading or games_loading
+            # the new season's playoff games are posted with no teams long
+            # before its field: last season's bracket until there is one
+            if info["mode"] or games_loading:
+                break
+        return dict(info, loading=loading)
+
+    def cfb_bracket_lines(self, width):
+        """College football's playoff bracket, where the title odds were."""
+        return cfp_pane_lines(self.cfp_info(), width, self.favorites)
+
     def winner_chip_for(self, team):
         """A playoff winner's bar in its alternate colour (winner_chip), the
         colour from the league's team list when the game left it out."""
@@ -71883,20 +72943,29 @@ class App:
         key = self.tab_name
         odds_width = 0
         self._bracket_logos = []
+        # 8.9.0: college football has the playoff bracket where the odds were
+        bracket = self.league == "cfb"
         if not is_olympic(self.league) and self.league not in NO_ODDS_LEAGUES and \
                 width >= (128 if self.league == "chky" else 149):
             # 8.7.0: college hockey's poll and field (or its bracket) need
             # less room, so its odds come beside them sooner - the whole
             # page on one screen at 174 columns
             odds_width = clamp(width * 40 // 100, 62, 84)
+            if bracket:
+                odds_width = clamp(width * 45 // 100, 78, 92)   # four rounds' columns
         left_width = width - odds_width
         if pro_soccer(self.league):
             self.palette.logo_begin(("playoffs", self.league))   # 8.4.0: the winners' bars
         lines, caption = self.playoff_lines(left_width - 4)
         if not odds_width:
-            odds = self.championship_lines(width - 4)
-            if odds:
-                lines = lines + [blank(), rule(min(width - 4, 72))] + odds
+            if bracket:
+                # 8.9.0: the bracket first, the polls under it
+                lines = self.cfb_bracket_lines(width - 4) + \
+                    [blank(), rule(min(width - 4, 72)), blank()] + lines
+            else:
+                odds = self.championship_lines(width - 4)
+                if odds:
+                    lines = lines + [blank(), rule(min(width - 4, 72))] + odds
             if pro_soccer(self.league):
                 # 8.4.0: the season's top scorers under the odds here too
                 boot = golden_boot_panel(self.soccer_leaders(), self.league,
@@ -71909,7 +72978,8 @@ class App:
             self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
             self.bracket_logo_columns(top + 1, 2, height - 2, self.scroll[key])
             return
-        odds = self.championship_lines(odds_width - 4)
+        odds = self.cfb_bracket_lines(odds_width - 4) if bracket else \
+            self.championship_lines(odds_width - 4)
         if pro_soccer(self.league):
             # 8.4.0: the season's top scorers under the odds
             boot = golden_boot_panel(self.soccer_leaders(), self.league, odds_width - 4)
@@ -71920,6 +72990,7 @@ class App:
         focus = self.split_focus(key, [len(lines), len(odds)], view)
         for index, (body, x, w, name) in enumerate(((lines, 0, left_width, caption),
                                                      (odds, left_width, odds_width,
+                                                      "Playoff bracket" if bracket else
                                                       "Championship odds"))):
             offset = clamp(self.scroll[(key, index)], 0, max(0, len(body) - view))
             dict.__setitem__(self.scroll, (key, index), offset)
@@ -75431,6 +76502,16 @@ class App:
         if self.popup:
             return [("j/k", "move"), ("enter", "pick"), ("/", "filter"), ("esc", "close")]
         if getattr(self, "course_card", None):
+            if "car" in self.course_card:
+                # 8.9.0: a racing car's pop-up, the same keys
+                what = "team" if str(self.course_card["car"]).startswith("team:") \
+                    else "driver"
+                return [("j/k", f"the {what} after / before"), ("[ ]", "before / after"),
+                        ("esc", "close")]
+            if "round" in self.course_card:
+                # 8.9.0: F1's circuit pop-up, the same keys
+                return [("j/k", "the round after / before"), ("[ ]", "before / after"),
+                        ("esc", "close")]
             # 8.7.0: golf's course pop-up - any key but these closes it
             return [("j/k", "the tournament after / before"), ("[ ]", "before / after"),
                     ("esc", "close")]
@@ -77056,8 +78137,12 @@ class App:
                                                   len(board) - 1)]
                 self.scroll[(skey, "list")] = 0
             return True
-        if key == ord("m") and self.league == "pga" and self.tab_name == "Schedule":
-            self.open_course_card()     # 8.7.0: the course's drawing, large
+        if key == ord("m") and self.league in ("pga", "f1") and self.tab_name == "Schedule":
+            # 8.7.0: the course's drawing, large; 8.9.0: F1's circuit's map
+            self.open_course_card()
+            return True
+        if key == ord("m") and self.league in RACING_LEAGUES and self.tab_name == "Standings":
+            self.open_car_card()        # 8.9.0: the picked driver's car, large
             return True
         if key == ord("/"):
             text = self.prompt("find a driver or player: ")
@@ -77170,8 +78255,9 @@ class App:
         map, the circuit in a table, who has won here, the last podium), then
         who took pole and the fastest lap the last time it was run, and the
         Grand Prix's story from its Wikipedia article. `corner` (8.8.0): the
-        picture in the pane's top right corner."""
-        lines = self.f1_event_lines(rnd, room, corner=corner)
+        picture in the pane's top right corner. The circuit's rule says m
+        opens its map, large, and a click on it does (8.9.0)."""
+        lines = self.f1_event_lines(rnd, room, corner=corner, mapped=True)
         gp = self.wiki_lead_result(rnd.get("name"))
         page = (gp.data if gp else None) or {}
         blocks = wiki_infobox_blocks(page)
@@ -77194,15 +78280,15 @@ class App:
             lines += [Line().add(" ").extend_spans(line) for line in story]
         return lines
 
-    def nascar_schedule_lines(self, race, room, corner=""):
+    def nascar_schedule_lines(self, race, room):
         """A race in full beside the NASCAR schedule (8.7.0), under its
         weekend: its track as the Race tab shows its weekend's
-        (nascar_event_lines: the picture, the track in a table, who has won
-        there), then the race itself from its Wikipedia article - when it
-        was first run, what it was called before, who has won it most - and
-        its story. `corner` (8.8.0): the picture in the pane's top right
-        corner."""
-        lines = self.nascar_event_lines(race, room, corner=corner)
+        (nascar_event_lines: the track in a table, who has won there), then
+        the race itself from its Wikipedia article - when it was first run,
+        what it was called before, who has won it most - and its story. The
+        track's picture left out (8.9.0): the race's logo in the pane's top
+        right corner (8.8.0) is the pane's only picture."""
+        lines = self.nascar_event_lines(race, room, pictured=False)
         page = self.wiki_first_page(wiki_race_titles(race.get("name")))
         if not page:
             return lines
@@ -77223,14 +78309,14 @@ class App:
                                                          for line in story]
         return lines
 
-    def f1_event_lines(self, rnd, room, corner=""):
-        """The Grand Prix of the weekend under the championship (8.4.0): the
-        circuit's map, the race and circuit in a table, who has won here
-        and from where, and last year's podium. `corner` (8.8.0, the
-        Schedule): the picture in the pane's top right corner
-        (f1_event_picture), the map left out when it is that one."""
-        if not rnd:
-            return []
+    def f1_circuit_facts(self, rnd):
+        """(facts, gp, track): a round's circuit and race in a table (8.4.0;
+        8.9.0 on its own, for the circuit's pop-up too) - [(label, value)]: the
+        lap and its turns, the race's laps and length, the lap record, how
+        often and since when it has been held, who has won it most, when the
+        circuit opened and its seats, its designer - from the Grand Prix's and
+        the circuit's Wikipedia articles, and those articles' Results (None in
+        the one-shot modes)."""
         gp = self.wiki_lead_result(rnd.get("name"))
         circuit_title = f1_wiki_title({"url": rnd.get("circuit_url"), "name": rnd.get("circuit")})
         track = self.wiki_lead_result(circuit_title, ttl=7 * 86400)
@@ -77265,10 +78351,29 @@ class App:
                 wiki_year(opened), f"{seats} seats" if seats else "") if p)))
         if wiki_value(place, "Architect"):
             facts.append(("Designer", wiki_value(place, "Architect")))
+        return facts, gp, track
+
+    def f1_event_lines(self, rnd, room, corner="", mapped=False):
+        """The Grand Prix of the weekend under the championship (8.4.0): the
+        circuit's map, the race and circuit in a table (f1_circuit_facts), who
+        has won here and from where, and last year's podium. `corner` (8.8.0,
+        the Schedule): the picture in the pane's top right corner
+        (f1_event_picture), the map left out when it is that one. `mapped`
+        (8.9.0, the Schedule): the circuit's rule says m opens its map in a
+        pop-up, and a click on it does."""
+        if not rnd:
+            return []
+        facts, gp, track = self.f1_circuit_facts(rnd)
+        gp_page = (gp.data if gp else None) or {}
+        track_page = (track.data if track else None) or {}
+        race = wiki_rows(wiki_infobox_blocks(gp_page))
         image = gp_page.get("image") or track_page.get("image")
         picture = self.picture_lines(f"wiki-{image}", wikimedia_thumb(image, 330), 24, 8) \
             if image and corner != f"wiki-{image}" else []
-        lines = self.event_panel(rnd["name"], "the circuit", picture, facts, room)
+        lines = self.event_panel(rnd["name"], "m: its map, large" if mapped else "the circuit",
+                                 picture, facts, room)
+        if mapped:
+            lines[0].click = (self.open_course_card, None)
         if not facts and ((gp and gp.data is None and gp.loading) or
                           (track and track.data is None and track.loading)):
             lines.append(Line().add("Asking Wikipedia about the circuit…", "muted"))
@@ -77309,12 +78414,12 @@ class App:
             lines.append(fit_line(line, room) if len(line.text) > room else line)
         return lines
 
-    def nascar_event_lines(self, chosen, room, corner=""):
+    def nascar_event_lines(self, chosen, room, pictured=True):
         """The race of the weekend under the points (8.4.0): the track's own
         picture, the track in a table, and who has won there lately.
-        `corner` (8.8.0, the Schedule): the picture in the pane's top right
-        corner (nascar_event_picture: the race's logo, else the track's
-        picture), the track's left out here when it is that one."""
+        `pictured` False (8.9.0, the Schedule): the track's picture left out,
+        the race's logo in the pane's top right corner (nascar_event_picture:
+        the race's own, else the track's picture) the pane's only one."""
         if not chosen:
             return []
         track = chosen.get("track") or ""
@@ -77349,7 +78454,7 @@ class App:
                 facts.append(("Where", short_place(parts[0])))
         image = page.get("image")
         picture = self.picture_lines(f"wiki-{image}", wikimedia_thumb(image, 330), 24, 8) \
-            if image and corner != f"wiki-{image}" else []
+            if image and pictured else []
         lines = self.event_panel(chosen.get("name") or track, "the track", picture, facts, room)
         if not facts and page_result and page_result.data is None and page_result.loading:
             lines.append(Line().add("Asking Wikipedia about the track…", "muted"))
@@ -77529,7 +78634,8 @@ class App:
             picks.append((len(lines), rnd["round"]))
             lines.append(line)
         lines += [blank(), solo_hint("S: a sprint weekend · enter on a raced round opens "
-                                     "its results", "S: a sprint weekend")]
+                                     "its results", "S: a sprint weekend"),
+                  solo_hint("m: the picked round's circuit, its map large")]     # 8.9.0
         by_round = {r["round"]: r for r in rounds}
 
         def detail(key, room):
@@ -77749,24 +78855,6 @@ class App:
         memo[name] = (tuple(inputs), value)
         return value
 
-    def car_beside_numbers(self, car_of, items, room):
-        """THE SEASON's numbers (stat_grid) and the car (8.7.0): the numbers
-        two columns wide at the right, the car on the left in the room they
-        leave, as tall as they are and in the middle of their rows; where
-        there is no car, or no room for one, the numbers in as many columns
-        as fit. car_of(cols, rows): the car's lines, [] for none."""
-        grid = stat_grid(items, room, columns=2)
-        grid_w = max((len(line.text) for line in grid), default=0)
-        car_w = min(56, room - grid_w - 4)
-        if grid and car_w >= 24:
-            car = car_of(car_w, max(4, len(grid)))
-            if car:
-                used = max(len(line.text) for line in car)
-                top = max(0, (len(grid) - len(car)) // 2)
-                car = [blank()] * top + list(car)
-                return side_by_side([car, grid], room, max(2, room - used - grid_w))
-        return stat_grid(items, room)
-
     def charts_side_by_side(self, left_of, right_of, room, count, gap=3):
         """Two of a season's charts side by side (8.7.0: FINISHES and the
         rating or the points), each half the width, where a half has the room
@@ -77832,10 +78920,11 @@ class App:
 
     def schedule_corner(self, head, key, url, room, more):
         """A racing Schedule's pane (8.8.0): `head` (the weekend), then
-        more(corner) - the event's lines, the track's or circuit's picture
-        left out where it is the one in the corner - with the race's picture
-        in the pane's top right corner. Where that cannot go (no room, no
-        pictures, or still loading), the event's lines with their own."""
+        more(corner) - the event's lines, the circuit's map left out where it
+        is the one in the corner (NASCAR's track picture always, 8.9.0) -
+        with the race's picture in the pane's top right corner. Where that
+        cannot go (no room, no pictures, or still loading), the event's lines
+        with their own."""
         rest = more(key)
         body = head + ([blank()] + rest if rest else [])
         placed = self.pane_corner_picture(body, key, url, room)
@@ -77915,10 +79004,10 @@ class App:
 
     def f1_profile(self, code, season, standings, room):
         """An F1 driver in full beside the drivers' championship: his photo and
-        who he is; THE SEASON's numbers beside his car (car_beside_numbers,
-        8.7.0); FINISHES and the points side by side (charts_side_by_side); how
-        he fares against his teammate; his career from Wikipedia; then ROUND BY
-        ROUND, a column a round (f1_round_strips)."""
+        who he is, his team's car small in the top right corner (f1_car_corner,
+        8.9.0); THE SEASON's numbers; FINISHES and the points side by side
+        (charts_side_by_side); how he fares against his teammate; his career
+        from Wikipedia; then ROUND BY ROUND, a column a round (f1_round_strips)."""
         table = (standings or {}).get("drivers") or []
         driver = next((d for d in table if d["code"] == code), None)
         if not driver:
@@ -77957,9 +79046,11 @@ class App:
         elif table:
             lines.append(Line().add(f"{leader - driver['points']:.0f} behind "
                                     f"{table[0]['name']}", "muted"))
-        info_w = max(24, min(44, room - 16))
-        info = [Line().add(solo_cut(l.text, info_w), l[0][1] if l else "normal")
-                if len(l.text) > info_w else l for l in lines]
+        # 8.9.0: who he is in lines narrow enough to leave his car the top
+        # right corner, broken where a part ends (as NASCAR's, 8.8.0)
+        corner = room - 16 - F1_CAR_MIN - 2 >= 24
+        info_w = max(24, min(44, room - 16 - (F1_CAR_MIN + 2 if corner else 0)))
+        info = [part for l in lines for part in wrap_dots(l, info_w)]
         # his photo: F1's own, else his article's
         photos = self.solo_get(("f1", "openf1", "drivers"),
                                Loader("api.openf1.org", openf1_drivers), ttl=6 * 3600,
@@ -77974,20 +79065,15 @@ class App:
                 not self.graphics.enabled:
             photo = render_badge({"abbr": driver["number"], "color": team.get("color")},
                                  "f1", 12, 6)
-        # 8.7.0: his car beside the season's numbers, not under him
-
-        def car_of(cols, rows):
-            return self.picture_lines(f"f1car-{year}-{team.get('id')}",
-                                      f1_car_url(team.get("id"), year), cols, rows)
-        body = self.profile_band(photo, info, [], room) + [blank()]
+        # 8.9.0: his team's car small in the profile's top right corner
+        body = self.f1_car_corner(self.profile_band(photo, info, [], room), team.get("id"),
+                                  year, room) + [blank()]
         # the season's numbers once for the data on hand, not every frame
         stats = next((r for r in self.kept_result("f1-stats", (season, standings),
                                                   lambda: f1_driver_stats(season, standings))
                       if r["driver"]["code"] == code), None)
         rounds = self.kept_result(("f1-rounds", code), (season,),
                                   lambda: f1_driver_rounds(code, season))
-        if not stats:
-            body += car_of(min(room, 48), 4)
         if stats:
             starts = stats["starts"] or 0
             tiles = [(stats["wins"], "Wins", "medalgold" if stats["wins"] else "bold"),
@@ -78001,7 +79087,7 @@ class App:
                       "bold"),
                      (f"{stats['sprint']:.0f}", "Sprint pts", "bold")]
             body += [panel_title("THE SEASON", room, f"{starts} races")]
-            body += self.car_beside_numbers(car_of, tiles, room)
+            body += stat_grid(tiles, room)
         races = []
         field = 20
         if rounds:
@@ -78115,6 +79201,23 @@ class App:
             body += [panel_title("ROUND BY ROUND", room, "grid · finish · points")] + strips
         return body
 
+    def f1_car_corner(self, top, team_id, year, room, gap=2):
+        """The top of an F1 driver's profile with his team's car in its top
+        right corner (8.9.0, as NASCAR's since 8.8.0): F1's own picture of the
+        season's car, side on, F1_CAR_COLS at most - as wide as the lines
+        beside it leave room for - and F1_CAR_MIN at least. The top as it was
+        where the room is narrower, the picture does not come (or not yet), in
+        the one-shot modes and where pictures are not shown."""
+        url = f1_car_url(team_id, year)
+        if getattr(self, "printing", False) or not top or not url:
+            return top
+        text_w = max(len(trim_line(line).text) for line in top)
+        car_w = min(F1_CAR_COLS, room - text_w - gap)
+        if car_w < F1_CAR_MIN:
+            return top
+        picture = self.picture_lines(f"f1car-{year}-{team_id}", url, car_w, max(2, len(top)))
+        return corner_lines(top, picture, room, gap) if picture else top
+
     def page_f1_standings(self, width):
         _, schedule, season, standings = self.f1_loads()
         view = self.solo_view.get("f1", "drivers")
@@ -78171,6 +79274,9 @@ class App:
                 lines += [blank(), Line().add("Max: the points a driver could still reach -",
                                               "muted"),
                           Line().add("every race and sprint left won", "muted")]
+        # 8.9.0: the car's pop-up
+        lines += [blank(), solo_hint(f"m: the picked {'team' if view == 'teams' else 'driver'}"
+                                     "'s car, large")]
         by_team = {"team:" + t["id"]: t for t in data.get("teams") or []}
 
         def detail(key, room):
@@ -78542,7 +79648,7 @@ class App:
             # 8.8.0: the race's logo in the pane's top right corner
             key, url = self.nascar_event_picture(race)
             body = self.schedule_corner(body, key, url, room,
-                                        lambda shown: self.nascar_schedule_lines(race, room, shown))
+                                        lambda shown: self.nascar_schedule_lines(race, room))
             return race["track"], body
         return solo_page(caption, lines, picks, detail, "", default)
 
@@ -78788,18 +79894,17 @@ class App:
         right corner (8.8.0): the whole photo from his Wikipedia article
         (nascar_car_figure), cut to a band round the car as 8.6.0 had it
         (wiki_band_picture) and smaller - NASCAR_PHOTO_COLS at most, as wide
-        as the lines beside it leave room for - with where and when it was
-        taken under it. The top as it was where his article has no photo of
-        the car, the photo does not come, the room is under
-        NASCAR_CORNER_MIN, in the one-shot modes and where pictures are not
-        shown."""
+        as the lines beside it leave room for - with no caption (8.9.0). The
+        top as it was where his article has no photo of the car, the photo
+        does not come, the room is under NASCAR_CORNER_MIN, in the one-shot
+        modes and where pictures are not shown."""
         if getattr(self, "printing", False) or not top:
             return top
         if not self.graphics.enabled and (self.team_logos != "drawn" or
                                           self.logo_style == "off"):
             return top
-        name, caption = nascar_car_figure((page or {}).get("figures"), number, series,
-                                          nascar_season())
+        name, _ = nascar_car_figure((page or {}).get("figures"), number, series,
+                                    nascar_season())
         if not name:
             return top
         text_w = max(len(trim_line(line).text) for line in top)
@@ -78807,7 +79912,7 @@ class App:
         if car_w < NASCAR_CORNER_MIN:
             return top
         cw, ch = self.cell if self.graphics.enabled else (10.0, 20.0)
-        rows = clamp(int(round(car_w * cw / NASCAR_PHOTO_SHAPE / ch)), 2, max(2, len(top) - 1))
+        rows = clamp(int(round(car_w * cw / NASCAR_PHOTO_SHAPE / ch)), 2, max(2, len(top)))
         px_w, px_h = int(car_w * cw), int(rows * ch)
         made = self.solo_get(("nascar", "carphoto", name, px_w, px_h),
                              Loader(WIKIMEDIA_THUMBS, wiki_band_picture, name, px_w, px_h),
@@ -78817,13 +79922,7 @@ class App:
             return top
         picture = self.picture_lines(f"nascar-photo-{name}-{px_w}x{px_h}", None, car_w,
                                      rows, png=png)
-        if not picture:
-            return top
-        used = max(len(line.text) for line in picture)
-        note = nascar_photo_note(caption)
-        if note and len(top) > len(picture):
-            picture = picture + [Line().add(fit_photo_note(note, used), "muted")]
-        return corner_lines(top, picture, room, gap)
+        return corner_lines(top, picture, room, gap) if picture else top
 
     def page_nascar_standings(self, width):
         races, points = self.nascar_loads()
@@ -78881,6 +79980,7 @@ class App:
                 line.add(f"{rank if rank else '':>7}", "accent")
             picks.append((len(lines), str(row.get("driver_id"))))
             lines.append(line)
+        lines += [blank(), solo_hint("m: the picked driver's car, large")]     # 8.9.0
         by_id = {str(r.get("driver_id")): r for r in table}
 
         def detail(key, room):
@@ -79101,8 +80201,9 @@ class App:
     # -- 8.7.0: golf's courses drawn ahead of time, and the course's pop-up ----
 
     def golf_card_box(self, height, width):
-        """(top, left, rows, cols) of the course's pop-up, then (rows, cols)
-        of its drawing's place: as much of the screen as it can have."""
+        """(top, left, rows, cols) of the course's pop-up (and, 8.9.0, of F1's
+        circuit's), then (rows, cols) of its picture's place: as much of the
+        screen as it can have."""
         box_w = max(40, width - 4)
         box_h = max(12, height - 3)
         top, left = max(0, (height - box_h) // 2), max(0, (width - box_w) // 2)
@@ -79338,7 +80439,10 @@ class App:
 
     def open_course_card(self):
         """m on golf's Schedule (8.7.0): the picked tournament's course in a
-        pop-up, its drawing as large as the screen allows."""
+        pop-up, its drawing as large as the screen allows; on F1's (8.9.0),
+        the picked round's circuit (open_circuit_card)."""
+        if self.league == "f1":
+            return self.open_circuit_card()
         if self.golf_draw_target() is None:
             self.status_message = ("The course's map shows in Kitty, Ghostty and WezTerm, "
                                    "or with Team logos drawn (Settings).")
@@ -79375,7 +80479,13 @@ class App:
                    curses.KEY_NPAGE)
         back = (ord("["), ord("k"), ord("h"), curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE)
         if key in forward or key in back:
-            self.course_card_step(1 if key in forward else -1)
+            step = 1 if key in forward else -1
+            if "car" in self.course_card:
+                self.car_card_step(step)            # 8.9.0: a racing car
+            elif "round" in self.course_card:
+                self.circuit_card_step(step)        # 8.9.0: F1's circuit
+            else:
+                self.course_card_step(step)
             return True
         self.course_card = None         # any other key closes it
         return True
@@ -79465,6 +80575,428 @@ class App:
         self.put_spans(top + box_h - 2, left + 2, fit_line(foot, max(0, inner - len(keys) - 1)))
         if len(keys) < inner:
             self.put(top + box_h - 2, left + 2 + inner - len(keys), keys, self.palette("muted"))
+
+    def open_circuit_card(self):
+        """m on F1's Schedule (8.9.0): the picked round's circuit in a pop-up,
+        its map from Wikipedia as large and as sharp as the screen allows."""
+        if not self.graphics.enabled and (self.team_logos != "drawn" or
+                                          self.logo_style == "off"):
+            self.status_message = ("The circuit's map shows in Kitty, Ghostty and WezTerm, "
+                                   "or with Team logos drawn (Settings).")
+            return False
+        key = self.solo_sel.get(self.solo_key())
+        if key is None:
+            self.status_message = "Pick a round first."
+            return False
+        self.course_card = {"round": key}
+        self.dirty = True
+        return True
+
+    def circuit_card_step(self, step):
+        """The round before or after on F1's calendar, its circuit in the
+        pop-up (the Schedule's pick follows)."""
+        _, schedule, _, _ = self.f1_loads()
+        keys = [r["round"] for r in (schedule.data or {}).get("rounds") or []]
+        if not keys or not self.course_card:
+            return
+        current = self.course_card.get("round")
+        index = clamp((keys.index(current) if current in keys else 0) + step, 0, len(keys) - 1)
+        self.course_card["round"] = keys[index]
+        skey = self.solo_key()
+        self.solo_sel[skey] = keys[index]
+        self.scroll[(skey, "detail")] = 0
+
+    def f1_circuit_map(self, rnd):
+        """(name, waiting): a round's circuit map on Wikimedia for its pop-up
+        (8.9.0) - the picture at the head of the Grand Prix's Wikipedia
+        article, else its circuit's, the first that is not a logo (a
+        circuit's own article often opens with its logo) - and whether an
+        article is still being asked for."""
+        if not rnd:
+            return "", False
+        gp = self.wiki_lead_result(rnd.get("name"))
+        title = f1_wiki_title({"url": rnd.get("circuit_url"), "name": rnd.get("circuit")})
+        track = self.wiki_lead_result(title, ttl=7 * 86400)
+        for result in (gp, track):
+            if result is None:
+                continue
+            if result.data is None:
+                if result.loading:
+                    return "", True
+                continue
+            image = result.data.get("image") or ""
+            if image and not re.search(r"(?i)logo|\.gif$", image):
+                return image, False
+        return "", False
+
+    def card_target(self, rows, cols):
+        """(width, height, drawn, phosphor) of a pop-up's big picture's place
+        (8.9.0: F1's circuit map, a racing car): in pixels where the terminal
+        shows pictures, with CRT mode's phosphor where it tints them; four by
+        six pixels a cell where Team logos are drawn in blocks (drawn); None
+        where no picture can be shown, and in the one-shot modes."""
+        if getattr(self, "printing", False):
+            return None
+        if self.graphics.enabled:
+            cw, ch = self.cell
+            return (int(cols * cw), int(rows * ch), False,
+                    self.crt_phosphor if self.graphics.tint else None)
+        if self.team_logos == "drawn" and self.logo_style != "off":
+            return cols * 4, rows * 6, True, None
+        return None
+
+    def card_made_lines(self, made, key, rows, cols, phosphor, what, where):
+        """(lines, message) of a pop-up's big picture made off the main thread
+        (card_picture, 8.9.0), `made` its Result: the picture in at most cols x
+        rows cells (kept as `key`) once it is here, else why not yet - `what`
+        ("the car's photo") is fetched from `where`."""
+        found = (made.data if made else None) or {}
+        if found.get("png"):
+            lines = self.picture_lines(key, None, cols, rows, png=found["png"],
+                                       tinted=bool(phosphor))
+            return lines, ("" if lines else f"Drawing {what}…")
+        if made is not None and made.data is None and made.error and not made.loading:
+            return [], (f"{what[:1].upper()}{what[1:]} did not load ({made.error}); "
+                        "sportst asks again in two minutes.")
+        return [], f"Fetching {what} from {where}…"
+
+    def wiki_card_lines(self, cache, name, size, rows, cols, what, most=0):
+        """(lines, message): Wikimedia's file `name` in at most cols x rows
+        cells for a pop-up (8.9.0: F1's circuit map, a NASCAR car's photo),
+        asked for at the narrowest of its widths that fills the place
+        (card_width, from `size`, the picture's shape) - none wider than
+        `most`, the file's own width, where that is known - made off the main
+        thread (wiki_card_picture) and kept a week under `cache` + (name, the
+        width, the box, the phosphor)."""
+        target = self.card_target(rows, cols)
+        if target is None:
+            return [], (f"{what[:1].upper()}{what[1:]} shows in Kitty, Ghostty and WezTerm, "
+                        "or with Team logos drawn (Settings).")
+        box_w, box_h, drawn, phosphor = target
+        px = card_width(size, (box_w, box_h))
+        if most:
+            px = max([w for w in WIKIMEDIA_WIDTHS if w <= min(px, most)] or
+                     [WIKIMEDIA_WIDTHS[0]])
+        box = (box_w, box_h) if drawn else None
+        made = self.solo_get(tuple(cache) + (name, px, box, phosphor),
+                             Loader(WIKIMEDIA_THUMBS, wiki_card_picture, name, px, box,
+                                    phosphor), ttl=7 * 86400, retry=120)
+        key = (f"{cache[-1]}-{name}-{px}-{'x'.join(map(str, box)) if box else 'full'}-"
+               f"{phosphor or 'colour'}")
+        return self.card_made_lines(made, key, rows, cols, phosphor, what, "Wikimedia")
+
+    def circuit_map_lines(self, name, rows, cols):
+        """(lines, message): the circuit's map (Wikimedia's file `name`) in at
+        most cols x rows cells for its pop-up (8.9.0), or why it is not there
+        yet. Its shape comes from the copy 330 pixels wide the Schedule's
+        corner shows; wiki_card_lines asks for it at the width it needs."""
+        target = self.card_target(rows, cols)
+        if target is None:
+            return [], ("The circuit's map shows in Kitty, Ghostty and WezTerm, or with "
+                        "Team logos drawn (Settings).")
+        drawn = target[2]
+        ident = {"id": f"wiki-{name}", "logo": wikimedia_thumb(name, 330)}
+        small = self.logos.get("photo", ident, raw=not drawn)
+        if not small:
+            if self.logos.missing("photo", ident, raw=not drawn):
+                return [], "Wikimedia did not send the circuit's map."
+            return [], "Fetching the circuit's map from Wikimedia…"
+        size = small[:2] if drawn else (png_size(small) or (4, 3))
+        return self.wiki_card_lines(("f1", "circuitmap"), name, size, rows, cols,
+                                    "the circuit's map")
+
+    def draw_picture_card(self, height, width, title, about, lines, message, facts,
+                          credits, keys):
+        """A pop-up with a big picture (8.9.0: F1's circuit, a racing car), in
+        the place golf_card_box gives it: `title` on its rule, `about` (a Line)
+        under it; the picture's `lines` in the middle, else `message`; `facts`
+        [(label, value)] in a row under it, as many as fit; at its foot the
+        fullest of `credits` - whose the picture is - that fits beside the
+        longest of `keys` that does."""
+        top, left, box_h, box_w, rows, cols = self.golf_card_box(height, width)
+        for row in range(box_h):
+            self.put(top + row, left, " " * box_w, self.palette("normal"))
+        self.draw_box(top, left, box_h, box_w, title, "title")
+        inner = box_w - 4
+        if about is not None and about.text:
+            self.put_spans(top + 1, left + 2, fit_line(about, inner))
+        pic_top = top + 2
+        if lines:
+            pad_y = max(0, (rows - len(lines)) // 2)
+            pad_x = max(0, (cols - max(len(l.text) for l in lines)) // 2)
+            for index, line in enumerate(lines[:rows]):
+                self.put_spans(pic_top + pad_y + index, left + 2 + pad_x, line)
+        elif message:
+            for index, line in enumerate(wrap_spans(message, max(20, cols - 8), "muted")[:3]):
+                self.put_spans(pic_top + rows // 2 - 1 + index,
+                               left + 2 + max(0, (cols - len(line.text)) // 2), line)
+        # what it shows in a line under it, as much of it as fits
+        row = Line()
+        for said, value in facts:
+            text = value.text if isinstance(value, Line) else str(value)
+            if not text:
+                continue
+            gap = "   " if row.text else ""
+            if len(row.text) + len(gap) + len(said) + 1 + len(text) > inner:
+                break
+            row.add(gap + said + " ", "muted").add(text, "normal")
+        if row.text:
+            self.put_spans(top + box_h - 3, left + 2, row)
+        # whose the picture is, the fullest that fits beside the keys
+        source, chosen = "", ""
+        for form in list(credits) or [""]:
+            for choice in keys:
+                if len(form) + (3 if form else 0) + len(choice) <= inner:
+                    source, chosen = form, choice
+                    break
+            if chosen:
+                break
+        if source:
+            self.put_spans(top + box_h - 2, left + 2, Line().add(source, "muted"))
+        if chosen:
+            self.put(top + box_h - 2, left + 2 + inner - len(chosen), chosen,
+                     self.palette("muted"))
+
+    def draw_circuit_card(self, height, width):
+        """F1's circuit pop-up (8.9.0): the round's Grand Prix, where and
+        when; its circuit's map from Wikipedia as large as the screen allows
+        and as sharp - asked for at the width it needs, on a light plate where
+        its black lines would vanish on the dark screen (circuit_map_lines);
+        the lap, the race, the lap record, when the circuit opened and who
+        designed it under it; and whose the map is: its file on Wikimedia
+        Commons (or Wikipedia), where its author and licence are."""
+        card = self.course_card
+        _, schedule, _, _ = self.f1_loads()
+        rnd = next((r for r in (schedule.data or {}).get("rounds") or []
+                    if r["round"] == card.get("round")), None)
+        *_, rows, cols = self.golf_card_box(height, width)
+        title = f"The circuit · {rnd['circuit']}" if rnd and rnd.get("circuit") \
+            else "The circuit"
+        about, lines, message, name, facts = None, [], "", "", []
+        if rnd is None:
+            message = ("Loading F1's calendar…" if schedule.loading or not schedule.data
+                       else "That round is not on F1's calendar.")
+        else:
+            about = Line().add(rnd["name"], "bold")
+            where = ", ".join(p for p in (rnd.get("place"), rnd.get("country")) if p)
+            for part in (f"round {rnd['round']}", where,
+                         solo_days(rnd["start"], rnd["date"]).strip()):
+                if part:
+                    about.add(" · " + part, "muted")
+            shown = dict(self.f1_circuit_facts(rnd)[0])
+            facts = [(said, shown[label]) for label, said in (
+                ("Lap", "Lap"), ("Race", "Race"), ("Record", "Lap record"),
+                ("Opened", "Opened"), ("Designer", "Designer")) if shown.get(label)]
+            name, waiting = self.f1_circuit_map(rnd)
+            if name:
+                lines, message = self.circuit_map_lines(name, rows, cols)
+            else:
+                message = ("Asking Wikipedia for the circuit's map…" if waiting else
+                           "Wikipedia has no map of this circuit.")
+        self.draw_picture_card(height, width, title, about, lines, message, facts,
+                               wiki_credit_forms("map", name),
+                               ("[ ] the round before / after · any other key closes",
+                                "[ ] before / after · any other key closes",
+                                "[ ] before / after"))
+
+    # -- 8.9.0: a racing car's pop-up (m on F1's and NASCAR's Standings) -------
+
+    def open_car_card(self):
+        """m on F1's and NASCAR's Standings (8.9.0): the picked driver's car -
+        on F1's constructors' table the picked team's - in a pop-up, its
+        picture as large and as sharp as the screen allows."""
+        if not self.graphics.enabled and (self.team_logos != "drawn" or
+                                          self.logo_style == "off"):
+            self.status_message = ("The car's picture shows in Kitty, Ghostty and WezTerm, "
+                                   "or with Team logos drawn (Settings).")
+            return False
+        if self.league == "nascar" and self.solo_view.get("nascar", "drivers") != "drivers":
+            self.status_message = "The cars are on the drivers' points: g switches to them."
+            return False
+        key = self.solo_sel.get(self.solo_key())
+        if key is None:
+            self.status_message = "Pick a driver first."
+            return False
+        self.course_card = {"car": key, "league": self.league}
+        self.dirty = True
+        return True
+
+    def car_card_step(self, step):
+        """The driver (or F1 team) after or before on the Standings, his car in
+        the pop-up (the table's pick follows)."""
+        page = getattr(self, "_solo_page", None)
+        keys = [pick[1] for pick in (page or {}).get("picks") or []]
+        if not keys or not self.course_card:
+            return
+        current = self.course_card.get("car")
+        index = clamp((keys.index(current) if current in keys else 0) + step, 0, len(keys) - 1)
+        self.course_card["car"] = keys[index]
+        skey = self.solo_key()
+        self.solo_sel[skey] = keys[index]
+        self.scroll[(skey, "detail")] = 0
+
+    def f1_car_card(self, key, rows, cols):
+        """The car's pop-up on F1's Standings (8.9.0) for the pick `key` - a
+        driver's code, or "team:ID" on the constructors' table: {'title',
+        'about', 'facts', 'credits', 'lines', 'message'}. F1's own picture of
+        the team's car this season (f1_car_card_lines); who drives it over
+        it; the team's place in the constructors' championship and its
+        drivers' places under it."""
+        _, _, _, standings = self.f1_loads()
+        data = standings.data or {}
+        year = data.get("season") or f1_season()
+        drivers = data.get("drivers") or []
+        driver, team_id = None, ""
+        if str(key).startswith("team:"):
+            team_id = str(key)[5:]
+        else:
+            driver = next((d for d in drivers if d.get("code") == key), None)
+            team_id = ((driver or {}).get("team") or {}).get("id") or ""
+        team = next((t for t in data.get("teams") or [] if t.get("id") == team_id), None) or {}
+        theirs = (driver or {}).get("team") or {}
+        name = team.get("name") or theirs.get("name") or ""
+        style = solo_style(team.get("color") or theirs.get("color"), bold=True, fallback="bold")
+        card = {"title": f"The car · {name}, {year}" if name else "The car",
+                "about": Line(), "facts": [], "lines": [], "message": "",
+                "credits": ["picture: formula1.com · © Formula One World Championship "
+                            "Limited", "picture: formula1.com", ""]}
+        if not data:
+            card["message"] = (f"F1's standings did not load ({standings.error})."
+                               if standings.error and not standings.loading else
+                               "Loading F1's standings…")
+            return card
+        if not team_id:
+            card["message"] = "That driver is not in F1's standings."
+            return card
+        mates = [d for d in drivers if (d.get("team") or {}).get("id") == team_id]
+        names = [d["name"] for d in mates]
+        if driver:
+            card["about"].add(driver["name"], style)
+            parts = [f"No. {driver['number']}" if driver.get("number") else "", name]
+        else:
+            card["about"].add(name, style)
+            parts = [("driven by " + (", ".join(names[:-1]) + " and " + names[-1]
+                                      if len(names) > 1 else names[0])) if names else ""]
+        for part in parts:
+            if part:
+                card["about"].add(" · " + part, "muted")
+
+        def place(row):
+            pos = str(row.get("pos") or "")
+            return ordinal(int(pos)) if pos.isdigit() else pos
+        if team:
+            wins = int(team.get("wins") or 0)
+            card["facts"].append(("Constructors'", " · ".join(p for p in (
+                place(team), f"{team.get('points') or 0:.0f} points",
+                f"{wins} win{'s' if wins != 1 else ''}") if p)))
+        if mates:
+            card["facts"].append(("Drivers'", ", ".join(
+                f"{d['name']} {place(d)}".strip() for d in mates)))
+        card["lines"], card["message"] = self.f1_car_card_lines(team_id, year, rows, cols)
+        return card
+
+    def f1_car_card_lines(self, team_id, year, rows, cols):
+        """(lines, message): F1's picture of a team's car this season in at most
+        cols x rows cells for its pop-up (8.9.0), asked for at the narrowest
+        of F1_CAR_WIDTHS that fills the place (formula1.com makes it at any
+        width), made off the main thread (card_picture) and kept a week."""
+        target = self.card_target(rows, cols)
+        if target is None:
+            return [], ("The car's picture shows in Kitty, Ghostty and WezTerm, or with "
+                        "Team logos drawn (Settings).")
+        box_w, box_h, drawn, phosphor = target
+        px = card_width(F1_CAR_SIZE, (box_w, box_h), F1_CAR_WIDTHS)
+        url = f1_car_url(team_id, year, px)
+        if not url:
+            return [], "formula1.com has no picture of this car."
+        box = (box_w, box_h) if drawn else None
+        made = self.solo_get(("f1", "carcard", team_id, year, px, box, phosphor),
+                             Loader("media.formula1.com", card_picture, (url,), box, phosphor),
+                             ttl=7 * 86400, retry=120)
+        key = (f"carcard-{year}-{team_id}-{px}-{'x'.join(map(str, box)) if box else 'full'}-"
+               f"{phosphor or 'colour'}")
+        return self.card_made_lines(made, key, rows, cols, phosphor, "the car's picture",
+                                    "formula1.com")
+
+    def nascar_car_card(self, key, rows, cols):
+        """The car's pop-up on NASCAR's Standings (8.9.0) for the pick `key`, a
+        driver's id: {'title', 'about', 'facts', 'credits', 'lines',
+        'message'}. The photo of his car from his Wikipedia article - the
+        profile's corner's (nascar_car_figure), whole - asked for at the width
+        the pop-up needs, none wider than the file (wiki_card_lines); who he
+        is over it, his season under it, its file on Wikimedia Commons, where
+        its author and licence are, at its foot."""
+        _, points = self.nascar_loads()
+        data = points.data or {}
+        row = next((r for r in data.get("drivers") or [] if isinstance(r, dict) and
+                    str(r.get("driver_id")) == str(key)), None)
+        card = {"title": "The car", "about": Line(), "facts": [], "lines": [], "message": "",
+                "credits": [""]}
+        if row is None:
+            card["message"] = ("That driver is not in these points." if data else
+                               f"NASCAR's points did not load ({points.error})."
+                               if points.error and not points.loading else
+                               "Loading NASCAR's points…")
+            return card
+        ident = str(row.get("driver_id") or "")
+        name = clean(row.get("driver_name") or "")
+        number = clean(row.get("car_no") or "")
+        make, colour = nascar_make(row.get("manufacturer"))
+        car = " ".join(p for p in (f"No. {number}" if number else "", make) if p)
+        card["title"] = f"The car · {car}" if car else "The car"
+        book = self.solo_get(("nascar", "drivers"), Loader("cf.nascar.com", nascar_driver_book),
+                             ttl=24 * 3600, retry=600)
+        bio = ((book.data or {}).get(ident) or {}) if book else {}
+        card["about"].add(name, solo_style(colour, bold=True, fallback="bold"))
+        for part in (bio.get("team") or "", f"{dict(NASCAR_SERIES).get(self.nascar_series, '')}"
+                     f", {nascar_season()}"):
+            if part:
+                card["about"].add(" · " + part, "muted")
+        pos, rank = str(row.get("position") or ""), str(row.get("playoff_rank") or "")
+        card["facts"] = [("Points", " · ".join(p for p in (
+            ordinal(int(pos)) if pos.isdigit() else pos,
+            f"{int(_num(row.get('points')) or 0):,}") if p))]
+        if rank.isdigit() and int(rank):
+            card["facts"].append(("Chase", ordinal(int(rank))))
+        for label, field in (("Wins", "wins"), ("Top 5", "top_5"), ("Top 10", "top_10"),
+                             ("Poles", "poles"), ("Laps led", "laps_led")):
+            card["facts"].append((label, f"{int(_num(row.get(field)) or 0):,}"))
+        wiki = self.racer_wiki(("nascar", ident), (name, f"{name} (racing driver)"),
+                               ("NASCAR",))
+        page = (wiki.data if wiki else None) or {}
+        file, _ = nascar_car_figure(page.get("figures"), number, self.nascar_series,
+                                    nascar_season())
+        if not file:
+            if wiki is not None and wiki.data is None:
+                card["message"] = ("Asking Wikipedia for the photo of his car…"
+                                   if wiki.loading or not wiki.error else
+                                   f"Wikipedia did not answer ({wiki.error}).")
+            else:
+                card["message"] = ("Wikipedia has no article on him." if page.get("missing")
+                                   else "His Wikipedia article has no photo of his car.")
+            return card
+        size = next(((f[2], f[3]) for f in page.get("figures") or []
+                     if f[0] == file and f[2] and f[3]), (3, 2))
+        card["credits"] = wiki_credit_forms("photo", file)
+        card["lines"], card["message"] = self.wiki_card_lines(
+            ("nascar", "carcard"), file, size, rows, cols, "the car's photo", most=size[0])
+        return card
+
+    def draw_car_card(self, height, width):
+        """The car's pop-up (8.9.0, m on F1's and NASCAR's Standings): its
+        picture as large as the screen allows and as sharp - asked for at the
+        width it needs - with who drives it over it, the season under it and
+        whose the picture is at its foot (f1_car_card, nascar_car_card)."""
+        *_, rows, cols = self.golf_card_box(height, width)
+        key = self.course_card.get("car")
+        card = (self.f1_car_card if self.league == "f1" else self.nascar_car_card)(key, rows,
+                                                                                   cols)
+        what = "team" if str(key).startswith("team:") else "driver"
+        self.draw_picture_card(height, width, card["title"], card["about"], card["lines"],
+                               card["message"], card["facts"], card["credits"],
+                               (f"[ ] the {what} before / after · any other key closes",
+                                "[ ] before / after · any other key closes",
+                                "[ ] before / after"))
 
     def pick_settled(self, key, wait=0.5):
         """Whether the row picked in a list has stayed picked `wait` seconds
@@ -80663,6 +82195,10 @@ class App:
             if league == "pga" and tab == "Schedule":
                 return [("j/k", "scroll"), ("enter", "leaderboard"), ("m", "course map"),
                         ("esc", "back")]
+            if league == "f1" and tab == "Schedule":
+                return [("j/k", "scroll"), ("m", "circuit map"), ("esc", "back")]   # 8.9.0
+            if league in RACING_LEAGUES and tab == "Standings":
+                return [("j/k", "scroll"), ("m", "car"), ("esc", "back")]           # 8.9.0
             if league == "tennis" and tab == "Schedule":
                 return [("j/k", "scroll"), ("enter", "draw"), ("esc", "back")]
             return [("j/k", "scroll"), ("esc", "back")]
@@ -80672,8 +82208,8 @@ class App:
             hints.append(("enter", "tournament" if league in ("pga", "tennis") and narrow
                           else {"pga": "leaderboard", "tennis": "draw"}.get(league,
                                                                             "results")))
-            if league == "pga":
-                hints.append(("m", "course map"))
+            if league in ("pga", "f1"):
+                hints.append(("m", "course map" if league == "pga" else "circuit map"))
         elif tab == "Leaderboard":
             hints.append(("enter", "card"))
         elif tab == "Scorecard":
@@ -80686,6 +82222,7 @@ class App:
             hints.append(("s/S", "sort"))
         if tab == "Standings" and league in RACING_LEAGUES:
             hints.append(("g", "table"))
+            hints.append(("m", "car"))          # 8.9.0
         if league == "nascar":
             hints.append(("c", "series"))
         if league == "tennis":
@@ -81221,6 +82758,18 @@ def run_oneshot(config, args):
                 show([blank()])
             return 0
 
+        if args.playoffs and league == "cfb":
+            # 8.9.0: the bracket (the committee's, or projected), then the polls
+            show(cfp_pane_lines(oneshot_cfp(api, timeout), max(60, term_width - 2),
+                                favorites))
+            try:
+                picture = render_ranking_picture(fetch_first(api.rankings(league), timeout),
+                                                 league, width, favorites, field=0)
+            except Exception:  # noqa: BLE001 - the bracket alone, then
+                picture = []
+            if picture:
+                show([blank(), rule(min(width, 72)), blank()] + picture)
+            return 0
         if args.playoffs:
             rounds, error = oneshot_playoffs(api, league, timeout, config)
             if not rounds:
@@ -81394,7 +82943,9 @@ def make_parser():
                     "baseball, college softball, Major League Soccer, the NWSL, the "
                     "Premier League, F1, NASCAR, PGA Tour golf, ATP and WTA tennis, "
                     "and the Winter and Summer Olympics.",
-        epilog="Run with no arguments for the full-screen interface.",
+        epilog="Run with no arguments for the full-screen interface. Whose the data, "
+               "logos, photos and maps are, and their licences: Settings, About "
+               "sportst, Credits (and README section 23).",
     )
     parser.add_argument("-L", "--league", choices=LEAGUE_ORDER,
                         help="league to open: " + ", ".join(LEAGUE_ORDER) +
