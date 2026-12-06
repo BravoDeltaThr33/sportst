@@ -171,6 +171,12 @@ sudo pacman -S mpv              # Arch
 brew install mpv                # macOS with Homebrew
 ```
 
+**Everything at once (Linux Mint, Ubuntu, Debian):** Python, curl, the three players (mpv, ffmpeg, VLC), xdg-utils (which opens stories and clips in your browser) and Kitty, for the pictures. Ghostty shows the pictures too; it is not in Mint's own software sources, so install it from [ghostty.org](https://ghostty.org/download) if you want it.
+
+```
+sudo apt update && sudo apt install -y python3 curl mpv ffmpeg vlc xdg-utils kitty
+```
+
 ### Step 1 - Get the file
 
 Save the file called sportst, the whole program, somewhere such as your Downloads folder. Go there and check that it is the right file (the first line names Python) and intact (the second command prints nothing if it is):
@@ -226,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.9.0
+sportst --version               # sportst 8.10.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -279,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.9.0
+py sportst --version            # sportst 8.10.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -294,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.8.0 to 8.9.0)
+### Upgrading from an earlier version (for example 8.9.0 to 8.10.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -309,18 +315,19 @@ rm ~/.local/bin/sportst         # system-wide instead: sudo rm /usr/local/bin/sp
 hash -r                         # bash and zsh; fish needs nothing
 ```
 
-3. Install the new file from the folder you saved it in, and check it:
+3. Install the new file from the folder you saved it in, and check it (the first line adds any of the optional apps you are missing, and changes nothing if you have them all):
 
 ```
+sudo apt update && sudo apt install -y python3 curl mpv ffmpeg vlc xdg-utils kitty
 cd ~/Downloads
 python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.9.0
+sportst --version               # sportst 8.10.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.9.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.10.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -720,6 +727,8 @@ The choice is saved. A book's number far from every other book's (another market
 
 **The detail.** On the left, every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, and the public's share of the bets and money on each side. On the right, sportst's read: the projected margin, win chances and score; the four estimates and their weights; the adjustments; the market signals; every bet with sportst's probability, edge and rating; and why the pick was made. Hockey adds the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); basketball and football the tale of the tape and the **margin odds**: the projected margin as a curve with the spread marked, each side's chance to win, and by 1-5, 6-10 or 11 and up (football: 1-3, 4-7, 8 and up), to cover, and to go over at the posted total and five points either side (football: three).
 
+**College football's title odds (o).** o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds, as section 12 describes them. j / k scroll it and any other key closes it.
+
 Once some finals are in, **how the day's lines did** grades them against their closing lines (the books' consensus): who covered, over or under, the upsets and the day's tally (tab moves to it).
 
 ### How sportst projects a game
@@ -856,17 +865,21 @@ In MLS and the NWSL each round's winner sits on a bar in its alternate colour, w
 
 ### College football's bracket
 
-College football's tab has the College Football Playoff's bracket where the other leagues have their championship odds: beside the polls, or above them under 149 columns. Twelve teams, the four highest-ranked on a bye: the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10) at the higher seed, its winners against 1, 4, 3 and 2 in the quarterfinals, then the semifinals and the final, with no reseeding, each place still to be decided shown as the one it waits on, (8/9) or TBD.
+College football's tab is one page that j / k scroll: the College Football Playoff's bracket across the top, every FBS poll under it, then the field and the schedule. Twelve teams, the four highest-ranked on a bye: the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10) at the higher seed, its winners against 1, 4, 3 and 2 in the quarterfinals, then the semifinals and the final, with no reseeding.
+
+The bracket is drawn out before anyone is in it. Each game is a box, its bowl and day in the top edge (a first-round game's day, kickoff and town, as it is played at the higher seed's stadium), the clock while it is on and Final after it; inside, the seeds, the teams and the score, each place still to be decided dotted, with the one it waits on: (8/9) for the first round's winner. The Fiesta, Cotton, Peach and Rose Bowls host the quarterfinals and the Orange and Sugar Bowls the semifinals; until a team is in a semifinal it says Orange or Sugar, because ESPN's schedule says which half of the bracket plays in which bowl only then (and which quarterfinal is which bowl once the committee has placed the field: before that a quarterfinal is just that). In Kitty and Ghostty each box has its bowl's logo, small, beside the teams (the Playoff's own mark in the first round, the final and a semifinal still Orange or Sugar).
+
+Under the National Championship, in the room to its right (under it on a narrower screen), is the champion's stage: the title game's logo on the left, a gold-framed place for the champion's logo in the middle, dashed until the final is decided, the trophy on the right, and NATIONAL CHAMPION under them in white letters trimmed in black and gold. Where the terminal shows no pictures, the stage is drawn in text: the champion's name in its colours in a gold frame, the game's day and town, and the lettering.
 
 Once the committee has picked the field, the bracket is its seeds, with each game's bowl and day (its kickoff in your time), the clock while it is on, the score and a check on the winner, and the champion with a ♛ at the top. Before that, the bracket is projected from the committee's latest rankings by its rules for 2026-27, and says so: the highest-ranked team of the ACC, the Big Ten, the Big 12 and the SEC (standing in for its champion), the highest-ranked team of the other six FBS conferences and Notre Dame when it is in the top 12 get the automatic bids, the rest go in by rank, and the twelve are seeded straight by rank. Before the committee's first rankings in November, the AP Top 25 stands in.
 
-Under the bracket, the field by seed with each team's record, the committee's rank and its conference (an asterisk on an automatic bid in a projection) and the next four out, then each round's days and bowls and where the final is played.
+Under the bracket, every FBS poll, each its top 25 in a column, as many side by side as fit and the rest under them: the AP Top 25 first, then the AFCA coaches' poll and, from November, the Playoff Committee's rankings, each with how far a team moved since the last one. Then the field by seed with each team's record, the committee's rank and its conference (an asterisk on an automatic bid in a projection) and the next four out, then each round's days and bowls and where the final is played. Each team's chance to win the national championship is on the Betting tab: o opens it in a pop-up (section 9).
 
 ### Championship odds
 
 Beside the bracket (below it under 150 columns), every team's chance of winning the title: Kalshi's championship market (the middle of the bid and the ask) blended with DraftKings' futures as ESPN carries them (the bookmaker's margin taken out), the field scaled to 100%. A strip draws the whole field to scale in the teams' colours; below it the top 25 each get a meter with the market's price (mkt) and the book's odds, and teams that are out drop off. In soccer, in Kitty and Ghostty, the strip and the meters are drawn bars. Prices refresh every 10 minutes (the book every 30).
 
-The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel, and college football has its playoff bracket there instead.
+The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's odds open in a pop-up on its Betting tab (o), and its Playoffs tab is the bracket.
 
 ### The title race (the Premier League)
 
@@ -937,6 +950,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the trophies** in a college rivalry game's corner on the Scoreboard (football, basketball, hockey and baseball), from your own photos (below);
 - **logos:** big beside the Game Center's score, under a final and on a team's page; small beside every team down the lists;
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
+- **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo and its track, a golf course drawn from its map in its own pop-up, and **Kim's** original 8-bit portrait;
 - **pictures under the text:** the drive chart, win probability, the game flow, the Betting tab's margin odds, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
@@ -1297,6 +1311,7 @@ In the highlights card:
 | enter | the game's scouting report |
 | `$` | Ask Kim: the week's three best bets |
 | `U` | jump to the next game on upset watch |
+| `o` | college football: each team's chance to win the national championship, in a pop-up (`j` `k` scroll it, any other key closes it) |
 
 In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, `R` asks again (everything fetched fresh), and esc, `Q` or `$` close.
 
@@ -1599,8 +1614,8 @@ Every source is free and public: no key, no account.
 | Action Network | api.actionnetwork.com | every game's spread, total and moneyline at FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers and Bovada, the consensus (the closing line the Betting tab grades finals against), the opening line, and the public's share of bets and money, for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL and MLB. It is the public JSON the Action Network website loads, not a documented API, so it could change without notice; the Betting tab then falls back to ESPN's line. `"betting_sources": false` turns it off. |
 | Kalshi | api.elections.kalshi.com | prediction-market prices for game winners and each league's champion, and for F1's, NASCAR's, golf's and tennis's races, tournaments, matches and titles, from Kalshi's public market-data API |
 | Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables (the IOC's own live results feed is licensed to broadcasters only); the careers of F1 and NASCAR drivers, golfers and tennis players, and a Grand Prix, its circuit or a NASCAR track; a golf tournament's story, champions, records and purse, and its course; a tennis tournament's story, facts and champions (a Grand Slam's from its lists of champions) and its venue; the captions of the photos in a NASCAR driver's article, to find his car; a Grand Prix's and a NASCAR race's story and history for the Schedule tabs; read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ |
-| Wikimedia Commons | upload.wikimedia.org | college football's bowl logos for a game's corner on the Scoreboard, each fetched once and cached with the other logos |
-| Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; a Grand Prix's circuit map (for the circuit's pop-up again, at the width it needs: 500, 960, 1280 or 1920 pixels, kept for the run), a NASCAR track's picture, a NASCAR driver's car (from the photos in his article; for the car's pop-up again, at the width it needs, no wider than the photo), a NASCAR race's logo, a golf course's photo where its map is not to be had, a tennis venue's photo, and a driver's, golfer's or tennis player's portrait where the sport's own sources have none; each fetched once and cached with the other logos |
+| Wikimedia Commons | upload.wikimedia.org | college football's bowl logos for a game's corner on the Scoreboard, and for the playoff bracket's games where the thumbnail host fails, each fetched once and cached with the other logos |
+| Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; a Grand Prix's circuit map (for the circuit's pop-up again, at the width it needs: 500, 960, 1280 or 1920 pixels, kept for the run), a NASCAR track's picture, a NASCAR driver's car (from the photos in his article; for the car's pop-up again, at the width it needs, no wider than the photo), a NASCAR race's logo, a golf course's photo where its map is not to be had, a tennis venue's photo, a driver's, golfer's or tennis player's portrait where the sport's own sources have none, and for college football's playoff bracket the six bowls' logos, the College Football Playoff's mark, its title game's logo and the trophy's photo; each fetched once and cached with the other logos |
 | OpenStreetMap Nominatim | nominatim.openstreetmap.org | where a golf tournament's course is, by its name and its town: one request a second at most, as its usage policy asks, under sportst's own name; only for a course sportst does not carry |
 | OpenStreetMap Overpass | overpass-api.de, maps.mail.ru | the course's ground (its outline, holes, tees, fairways, greens, bunkers, water, woods and trees) for the drawing of it in the course's pop-up on golf's Schedule tab. sportst carries the 2026 and 2027 seasons' courses inside it, as OpenStreetMap had them in December 2026 (under the same licence); a course not among them is fetched ahead in the background and kept on disk a month; from the main Overpass server, or a public copy of it when that does not answer. Map data © OpenStreetMap contributors, under the Open Database Licence (openstreetmap.org/copyright) |
 | YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights |
@@ -1688,6 +1703,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | Kalshi | the prediction markets' prices | © Kalshi |
 | Wikipedia | Olympic results; careers; tournaments', races' and venues' stories and facts, shortened, under a Wikipedia label | text under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), by the authors in each article's history |
 | Wikimedia Commons | bowl logos, caps' marks, circuit maps, tracks, cars, venues, race logos and some portraits | each picture's licence and author are on its own file page (on Commons or Wikipedia); some logos are not free and belong to their owners |
+| The CFP | the College Football Playoff's mark, its title game's logo and a photo of its trophy, in college football's bracket and on its champion's stage | from Wikimedia Commons: the trophy's [photo](https://commons.wikimedia.org/wiki/File:2019_CFP_-_trophy_on_the_sidelines_(crop).jpg) by Legoktm, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), cut out by sportst; the mark and the logo are the College Football Playoff's trademarks |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | where a golf course is (Nominatim) and its ground (Overpass, at overpass-api.de or maps.mail.ru), for its map | map data © OpenStreetMap contributors, under the [Open Database Licence 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | YouTube | the NFL's and the AHL's channels' feeds, for clips | the videos belong to the channels that post them |
 | Polls | the AP's, the coaches', USCHO's, D1Baseball.com's and the rest, as ESPN and NCAA.com list them | they belong to whoever publishes them |
@@ -1717,7 +1733,7 @@ The rest of every screenshot - the courts, rinks, diamonds and charts, Kim and t
 
 ### Not affiliated with anyone
 
-sportst is an independent hobby project, made for fun and given away free. It is not affiliated with, endorsed by or sponsored by ESPN, ABC, CBS, NBC, Disney, the NFL, the NCAA, the NBA, the WNBA, the NHL, the AHL, Major League Baseball, Major League Soccer, the NWSL, the Premier League, Formula 1, NASCAR, the PGA Tour, the ATP, the WTA, the International Olympic Committee, Wilson, any team, conference or network, or any of the data sources in section 20 (Action Network, Kalshi, HockeyTech, NCAA.com, College Hockey News, Jolpica, OpenF1, OpenStreetMap, YouTube, Wikipedia and the rest). Team, league, network and company names, logos and colours are trademarks of their owners and are used only to say which team, league or source something is. The ESPN, ABC, CBS and NBC colour schemes are tributes to the look of classic sports broadcasts, not those networks' own designs.
+sportst is an independent hobby project, made for fun and given away free. It is not affiliated with, endorsed by or sponsored by ESPN, ABC, CBS, NBC, Disney, the NFL, the NCAA, the College Football Playoff, the NBA, the WNBA, the NHL, the AHL, Major League Baseball, Major League Soccer, the NWSL, the Premier League, Formula 1, NASCAR, the PGA Tour, the ATP, the WTA, the International Olympic Committee, Wilson, any team, conference or network, or any of the data sources in section 20 (Action Network, Kalshi, HockeyTech, NCAA.com, College Hockey News, Jolpica, OpenF1, OpenStreetMap, YouTube, Wikipedia and the rest). Team, league, network and company names, logos and colours are trademarks of their owners and are used only to say which team, league or source something is. The ESPN, ABC, CBS and NBC colour schemes are tributes to the look of classic sports broadcasts, not those networks' own designs.
 
 ### The data is theirs
 

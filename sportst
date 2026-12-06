@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.9.0"
+VERSION = "8.10.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -25217,13 +25217,14 @@ def cfp_rounds(seeds, games=()):
         event = find("First Round", {high, low})
         entry = series("First Round", "", spot(seeds[high], high, event),
                        spot(seeds[low], low, event), cfp_status(event))
+        entry["event"] = event
         first.append(entry)
         won = winner(entry)
         event = find("Quarterfinal", {bye, high, low})
         top = spot(won[0], won[1], event) if won else place(f"({high}/{low})")
         quarter = series("Quarterfinal", "", top, spot(seeds[bye], bye, event),
                          cfp_status(event))
-        quarter["from"] = (entry,)
+        quarter["from"], quarter["event"] = (entry,), event
         quarters.append(quarter)
     semis = []
     for index, half in enumerate(CFP_HALVES):
@@ -25234,7 +25235,7 @@ def cfp_rounds(seeds, games=()):
             won = winner(quarter)
             sides.append(spot(won[0], won[1], event) if won else place("TBD"))
         semi = series("Semifinal", "", sides[0], sides[1], cfp_status(event))
-        semi["from"] = tuple(fed)
+        semi["from"], semi["event"] = tuple(fed), event
         semis.append(semi)
     event = next(iter(by_round.get("National Championship", [])), None)
     sides = []
@@ -25242,7 +25243,7 @@ def cfp_rounds(seeds, games=()):
         won = winner(semi)
         sides.append(spot(won[0], won[1], event) if won else place("TBD"))
     final = series("National Championship", "", sides[0], sides[1], cfp_status(event))
-    final["from"] = tuple(semis)
+    final["from"], final["event"] = tuple(semis), event
     return [("First Round", first), ("Quarterfinal", quarters), ("Semifinal", semis),
             ("National Championship", [final])]
 
@@ -25417,10 +25418,13 @@ def cfp_due(games, now=None):
                           now)
 
 
-def cfp_pane_lines(info, width, favorites):
-    """College football's bracket pane (8.9.0), where the championship odds
-    were: what the bracket is drawn from, the champion once there is one,
-    the bracket, the field and the schedule."""
+def cfp_pane_lines(info, width, favorites, art=None):
+    """College football's Playoffs tab (8.9.0's bracket pane; 8.10.0 the
+    whole tab): what the bracket is drawn from, the champion once there is
+    one, the bracket with every place drawn and each game's bowl, the
+    champion's stage under the National Championship, every FBS poll (the
+    AP Top 25 first) and the field. `art` (CfpArt): the pictures, where the
+    terminal shows them; None draws it all in text."""
     season = info.get("season")
     title = "College Football Playoff"
     if isinstance(season, int):
@@ -25447,8 +25451,8 @@ def cfp_pane_lines(info, width, favorites):
         note = "ESPN's playoff games as they stand."
     if note:
         lines.extend(wrap_spans(note, width, "muted"))
-    lines.append(blank())
-    if not info.get("rounds"):
+    rounds = info.get("rounds") or []
+    if not rounds:
         if info.get("loading"):
             lines.append(Line().add("Loading the bracket…", "dim"))
         elif info.get("error"):
@@ -25456,14 +25460,24 @@ def cfp_pane_lines(info, width, favorites):
                                     "err"))
         else:
             lines.extend(wrap_spans(
-                "No playoff field yet. The bracket is projected from the committee's "
+                "No playoff field yet. The bracket fills in from the committee's "
                 "rankings once they come out in November (from the AP Top 25 before "
-                "them), then drawn from the field it picks.", width, "dim"))
-        return lines
-    champion = champion_line(info["rounds"], "cfb")
+                "them), then from the field it picks.", width, "dim"))
+    champion = champion_line(rounds, "cfb") if rounds else None
     if champion:
-        lines += [champion, blank()]
-    lines += bracket_layout(info["rounds"], width, "cfb", favorites)
+        lines += [blank(), champion]
+    lines.append(blank())
+    if mode == "generic":
+        lines += bracket_layout(rounds, width, "cfb", favorites)
+    else:
+        # 8.10.0: every place drawn, filled in as the teams come
+        rounds = rounds or cfp_rounds({seed: {} for seed in range(1, CFP_TEAMS + 1)})
+        drawn = cfp_bracket_lines(rounds, info.get("games") or (), width, favorites, art)
+        lines += drawn if drawn is not None else \
+            bracket_layout(rounds, width, "cfb", favorites)
+    polls = cfp_poll_lines(info.get("polls"), width, favorites)
+    if polls:
+        lines += [blank(), rule(min(width, 72)), blank()] + polls
     field = cfp_field_lines(info, width, favorites)
     if field:
         lines += [blank()] + field
@@ -25471,6 +25485,757 @@ def cfp_pane_lines(info, width, favorites):
     if schedule:
         lines += [blank()] + schedule
     return lines
+
+
+# --------------------------------------------------------------------------
+# the bracket drawn out, the bowls' logos and the champion's stage (8.10.0)
+# --------------------------------------------------------------------------
+#
+# The owner's ask of 2026-12-06, 2:02 PM Central: every place in the bracket
+# drawn before anyone fills it, each game named by the bowl it is played in
+# with the bowl's small logo beside it, and under the National Championship
+# a stage for the champion - the title game's logo on its left, the place
+# for the champion's logo, the trophy on its right - over NATIONAL CHAMPION
+# in white letters trimmed in black and gold. Each game is a box: its bowl
+# and day in the top edge, a team a line, the wire to the next game from
+# the line between them. The pictures come from Wikimedia while sportst
+# runs, as the Scoreboard corner's bowl logos do (7.6.0): none is packed in
+# the program.
+
+CFP_MARK = "College_Football_Playoff_Logo_(2026_Update).svg"
+CFP_TITLE_LOGO = "College_Football_National_Championship_logo.svg"
+CFP_TROPHY_PHOTO = "2019_CFP_-_trophy_on_the_sidelines_(crop).jpg"
+# the trophy in its photo: the box it stands in (left, top, right, bottom),
+# then its outline down its height - (y, left, right) - all as fractions of
+# the whole photo
+CFP_TROPHY_CROP = (0.7180, 0.4270, 0.8510, 0.8380)
+CFP_TROPHY_OUTLINE = (
+    (0.4299, 0.7880, 0.7940), (0.4369, 0.7800, 0.8110), (0.4439, 0.7660, 0.8200),
+    (0.4508, 0.7580, 0.8285), (0.4578, 0.7505, 0.8340), (0.4648, 0.7450, 0.8385),
+    (0.4717, 0.7405, 0.8415), (0.4787, 0.7368, 0.8438), (0.4856, 0.7345, 0.8460),
+    (0.4996, 0.7322, 0.8478), (0.5135, 0.7322, 0.8440), (0.5274, 0.7345, 0.8405),
+    (0.5413, 0.7395, 0.8390), (0.5553, 0.7425, 0.8378), (0.5692, 0.7455, 0.8370),
+    (0.5831, 0.7478, 0.8355), (0.5970, 0.7500, 0.8325), (0.6110, 0.7525, 0.8295),
+    (0.6249, 0.7555, 0.8270), (0.6388, 0.7585, 0.8248), (0.6527, 0.7612, 0.8225),
+    (0.6667, 0.7630, 0.8205), (0.6806, 0.7640, 0.8195), (0.6876, 0.7560, 0.8215),
+    (0.6945, 0.7370, 0.8310), (0.7015, 0.7275, 0.8360), (0.7084, 0.7242, 0.8390),
+    (0.7154, 0.7232, 0.8420), (0.7293, 0.7230, 0.8445), (0.7572, 0.7230, 0.8455),
+    (0.8059, 0.7230, 0.8462), (0.8300, 0.7232, 0.8455), (0.8360, 0.7240, 0.8440),
+)
+# the bracket's small logos, one picture: the Playoff's mark (a game whose
+# bowl is not known yet, the first round's, the final's), then the six bowls
+CFP_SHEET = ("cfp", "Fiesta", "Cotton", "Peach", "Rose", "Orange", "Sugar")
+CFP_CARD_ROWS = 5           # a game's box: its top edge, a team, the middle, a team, its foot
+CFP_LANE = 6                # rows from one first-round game to the next
+CFP_STAGE_ROWS = 12
+CFP_STAGE_MIN_COLS = 40     # narrower, the stage goes under the whole bracket
+CFP_WHITE, CFP_BLACK = (250, 250, 248), (12, 12, 14)
+CFP_GOLD_TOP, CFP_GOLD_FOOT = (250, 216, 112), (176, 128, 34)
+CFP_LETTERS = "@FFFFFF:0C0C0E~b"     # NATIONAL CHAMPION in text: white on black
+CFP_LETTER_GOLD = "@D4AF37"          # and the gold under each letter
+
+
+def cfp_logo_ref(name):
+    """The logo store's ref ("corner" league) for one of the bracket's
+    pictures: 'cfp' the Playoff's mark, 'title' the title game's logo,
+    'trophy' the trophy's photo (cut to its box), else a bowl ('Fiesta') -
+    the Scoreboard corner's own logo (7.6.0), kept once for both. None for a
+    bowl with no logo."""
+    if name == "cfp":
+        return {"id": "cfp-mark", "urls": [wikimedia_thumb(CFP_MARK, 250)]}
+    if name == "title":
+        return {"id": "cfp-title-game", "urls": [wikimedia_thumb(CFP_TITLE_LOGO, 500)]}
+    if name == "trophy":
+        return {"id": trophy_id("cfp", CFP_TROPHY_PHOTO, CFP_TROPHY_CROP),
+                "urls": [wikimedia_thumb(CFP_TROPHY_PHOTO, 500)], "photo": True,
+                "crop": CFP_TROPHY_CROP}
+    for _, full, image in CFB_BOWLS:
+        if full == f"{name} Bowl" and image:
+            return {"id": "bowl-" + _corner_slug(full),
+                    "urls": [wikimedia_thumb(image, 250), wikimedia_url(image, 250)]}
+    return None
+
+
+def cfp_days(events):
+    """The days a round's games are played on, in your time: 'Jan 25',
+    'Dec 18-19', 'Dec 30 - Jan 1'; '' for none. A game whose kickoff is
+    still to be set is on ESPN's own day (cfp_when)."""
+    days = set()
+    for event in events or ():
+        stamp = str(event.get("date") or "")
+        if event.get("time_tba"):
+            moment = parse_iso(stamp[:10] + "T12:00Z")
+            day = moment.date() if moment else None
+        else:
+            moment = parse_iso(stamp)
+            day = moment.astimezone().date() if moment else None
+        if day:
+            days.add(day)
+    if not days:
+        return ""
+    first, last = min(days), max(days)
+    if first == last:
+        return strf(first, "%b %-d")
+    if first.month == last.month:
+        return strf(first, "%b %-d") + "-" + strf(last, "%-d")
+    return strf(first, "%b %-d") + " - " + strf(last, "%b %-d")
+
+
+def cfp_or(words):
+    """'Orange or Sugar'; 'Fiesta, Cotton, Peach or Rose'."""
+    words = [w for w in words if w]
+    return (", ".join(words[:-1]) + " or " + words[-1]) if len(words) > 1 else \
+        "".join(words)
+
+
+def cfp_sites(rounds, games):
+    """Where and when each game of the bracket is played (8.10.0), set on
+    each series as its 'site': {'bowl', 'bowls', 'when', 'city', 'event'}.
+    A game ESPN has found by a team in it (cfp_rounds' 'event') is its own;
+    the round's games no place has claimed yet are shared among the places
+    left - with one of each left, that one is it - else they are the places'
+    choices ('Orange or Sugar', until a team is in one of them)."""
+    by_round = {}
+    for name, event in games or ():
+        by_round.setdefault(name, []).append(event)
+    for name, entries in rounds:
+        events = sorted(by_round.get(name) or [], key=lambda e: str(e.get("date") or ""))
+        claimed = [entry.get("event") for entry in entries if entry.get("event")]
+        spare = [e for e in events if not any(e is c for c in claimed)]
+        open_ = [entry for entry in entries if not entry.get("event")]
+        for entry in entries:
+            event = entry.get("event")
+            if not event and len(open_) == 1 and len(spare) == 1:
+                event = spare[0]
+            if event:
+                entry["site"] = {"bowl": cfp_bowl(event.get("cfp_note") or ""),
+                                 "bowls": [], "when": cfp_when(event),
+                                 "city": event.get("venue_city") or "",
+                                 "venue": event.get("venue") or "", "event": event}
+                continue
+            bowls = []
+            for spare_event in spare:
+                bowl = cfp_bowl(spare_event.get("cfp_note") or "")
+                if bowl and bowl not in bowls:
+                    bowls.append(bowl)
+            days = cfp_days(spare)
+            if len(spare) == 2 and "-" in days:
+                # two days: 'Jan 14 or 15'
+                days = days.replace(" - ", " or ").replace("-", " or ")
+            entry["site"] = {"bowl": "", "bowls": bowls, "when": days, "city": "",
+                             "venue": "", "event": None}
+    return rounds
+
+
+def cfp_label(entry, room, name):
+    """A game's words in its box's top edge, the longest that fits in
+    `room`: its bowl and day before it ('Peach Bowl · Jan 1'; a first-round
+    game's day, kickoff and town), the clock during it, the bowl and Final
+    after it; while its bowl is not known, the bowls it may be ('Orange or
+    Sugar · Jan 14 or 15')."""
+    site = entry.get("site") or {}
+    event = site.get("event")
+    bowl = site.get("bowl") or ""
+    long_bowl = f"{bowl} Bowl" if bowl else ""
+    if event and event.get("state") in ("in", "post"):
+        clock = status_text(event) if event.get("state") == "in" else "Final"
+        day = " ".join((site.get("when") or "").split(" ")[:2])
+        city = site.get("city") or ""
+        tries = [f"{long_bowl} · {clock}", f"{bowl} · {clock}", clock] if bowl else \
+            [f"{clock} · {day} · {city}", f"{clock} · {city}", f"{clock} · {day}", clock]
+    elif event:
+        when = site.get("when") or ""
+        day = " ".join(when.split(" ")[:2])
+        city = site.get("city") or ""
+        if bowl:
+            tries = [f"{long_bowl} · {when}", f"{long_bowl} · {day}", f"{bowl} · {day}",
+                     long_bowl, bowl]
+        else:
+            tries = [f"{when} · {city}", f"{day} · {city}", when, day]
+    else:
+        choices = cfp_or(site.get("bowls") or [])
+        when = site.get("when") or ""
+        short = {"First Round": ("First round", "1st round"),
+                 "Quarterfinal": ("Quarterfinal", "Quarter"),
+                 "Semifinal": ("Semifinal", "Semi"),
+                 "National Championship": ("Final",)}.get(name, (name,))
+        tries = ([f"{choices} · {when}", f"{choices} Bowl", choices]
+                 if choices and len(site.get("bowls") or []) <= 2 else []) + \
+            [f"{short[0]} · {when}"] + list(short)
+    for text in tries:
+        text = text.strip(" ·")
+        if text and len(text) <= room:
+            return text
+    return (tries[-1] if tries else "")[:max(0, room)]
+
+
+def cfp_slot(spot, inner, favorites, names, score_w, tick, compact, decided=False):
+    """One team's line inside a game's box, exactly `inner` wide: its seed,
+    a favourite's star, the school (its abbreviation where the name will not
+    fit), the score and a ✓ for the winner (the loser dimmed); a place still
+    to be filled drawn as a dotted line after the seeds that fill it
+    ('(8/9)'), or its own seed before the field is known."""
+    team = spot.get("team") or {}
+    seed = spot.get("seed")
+    line = Line()
+    if not real_team(team):
+        hint = team.get("name") or ""
+        hint = hint if hint.startswith("(") else (f"({seed})" if seed not in (None, "")
+                                                  else "")
+        lead = f" {hint} " if hint and len(hint) + 5 <= inner else " "
+        line.add(lead, "muted")
+        line.add("┄" * max(0, inner - len(lead) - 1), "border")
+        return line.pad(inner)
+    seed_text = f"({seed})" if seed not in (None, "") else ""
+    seed_w = 4
+    star = fav_rank(favorites or {}, "cfb", team) >= 0
+    won = bool(spot.get("winner"))
+    score = spot.get("score")
+    tail = (f"{'' if score is None else score:>{score_w}}" if score_w else "") + \
+        ((("✓" if won else " ") if compact else (" ✓" if won else "  ")) if tick else "")
+    lead = 0 if compact else 1
+    room = inner - lead - seed_w - 2 - len(tail) - (0 if compact else 1)
+    name = cfp_school(team) if names else ""
+    if not name or len(name) > room:
+        name = team.get("abbr") or cfp_school(team)
+    name = name[:max(0, room)]
+    line.add(" " * lead, "normal")
+    line.add(f"{seed_text:>{seed_w}}", "muted")
+    line.add(" ", "normal")
+    line.add("★" if star else " ", "star" if star else "normal")
+    line.add(f"{name:<{max(0, room)}}", THEME.style("cfb", team, bold=won,
+                                                     dim=decided and not won,
+                                                     fallback="normal"))
+    if tail:
+        line.add(tail[:-1] if won and tick else tail, "bold" if won else "normal")
+        if won and tick:
+            line.add("✓", "good")
+    return line.pad(inner)
+
+
+def cfp_school(team):
+    """A school's own name ('Texas Tech'), else what the game calls it."""
+    return team.get("location") or team.get("short") or team.get("name") or \
+        team.get("abbr") or "?"
+
+
+def cfp_card(canvas, row, x, w, entry, label, favorites, names, logo_cols, logo,
+             score_w, tick, compact):
+    """One game's box on the canvas, CFP_CARD_ROWS tall and `w` wide: its
+    label in the top edge ("┌─ Peach Bowl · Jan 1 ─┐"), the two teams with a
+    line between them (the wire to the next game leaves from it), and inside
+    the left edge `logo_cols` columns for the bowl's logo - `logo`, three
+    rows of picture cells, or None while it is on its way."""
+    inner = w - 2
+    text = cfp_label(entry, inner - 4, label) if inner > 8 else ""
+    canvas.put(row, x, "┌", "border")
+    used = 1
+    if text:
+        bowl = (entry.get("site") or {}).get("bowl")
+        canvas.put(row, x + 1, "─ ", "border")
+        canvas.put(row, x + 3, text, "accent" if bowl else "header")
+        canvas.put(row, x + 3 + len(text), " ", "border")
+        used = 4 + len(text)
+    canvas.put(row, x + used, "─" * max(0, w - used - 1), "border")
+    canvas.put(row, x + w - 1, "┐", "border")
+    canvas.put(row + 2, x, "├" + "─" * (w - 2) + "┤", "border")
+    canvas.put(row + 4, x, "└" + "─" * (w - 2) + "┘", "border")
+    gutter = logo_cols + 1 if logo_cols else 0
+    decided = any(entry[w2].get("winner") for w2 in ("top", "bottom"))
+    for offset, which in ((1, "top"), (3, "bottom")):
+        canvas.put(row + offset, x, "│", "border")
+        canvas.put(row + offset, x + w - 1, "│", "border")
+        col = x + 1 + gutter
+        for piece, style in cfp_slot(entry[which], inner - gutter, favorites, names,
+                                     score_w, tick, compact, decided):
+            canvas.put(row + offset, col, piece, style)
+            col += len(piece)
+    if gutter:
+        for offset in range(3):
+            canvas.put(row + 1 + offset, x + 1, " " * logo_cols, "normal")
+        for offset, cells in enumerate((logo or [])[:3]):
+            for col, cell in enumerate(list(cells)[:logo_cols]):
+                if 0 <= row + 1 + offset < canvas.height and 0 <= x + 1 + col < canvas.width:
+                    canvas.cells[row + 1 + offset][x + 1 + col] = cell
+
+
+def cfp_geometry(width, pictures):
+    """The bracket's columns across `width`: (each column's x, the box's
+    width, the logo's columns inside it - 0 for none), or None where four
+    boxes will not fit (cfp_bracket_lines then leaves it to bracket_layout)."""
+    gap = 5 if width >= 150 else 3
+    box = min(34, (width - 3 * gap) // 4)
+    if box < 16:
+        return None
+    logo = 0
+    if pictures:
+        logo = 6 if box >= 30 else 5 if box >= 25 else 4 if box >= 20 else 0
+    return [index * (box + gap) for index in range(4)], box, logo
+
+
+def cfp_bracket_lines(rounds, games, width, favorites, art=None):
+    """The College Football Playoff's bracket drawn out (8.10.0): the round
+    names and days over four columns; a box for every game, filled or not,
+    its bowl and day in its top edge and the bowl's small logo inside it
+    where the terminal shows pictures; each winner's place wired to the box
+    it goes on to; and the champion's stage under the National Championship,
+    or under the whole bracket where that column is narrow. None where four
+    boxes will not fit across (bracket_layout draws it then)."""
+    pictures = bool(art and art.pictures)
+    shape = cfp_geometry(width, pictures)
+    if shape is None or len(rounds) != 4:
+        return None
+    xs, box, logo_cols = shape
+    cfp_sites(rounds, games)
+    compact = box < 24
+    names = box >= 24
+    spots = [entry[w] for _, entries in rounds for entry in entries for w in ("top", "bottom")]
+    scored = any(spot.get("score") is not None for spot in spots)
+    tick = any(spot.get("winner") for spot in spots)
+    score_w = (2 if compact else 3) if scored else 0
+    by_name = dict(rounds)
+    by_round = {}
+    for name, event in games or ():
+        by_round.setdefault(name, []).append(event)
+    first = 3
+    tops = {"First Round": [first + CFP_LANE * i for i in range(4)],
+            "Quarterfinal": [first + CFP_LANE * i + 1 for i in range(4)]}
+    middles = [top + 2 for top in tops["Quarterfinal"]]
+    semi_mid = [(middles[0] + middles[1]) // 2, (middles[2] + middles[3]) // 2]
+    tops["Semifinal"] = [mid - 2 for mid in semi_mid]
+    tops["National Championship"] = [(semi_mid[0] + semi_mid[1]) // 2 - 2]
+    bottom = tops["Quarterfinal"][-1] + CFP_CARD_ROWS
+    stage_x = xs[3]
+    beside = width - stage_x >= CFP_STAGE_MIN_COLS
+    stage_top = tops["National Championship"][0] + CFP_CARD_ROWS + 1
+    canvas = BracketCanvas(width, max(bottom, stage_top + CFP_STAGE_ROWS if beside else 0))
+    heads = ("First Round", "Quarterfinals", "Semifinals", "National Championship")
+    for index, name in enumerate(CFB_ROUNDS):
+        canvas.put(0, xs[index], fit_round_name(heads[index], box), "header")
+        days = cfp_days(by_round.get(name))
+        if days and name == "First Round":
+            days += " · on campus"
+        elif days and name == "National Championship":
+            event = (by_round.get(name) or [{}])[0]
+            where = event.get("venue_city") or event.get("venue") or ""
+            days += f" · {where}" if where else ""
+        if days:
+            canvas.put(1, xs[index], days if len(days) <= box else days.split(" · ")[0][:box],
+                       "muted")
+    for index, name in enumerate(CFB_ROUNDS):
+        for slot, entry in enumerate((by_name.get(name) or [])[:len(tops[name])]):
+            logo = None
+            if logo_cols:
+                site = entry.get("site") or {}
+                logo = art.bowl(site.get("bowl") if site.get("bowl") in CFP_SHEET else "cfp",
+                                logo_cols, 3)
+            cfp_card(canvas, tops[name][slot], xs[index], box, entry, name, favorites,
+                     names, logo_cols, logo, score_w, tick, compact)
+    # the wires: from each game's middle line to the place its winner fills
+    # - a quarterfinal's first team, a later game's middle
+    gap = xs[1] - xs[0] - box
+    for index in range(3):
+        name, later = CFB_ROUNDS[index], CFB_ROUNDS[index + 1]
+        x0, x1 = xs[index] + box, xs[index + 1]
+        mid = x0 + gap // 2
+        for child, top in enumerate(tops[later]):
+            end = top + (1 if later == "Quarterfinal" else 2)
+            feeders = [child] if later == "Quarterfinal" else [2 * child, 2 * child + 1]
+            fed = [tops[name][f] + 2 for f in feeders if f < len(tops[name])]
+            low, high = min(fed + [end]), max(fed + [end])
+            for r in fed:
+                canvas.cells[r][x0 - 1] = ("┼", "border")
+                canvas.put(r, x0, "─" * (mid - x0), "border")
+            for r in range(low, high + 1):
+                canvas.put(r, mid, BRACKET_JOINTS.get((r > low, r < high, r in fed,
+                                                       r == end), "│"), "border")
+            canvas.put(end, mid + 1, "─" * max(0, x1 - mid - 1), "border")
+            canvas.cells[end][x1] = ("┤" if later == "Quarterfinal" else "┼", "border")
+    final = (by_name.get("National Championship") or [None])[0] or {}
+    champion = next((final[w]["team"] for w in ("top", "bottom")
+                     if final.get(w, {}).get("winner") and real_team(final[w].get("team"))),
+                    None)
+    site = final.get("site") or {}
+    day = " ".join((site.get("when") or "").split(" ")[:2])
+    note = " · ".join(p for p in (day, site.get("city") or "") if p)
+    cols = width - stage_x if beside else min(width, 64)
+    rows = CFP_STAGE_ROWS if beside else CFP_STAGE_ROWS - 2
+    stage = art.stage(champion, cols, rows) if pictures else None
+    if stage is None:
+        stage = cfp_stage_text(champion, cols, rows, note)
+    elif not stage:
+        stage = [Line().add(" ", "normal") for _ in range(rows)]    # on its way: its room
+    if beside:
+        out = canvas_lines_with(canvas, stage_top, stage_x, stage)
+    else:
+        lead = (width - cols) // 2
+        out = canvas.lines() + [blank()] + [
+            Line([(" " * lead, "normal")] + list(line)) if lead else line for line in stage]
+    while out and not Line(out[-1]).text.strip():
+        out.pop()
+    return out
+
+
+def canvas_lines_with(canvas, row, x, block):
+    """The canvas's lines with `block` (lines of spans) laid on it from row,
+    x - its cells, each span a cell or a run of text."""
+    for offset, line in enumerate(block):
+        r = row + offset
+        if not 0 <= r < canvas.height:
+            continue
+        col = x
+        for text, style in line:
+            if style.startswith("!img:"):
+                if 0 <= col < canvas.width:
+                    canvas.cells[r][col] = (text, style)
+                col += 1
+                continue
+            canvas.put(r, col, text, style)
+            col += len(text)
+    return canvas.lines()
+
+
+def cfp_stage_text(champion, cols, rows, note=""):
+    """The champion's stage in text (8.10.0), `cols` x `rows`: the title
+    game's name on the left, the place for the champion - its name in its
+    colours once there is one - in a gold frame in the middle, a drawn
+    trophy on the right, NATIONAL CHAMPION in white on black over a gold
+    line under it. Exact colours: the caller starts their block."""
+    spot_w = clamp(cols // 2 - 4, 12, 24)
+    spot_h = max(4, rows - 3)
+    side = (cols - spot_w) // 2
+    left_lines = [Line().add("NATIONAL", "medalgold"), Line().add("CHAMPIONSHIP", "medalgold")]
+    for piece in note.split(" · ") if note else []:
+        left_lines.append(Line().add(piece[:max(0, side - 2)], "muted"))
+    frame = [Line().add("┏" + "━" * (spot_w - 2) + "┓", "medalgold")]
+    words = wrap_spans(cfp_school(champion).upper(), spot_w - 4) if champion else []
+    inside = spot_h - 2
+    start = max(0, (inside - len(words)) // 2)
+    for index in range(inside):
+        line = Line().add("┃", "medalgold")
+        piece = words[index - start].text if champion and 0 <= index - start < len(words) \
+            else ""
+        if piece:
+            pad = (spot_w - 2 - len(piece)) // 2
+            line.add(" " * pad, "normal")
+            line.add(piece, THEME.style("cfb", champion, bold=True, fallback="title"))
+            line.add(" " * (spot_w - 2 - pad - len(piece)), "normal")
+        else:
+            line.add(" " * (spot_w - 2), "normal")
+        frame.append(line.add("┃", "medalgold"))
+    frame.append(Line().add("┗" + "━" * (spot_w - 2) + "┛", "medalgold"))
+    trophy = trophy_lines("ball", max(0, side - 3), spot_h) if side >= 9 else []
+    out = []
+    left_top = max(0, (spot_h - len(left_lines)) // 2)
+    trophy_top = max(0, (spot_h - len(trophy)) // 2)
+    for index in range(spot_h):
+        line = Line()
+        piece = left_lines[index - left_top] if 0 <= index - left_top < len(left_lines) \
+            else Line()
+        used = len(piece.text)
+        if used:
+            line.add(" " * max(0, side - 2 - used), "normal").extend_spans(piece)
+            line.add("  ", "normal")
+        else:
+            line.add(" " * side, "normal")
+        line.extend_spans(frame[index])
+        art = trophy[index - trophy_top] if 0 <= index - trophy_top < len(trophy) else None
+        if art:
+            line.add("   ", "normal").extend_spans(art)
+        out.append(line)
+    words = "NATIONAL CHAMPION"
+    spaced = " ".join(words) if len(words) * 2 + 1 <= cols else words
+    lead = max(0, side + (spot_w - len(spaced)) // 2)
+    letters = Line().add(" " * lead, "normal")
+    gold = Line().add(" " * lead, "normal")
+    for char in spaced:
+        letters.add(char, CFP_LETTERS)
+        gold.add("▀" if char.strip() else " ", CFP_LETTER_GOLD if char.strip() else "normal")
+    out += [blank(), letters, gold]
+    return out
+
+
+def cfp_poll_lines(data, width, favorites):
+    """Every FBS poll under the bracket (8.10.0), the AP Top 25 first, then
+    the coaches' and the committee's: each its top 25 in a column, as many
+    across as fit, the rest under them."""
+    polls = [p for p in dig(data, "rankings", default=[]) or []
+             if p.get("ranks") and p.get("type") in CFP_POLL_ORDER]
+    if not polls:
+        return []
+    polls.sort(key=lambda p: CFP_POLL_ORDER.index(p.get("type")))
+    count = max(1, min(len(polls), (width + 4) // 35))
+    name_w = clamp((width + 4) // count - 4 - 13, 12, 22)
+    blocks = [poll_block(poll, "cfb", favorites, 0, name_w) for poll in polls]
+    return [heading("The polls")] + [blank()] + flow_columns([b for b in blocks if b], width)
+
+
+CFP_POLL_ORDER = ("ap", "usa", "cfp")   # the AP Top 25, the AFCA coaches', the committee's
+
+
+def light_on_dark(image, below=64):
+    """A logo's black made white, to read on a dark screen (the Playoff's own
+    marks, whose letters and laces are black, 8.10.0): every pixel darker
+    than `below`, as see-through as it was."""
+    width, height, data = image
+    out = bytearray(data)
+    for i in range(0, len(out), 4):
+        if out[i + 3] and out[i] < below and out[i + 1] < below and out[i + 2] < below:
+            out[i:i + 3] = b"\xee\xee\xea"
+    return width, height, out
+
+
+def fit_rgba(image, width, height):
+    """An RGBA image cut to its visible part (opaque_box) and scaled to fit
+    width x height, its shape kept; None when nothing of it shows."""
+    box = opaque_box(image, 24)
+    if box is None or width < 1 or height < 1:
+        return None
+    x0, y0, x1, y1 = box
+    src_w, _, data = image
+    crop = bytearray()
+    for y in range(y0, y1):
+        crop += data[(y * src_w + x0) * 4:(y * src_w + x1) * 4]
+    w, h = x1 - x0, y1 - y0
+    scale = min(width / w, height / h)
+    return scale_rgba((w, h, crop), max(1, int(w * scale)), max(1, int(h * scale)))
+
+
+def cfp_trophy_cutout(image, outline=CFP_TROPHY_OUTLINE, crop=CFP_TROPHY_CROP):
+    """The trophy cut out of its photo (8.10.0): `image` is the photo cut to
+    `crop` (the logo store keeps it so), `outline` the trophy's edges down
+    its height as fractions of the whole photo. Everything outside them is
+    made see-through, its edges softened."""
+    width, height, data = image
+    left, top, right, bottom = crop
+    points = [((y - top) / (bottom - top) * height, (l - left) / (right - left) * width,
+               (r - left) / (right - left) * width) for y, l, r in outline]
+    out = bytearray(len(data))
+    for y in range(height):
+        middle = y + 0.5
+        span = None
+        for (y0, l0, r0), (y1, l1, r1) in zip(points, points[1:]):
+            if y0 <= middle <= y1 and y1 > y0:
+                t = (middle - y0) / (y1 - y0)
+                span = (l0 + (l1 - l0) * t, r0 + (r1 - r0) * t)
+                break
+        if span is None:
+            continue
+        lo, hi = span
+        for x in range(max(0, int(lo)), min(width, int(hi) + 1)):
+            cover = max(0.0, min(1.0, x + 1 - lo, hi - x))
+            if cover > 0:
+                i = (y * width + x) * 4
+                out[i:i + 3] = data[i:i + 3]
+                out[i + 3] = int(data[i + 3] * cover)
+    return width, height, out
+
+
+def distance_map(filled, width, height):
+    """Each pixel's distance to the nearest filled one (`filled`: a byte a
+    pixel, non-zero filled), measured in two passes a step at a time - one
+    across, 1.414 corner to corner (8.10.0)."""
+    far = float(width + height)
+    dist = [0.0 if filled[i] else far for i in range(width * height)]
+    corner = 1.4142
+    for y in range(height):
+        for x in range(width):
+            i = y * width + x
+            best = dist[i]
+            if not best:
+                continue
+            if x and dist[i - 1] + 1 < best:
+                best = dist[i - 1] + 1
+            if y:
+                above = i - width
+                if dist[above] + 1 < best:
+                    best = dist[above] + 1
+                if x and dist[above - 1] + corner < best:
+                    best = dist[above - 1] + corner
+                if x < width - 1 and dist[above + 1] + corner < best:
+                    best = dist[above + 1] + corner
+            dist[i] = best
+    for y in range(height - 1, -1, -1):
+        for x in range(width - 1, -1, -1):
+            i = y * width + x
+            best = dist[i]
+            if not best:
+                continue
+            if x < width - 1 and dist[i + 1] + 1 < best:
+                best = dist[i + 1] + 1
+            if y < height - 1:
+                below = i + width
+                if dist[below] + 1 < best:
+                    best = dist[below] + 1
+                if x < width - 1 and dist[below + 1] + corner < best:
+                    best = dist[below + 1] + corner
+                if x and dist[below - 1] + corner < best:
+                    best = dist[below - 1] + corner
+            dist[i] = best
+    return dist
+
+
+def trimmed_lettering(text, width, height, fill=CFP_WHITE, trim=CFP_BLACK,
+                      gold=(CFP_GOLD_TOP, CFP_GOLD_FOOT)):
+    """`text` in bold capitals (the badges' font) as an RGBA image no bigger
+    than width x height (8.10.0): each letter filled with `fill` and trimmed
+    on its own - a ring of `trim`, then a ring of gold shading from
+    `gold[0]` at the top to `gold[1]` at the foot, softened at its edge -
+    NATIONAL CHAMPION's white letters trimmed in black and gold. None where
+    it would be too small to read."""
+    glyphs = [lettering_mask(ch) if ch.strip() else None for ch in text.upper()]
+    widths = [len(g[0]) if g else 3 for g in glyphs]
+    letters = sum(1 for g in glyphs if g)
+    units = sum(widths) + letters * 2.4 + (len(glyphs) - 1) * 0.4
+    pixel = min(width / units, height / 9.4)
+    while True:
+        if pixel < 1.5 or not letters:
+            return None
+        inner = max(1.0, pixel * 0.5)
+        outer = inner + max(1.0, pixel * 0.65)
+        pad = int(outer + 1)
+        space = max(1, int(round(pixel * 0.4)))
+        h = int(7 * pixel) + 2 * pad
+        boxes, x = [], 0
+        for glyph, wide in zip(glyphs, widths):
+            box = int(wide * pixel) + 2 * pad if glyph else int(wide * pixel)
+            boxes.append((x, box))
+            x += box + (space if glyph else 0)
+        w = max(1, x - space)
+        if w <= width and h <= height:
+            break
+        pixel *= 0.97       # the trims' whole pixels came to more: a little smaller
+    out = bytearray(w * h * 4)
+    golds = [bytes(round(a + (b - a) * (y / max(1, h - 1))) for a, b in zip(*gold))
+             for y in range(h)]
+    for (left, box), glyph in zip(boxes, glyphs):
+        if not glyph:
+            continue
+        filled = bytearray(box * h)
+        for gy, line in enumerate(glyph):
+            y0, y1 = pad + int(gy * pixel), pad + int((gy + 1) * pixel)
+            for gx, bit in enumerate(line):
+                if bit == "1":
+                    x0, x1 = pad + int(gx * pixel), pad + int((gx + 1) * pixel)
+                    for y in range(y0, y1):
+                        filled[y * box + x0:y * box + x1] = b"\x01" * (x1 - x0)
+        dist = distance_map(filled, box, h)
+        for y in range(h):
+            for gx in range(box):
+                d = dist[y * box + gx]
+                if d > outer + 0.5 or left + gx >= w:
+                    continue
+                o = (y * w + left + gx) * 4
+                if not d:
+                    out[o:o + 4] = bytes(fill) + b"\xff"
+                elif d <= inner:
+                    out[o:o + 4] = bytes(trim) + b"\xff"
+                else:
+                    alpha = max(0.0, min(1.0, outer + 0.5 - d))
+                    out[o:o + 4] = golds[y] + bytes((int(255 * alpha),))
+    return w, h, out
+
+
+def cfp_logo_sheet(logos, cols, rows, cell):
+    """The bracket's small logos as one picture (8.10.0): a frame of
+    cols x rows cells (`cell`: a cell's pixels) for each logo (RGBA, or None
+    for an empty frame), one under another, each as big as fits."""
+    cw, ch = cell
+    fw, fh = cols * cw, rows * ch
+    total = fh * len(logos)
+    canvas = bytearray(fw * total * 4)
+    for index, logo in enumerate(logos):
+        small = fit_rgba(logo, fw - 2, fh - 2) if logo else None
+        if small:
+            paste_rgba(canvas, fw, total, small, (fw - small[0]) // 2,
+                       index * fh + (fh - small[1]) // 2)
+    return png_encode(fw, total, canvas)
+
+
+def cfp_spot_frame(size, solid, colour=CFP_GOLD_TOP):
+    """The place for the champion's logo: a rounded square's edge `size`
+    pixels a side in gold, dashed while it waits for a champion (8.10.0)."""
+    out = bytearray(size * size * 4)
+    edge = max(2, size // 60)
+    radius = max(4, size // 9)
+    dash = max(4, size // 14)
+    px = bytes(colour) + (b"\xff" if solid else b"\xb4")
+    for y in range(size):
+        for x in range(size):
+            dx = max(radius - x - 0.5, x + 0.5 - (size - radius), 0)
+            dy = max(radius - y - 0.5, y + 0.5 - (size - radius), 0)
+            if dx or dy:
+                far = (dx * dx + dy * dy) ** 0.5
+                on = radius - edge <= far <= radius
+            else:
+                on = min(x, y, size - 1 - x, size - 1 - y) < edge
+            if not on:
+                continue
+            if not solid and not (dx and dy):
+                along = x if min(y, size - 1 - y) < edge else y
+                if (along // dash) % 2:
+                    continue
+            out[(y * size + x) * 4:(y * size + x) * 4 + 4] = px
+    return size, size, out
+
+
+def cfp_stage_picture(title, champion, trophy, width, height, cell_h):
+    """The champion's stage as one PNG, width x height pixels (8.10.0): the
+    place for the champion's logo in the middle in a gold frame - the logo
+    in it once there is a champion (RGBA, or None) - the title game's logo
+    on its left, the trophy (cut out) on its right, and NATIONAL CHAMPION
+    under the place in white trimmed in black and gold. b"" when it is too
+    small."""
+    gap = max(4, cell_h // 3)
+    letters = trimmed_lettering("NATIONAL CHAMPION", int(width * 0.96),
+                                max(cell_h * 2 - 4, height // 6))
+    if letters is None:
+        return b""
+    band = height - letters[1] - gap
+    spot = int(min(band, width * 0.36))
+    if spot < 24:
+        return b""
+    canvas = bytearray(width * height * 4)
+    mid = width // 2
+    left = mid - spot // 2
+    top = max(0, (band - spot) // 2)
+    paste_rgba(canvas, width, height, cfp_spot_frame(spot, champion is not None),
+               left, top)
+    if champion:
+        inside = int(spot * 0.78)
+        logo = fit_rgba(champion, inside, inside)
+        if logo:
+            paste_rgba(canvas, width, height, logo, mid - logo[0] // 2,
+                       top + (spot - logo[1]) // 2)
+    side = left - 2 * gap
+    if title and side > 12:
+        logo = fit_rgba(title, side, int(spot * 0.8))
+        if logo:
+            paste_rgba(canvas, width, height, logo, gap + (side - logo[0]) // 2,
+                       top + (spot - logo[1]) // 2)
+    if trophy and side > 8:
+        cup = fit_rgba(trophy, side, band)
+        if cup:
+            paste_rgba(canvas, width, height, cup,
+                       left + spot + gap + (side - cup[0]) // 2, band - cup[1])
+    paste_rgba(canvas, width, height, letters, mid - letters[0] // 2, band + gap)
+    return png_encode(width, height, canvas)
+
+
+class CfpArt:
+    """The bracket's pictures where the terminal shows them (8.10.0): each
+    bowl's small logo, a frame of one sheet, and the champion's stage - the
+    App's to fetch (its logo store) and to make (off the main thread)."""
+    pictures = True
+
+    def __init__(self, app):
+        self.app = app
+
+    def bowl(self, name, cols, rows):
+        return self.app.cfp_bowl_cells(name, cols, rows)
+
+    def stage(self, champion, cols, rows):
+        return self.app.cfp_stage_cells(champion, cols, rows)
 
 
 def oneshot_cfp(api, timeout):
@@ -25499,7 +26264,7 @@ def oneshot_cfp(api, timeout):
         info = cfp_picture(season, games, seeding, ranking, polls, conferences, current)
         if info["mode"] or (current and played and current > season - 1):
             break
-    return info
+    return dict(info, polls=polls)
 
 
 # how many make the postseason from each group, and where the cut lines go
@@ -33502,16 +34267,20 @@ def info_title_race(league):
 
 def info_playoffs(league):
     if league == "cfb":
-        # 8.9.0: the polls, and the bracket where the odds were (info_cfp_bracket)
+        # 8.10.0: one page - the bracket drawn out, the polls under it (info_cfp_bracket)
         return [("This screen", [
-            _p("College football's playoffs: the polls, and beside them (above them on "
-               "a screen under 149 columns) the College Football Playoff's bracket, "
-               "where the championship odds were. Each pane scrolls on its own."),
+            _p("College football's playoffs on one page: the College Football "
+               "Playoff's bracket drawn out, each game in a box with its bowl, and under "
+               "the National Championship the champion's stage; under the bracket every "
+               "FBS poll, the AP Top 25 first; then the field and the schedule. j / k "
+               "scroll the page. The title odds that were here are on the Betting tab "
+               "now: press o there."),
         ]), ("The polls", [
-            _p("The Playoff Committee's (the AP's until it is out), the AP Top 25 and "
-               "the coaches' poll, each a single column of 25 side by side, as many as "
-               "fit. No line across them: the committee's rules can take a team from "
-               "below the top twelve, so the field is in the bracket."),
+            _p("Every FBS poll ESPN carries, each a single column of 25 side by side, "
+               "as many as fit and the rest under them: the AP Top 25, the AFCA "
+               "coaches' poll and, from November, the Playoff Committee's rankings. No "
+               "line across them: the committee's rules can take a team from below the "
+               "top twelve, so the field is in the bracket."),
             ("1 ▲2", "the rank and how far it moved since the last poll (▼ down, new: "
                      "unranked last time)"),
             ("8-1", "the record; ★ one of your teams"),
@@ -34290,6 +35059,13 @@ def screen_info_sections(app):
             return info_playoffs(league) + [info_cfp_bracket()]     # 8.9.0: no odds
         return info_playoffs(league) + [info_championship(league)]
     if tab == "Betting":
+        if league == "cfb":
+            # 8.10.0: the title odds are a pop-up here (o)
+            return info_betting(league) + [("Title odds (o)", [
+                _p("o opens each team's chance to win the national championship in a "
+                   "pop-up over this tab: the odds the Playoffs tab had before its "
+                   "bracket (8.9.0). j / k scroll them; any other key closes them.")]),
+                info_championship(league)]
         return info_betting(league)
     if tab == "Favorites":
         return info_favorites()
@@ -35413,6 +36189,8 @@ HELP_TEXT = [
     ("enter", "the scouting report for that game"),
     ("$", "Ask Kim: the week's three best bets, from Kim himself"),
     ("enter, R  (Kim)", "skip to the end of his picks, then close · ask him again"),
+    ("o", "college football: each team's chance to win the national championship, in "
+          "a pop-up - j / k scroll it, any other key closes it (8.10.0)"),
     ("", ""),
     ("Overview tab (H)", ""),
     ("j / k", "pick a favourite team, then on down into Today"),
@@ -35581,10 +36359,14 @@ HELP_TEXT = [
     ("", ""),
     ("Standings (college)", ""),
     ("h / l", "the previous / next conference in the list (j / k walk every team)"),
-    ("Playoffs (college football)", "the College Football Playoff's bracket beside the "
-                                    "polls, where the title odds were: the committee's "
-                                    "field and seeds once picked, projected from its "
-                                    "rankings before (8.9.0)"),
+    ("Playoffs (college football)", "the College Football Playoff's bracket drawn out: "
+                                    "every game a box with its bowl and day and the "
+                                    "bowl's logo, places still to fill dotted, the "
+                                    "champion's stage under the National Championship; "
+                                    "then every FBS poll, the AP Top 25 first, and the "
+                                    "field. The committee's field and seeds once picked, "
+                                    "projected from its rankings before (8.9.0, 8.10.0); "
+                                    "its title odds are o on Betting"),
     ("Playoffs (college hockey)", "the championship odds beside the poll and the field "
                                   "from 128 columns: the whole page on one screen at 174 "
                                   "(8.7.0)"),
@@ -37196,7 +37978,7 @@ def render_championship(board, league, width, favorites, sources, note="", loadi
 
 
 def info_cfp_bracket():
-    """College football's playoff bracket pane (8.9.0), where the odds were."""
+    """College football's Playoffs tab (8.9.0's bracket; 8.10.0 drawn out)."""
     return ("The playoff bracket", [
         _p("The College Football Playoff: twelve teams, the four highest-ranked on a "
            "bye; 5 v 12, 8 v 9, 6 v 11 and 7 v 10 in the first round at the higher "
@@ -37212,17 +37994,30 @@ def info_cfp_bracket():
                       "in the top 12 are in, then the rest by rank, seeded straight by "
                       "rank. Before the committee's first rankings in November the AP "
                       "Top 25 stands in"),
-        ("(8/9)", "the place the first round's winner fills; TBD a place still to be "
-                  "decided"),
-        ("Fiesta, Dec 30", "under a game: its bowl and day (or its day and kickoff), "
-                           "the clock while it is on, the bowl once it is over"),
+        ("a box", "a game, drawn before anyone is in it: its bowl and day in the top "
+                  "edge (a first-round game's day, kickoff and town: it is played at "
+                  "the higher seed), the clock while it is on, Final after it; inside "
+                  "it the bowl's logo where the terminal shows pictures - the "
+                  "Playoff's own mark where the bowl is not known yet"),
+        ("Orange or Sugar", "a semifinal no team is in yet: ESPN's schedule says which "
+                            "half of the bracket plays in which bowl once a team is in "
+                            "one (the quarterfinals' bowls, once the committee has "
+                            "placed the field)"),
+        ("(8/9)", "the place the first round's winner fills, dotted until it does; a "
+                  "dotted line alone, a later round's winner"),
+        ("the stage", "under the National Championship: the title game's logo, the "
+                      "place for the champion's logo (dashed until there is one), the "
+                      "trophy, and NATIONAL CHAMPION; drawn in text where the terminal "
+                      "shows no pictures"),
+        ("The polls", "every FBS poll, each its top 25: the AP Top 25, the AFCA "
+                      "coaches' poll and the committee's rankings"),
         ("The field", "the twelve by seed: the record, the committee's rank (- not in "
                       "its top 25; left out where its rankings are older than the field or "
                       "of another season) and the conference; * in on an automatic bid (in "
                       "a projection); Next in line, the four after them"),
-        ("Schedule", "each round's days and bowls, and where the final is played"),
         ("♛", "the national champion, once the final is decided"),
         ("★", "one of your favourite teams"),
+        ("o", "on the Betting tab: each team's chance to win the national championship"),
     ])
 
 
@@ -64722,7 +65517,8 @@ DATA_SOURCES = [
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft", "chky", "mls", "nwsl", "epl", "nascar", "pga", "tennis"}),
     (WIKIMEDIA_HOST, "Wikimedia Commons",
-     "college football's bowl logos, for a game's corner on the Scoreboard",
+     "college football's bowl logos, for a game's corner on the Scoreboard; (8.10.0) "
+     "and for the playoff bracket's games where the thumbnail host fails",
      {"cfb"}),
     (WIKIMEDIA_THUMBS, "Wikimedia thumbnails",
      "the caps' own marks of the college baseball programs that wear one (Arkansas's "
@@ -64734,8 +65530,10 @@ DATA_SOURCES = [
      "article, and a golf course's photo where its map is not to be had; (8.6.0) a "
      "tennis venue's photo; (8.8.0) a NASCAR race's logo, for the Schedule's corner; "
      "(8.9.0) a circuit's map and a NASCAR driver's car photo again, large, for their "
-     "pop-ups, at the width each needs (500, 960, 1280 or 1920 pixels)",
-     {"cbase", "f1", "nascar", "pga", "tennis"}),
+     "pop-ups, at the width each needs (500, 960, 1280 or 1920 pixels); (8.10.0) for "
+     "college football's playoff bracket, the six bowls' logos, the College Football "
+     "Playoff's mark, its title game's logo and the trophy's photo",
+     {"cbase", "cfb", "f1", "nascar", "pga", "tennis"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
      "clips, its recap and condensed game; and everything Minor League Baseball "
@@ -64930,6 +65728,12 @@ CREDITS = (
                             "venues, race logos and some portraits",
        "each picture's licence and author are on its own file page (on Commons or "
        "Wikipedia); some logos are not free and belong to their owners", (WIKIMEDIA_HOST, WIKIMEDIA_THUMBS)),
+      ("The CFP", "the College Football Playoff's mark, its title game's logo and a "
+                  "photo of its trophy, in college football's bracket and on its "
+                  "champion's stage",
+       "from Wikimedia Commons: the trophy's photo by Legoktm, under CC BY-SA 4.0 "
+       "(creativecommons.org/licenses/by-sa/4.0), cut out by sportst; the mark and the "
+       "logo are the College Football Playoff's trademarks", ()),
       ("OpenStreetMap", "where a golf course is (Nominatim) and its ground (Overpass, "
                         "at overpass-api.de or maps.mail.ru), for its map",
        "map data © OpenStreetMap contributors, under the Open Database Licence 1.0 "
@@ -66555,6 +67359,10 @@ class App:
         elif key == ord("z") and rows:
             # the Game Center over the Betting tab: esc comes back to the list
             self.open_center(self.league, rows[clamp(self.bet_index, 0, len(rows) - 1)]["event"])
+        elif key == ord("o") and self.league == "cfb":
+            # 8.10.0: the chances to win the national championship, the
+            # Playoffs tab's odds before 8.9.0's bracket, in a pop-up
+            self.open_odds_card()
         else:
             return False
         return True
@@ -68786,14 +69594,17 @@ class App:
         elif self.crt_card:
             self.draw_crt_card(height, width)
         elif self.course_card:
-            # golf's course (8.7.0); F1's circuit and a racing car (8.9.0), each
-            # over its own screen
+            # golf's course (8.7.0); F1's circuit and a racing car (8.9.0);
+            # college football's title odds (8.10.0) - each over its own screen
             kind = "car" if "car" in self.course_card else \
-                "round" if "round" in self.course_card else "event"
+                "round" if "round" in self.course_card else \
+                "odds" if "odds" in self.course_card else "event"
             where = {"car": (self.course_card.get("league"), "Standings"),
+                     "odds": (self.course_card.get("odds"), "Betting"),
                      "round": ("f1", "Schedule"), "event": ("pga", "Schedule")}[kind]
             if (self.league, self.tab_name) == where:
                 {"car": self.draw_car_card, "round": self.draw_circuit_card,
+                 "odds": self.draw_odds_card,
                  "event": self.draw_course_card}[kind](height, width)
             else:
                 self.course_card = None
@@ -72903,11 +73714,147 @@ class App:
             # before its field: last season's bracket until there is one
             if info["mode"] or games_loading:
                 break
-        return dict(info, loading=loading)
+        return dict(info, loading=loading, polls=polls.data)
 
     def cfb_bracket_lines(self, width):
-        """College football's playoff bracket, where the title odds were."""
-        return cfp_pane_lines(self.cfp_info(), width, self.favorites)
+        """College football's Playoffs tab (8.9.0's bracket pane; 8.10.0 the
+        whole tab): the bracket drawn out with its bowls' logos and the
+        champion's stage - pictures where the terminal shows them and Team
+        logos and Logo art are on - then every FBS poll and the field."""
+        graphics = getattr(self, "graphics", None)
+        art = CfpArt(self) if graphics and graphics.enabled and \
+            getattr(self, "team_logos", "off") != "off" and \
+            getattr(self, "logo_style", "off") != "off" else None
+        return cfp_pane_lines(self.cfp_info(), width, self.favorites, art)
+
+    def cfp_pictures(self, names):
+        """{name: PNG, or None where it could not be had} for the bracket's
+        pictures (cfp_logo_ref), asked of the logo store; None while any of
+        them is still on its way."""
+        out, waiting = {}, False
+        for name in names:
+            ref = cfp_logo_ref(name)
+            png = self.logos.get("corner", ref, raw=True) if ref else None
+            if png is None and ref and not self.logos.missing("corner", ref, raw=True):
+                waiting = True
+            out[name] = png
+        return None if waiting else out
+
+    def cfp_cell(self):
+        return max(1, round(self.cell[0])), max(1, round(self.cell[1]))
+
+    def cfp_bowl_cells(self, name, cols, rows):
+        """A bowl's small logo (the Playoff's mark for a game whose bowl is
+        not known yet) as `rows` lines of picture cells, `cols` wide: its
+        frame of the bracket's one sheet of logos (cfp_logo_sheet), made off
+        the main thread once every logo is in; None while it is on its way
+        or when there is no logo for it."""
+        pngs = self.cfp_pictures(CFP_SHEET) if name in CFP_SHEET else None
+        if not pngs or not pngs.get(name):
+            return None
+        cell = self.cfp_cell()
+        have = tuple(n for n in CFP_SHEET if pngs.get(n))
+        key = ("cfpsheet", cols, rows, cell, have, self.crt_phosphor)
+        tint = self.graphics.tint
+
+        def make():
+            logos = []
+            for each in CFP_SHEET:
+                image = png_decode(pngs[each]) if pngs.get(each) else None
+                if image is not None and each == "cfp":
+                    image = light_on_dark(image)
+                logos.append(image)
+            sheet = cfp_logo_sheet(logos, cols, rows, cell)
+            return tint(sheet) if sheet and tint else sheet
+        sheet = self.sheets.get(key, make)
+        if not sheet:
+            return None
+        image_id = self.graphics.place(key, sheet, cols, rows * len(CFP_SHEET), tinted=True)
+        return image_cells(image_id, cols, rows, CFP_SHEET.index(name) * rows) \
+            if image_id else None
+
+    def cfp_stage_cells(self, champion, cols, rows):
+        """The champion's stage as picture cells, cols x rows
+        (cfp_stage_picture): the title game's logo, the champion's logo once
+        there is one, the trophy, NATIONAL CHAMPION. [] while its pictures
+        are on their way; None to draw it in text instead."""
+        pngs = self.cfp_pictures(("title", "trophy"))
+        badge = None
+        if champion:
+            badge = self.logos.get("cfb", champion, raw=True)
+            if badge is None and not self.logos.missing("cfb", champion, raw=True):
+                return []
+        if pngs is None:
+            return []
+        if not pngs.get("title") and not pngs.get("trophy"):
+            return None
+        cell = self.cfp_cell()
+        key = ("cfpstage", cols, rows, cell, str((champion or {}).get("id") or ""),
+               bool(badge), self.crt_phosphor)
+        tint = self.graphics.tint
+
+        def make():
+            title = light_on_dark(png_decode(pngs["title"])) if pngs.get("title") else None
+            trophy = cfp_trophy_cutout(png_decode(pngs["trophy"])) if pngs.get("trophy") \
+                else None
+            logo = png_decode(badge) if badge else None
+            picture = cfp_stage_picture(title, logo, trophy, cols * cell[0], rows * cell[1],
+                                        cell[1])
+            return tint(picture) if picture and tint else picture
+        picture = self.sheets.get(key, make)
+        if not picture:
+            return None if self.sheets.ready(key) else []
+        image_id = self.graphics.place(key, picture, cols, rows, tinted=True)
+        return image_cells(image_id, cols, rows) if image_id else None
+
+    # -- college football's title odds, a pop-up on Betting (8.10.0) ----------
+
+    def open_odds_card(self):
+        """College football's chances to win the national championship in a
+        pop-up over the Betting tab (8.10.0, o): the odds the Playoffs tab
+        had before 8.9.0's bracket took their place."""
+        if self.league != "cfb":
+            return False
+        self.course_card = {"odds": self.league, "scroll": 0}
+        return True
+
+    def draw_odds_card(self, height, width):
+        """The title odds' pop-up: render_championship's panel, scrolling."""
+        card = self.course_card
+        box_w = clamp(width - 4, 50, 124)
+        box_h = max(8, height - 4)
+        top, left = (height - box_h) // 2, (width - box_w) // 2
+        for row in range(box_h):
+            self.put(top + row, left, " " * box_w, self.palette("normal"))
+        board, sources, loading, note = self.championship_rows()
+        lines = render_championship(board, self.league, box_w - 6, self.favorites, sources,
+                                    note, loading)
+        view = box_h - 4
+        card["scroll"] = clamp(card.get("scroll", 0), 0, max(0, len(lines) - view))
+        card["view"] = view
+        self.draw_box(top, left, box_h, box_w,
+                      f"Title odds · {LEAGUE_SHORT.get(self.league, self.league.upper())}",
+                      "title")
+        self.draw_lines(lines, top + 1, left + 3, view, box_w - 6, card["scroll"])
+        self.draw_scrollbar(top + 1, left + box_w - 2, view, len(lines), card["scroll"])
+        hint = "j / k scroll · PgDn / PgUp page · any other key closes" \
+            if box_w - 6 >= 55 else "j / k scroll · any other key closes"
+        self.put(top + box_h - 2, left + 3, hint, self.palette("muted"))
+
+    def odds_card_key(self, key):
+        """j / k (the wheel), PgDn / PgUp, Home / End scroll the odds;
+        any other key closes them."""
+        card = self.course_card
+        page = max(1, card.get("view", 10) - 1)
+        steps = {ord("j"): 1, curses.KEY_DOWN: 1, ord("k"): -1, curses.KEY_UP: -1,
+                 curses.KEY_NPAGE: page, ord(" "): page, curses.KEY_PPAGE: -page,
+                 ord("J"): page, ord("K"): -page, curses.KEY_HOME: -10 ** 6,
+                 curses.KEY_END: 10 ** 6, ord("G"): 10 ** 6}
+        if key in steps:
+            card["scroll"] = max(0, card.get("scroll", 0) + steps[key])
+            return True
+        self.course_card = None
+        return True
 
     def winner_chip_for(self, team):
         """A playoff winner's bar in its alternate colour (winner_chip), the
@@ -72943,29 +73890,33 @@ class App:
         key = self.tab_name
         odds_width = 0
         self._bracket_logos = []
-        # 8.9.0: college football has the playoff bracket where the odds were
-        bracket = self.league == "cfb"
+        if self.league == "cfb":
+            # 8.9.0: college football has the playoff bracket where the odds
+            # were; 8.10.0: the whole tab, in one pane at every width - the
+            # bracket drawn out, the champion's stage, every FBS poll, the
+            # field (its title odds: o on the Betting tab)
+            self.palette.logo_begin(("playoffs", "cfb"))
+            lines = self.cfb_bracket_lines(width - 4)
+            self.draw_box(top, 0, height, width, f"{LEAGUES['cfb']['name']} playoffs",
+                          "accent")
+            self.scroll[key] = clamp(self.scroll[key], 0, max(0, len(lines) - (height - 2)))
+            self.draw_lines(lines, top + 1, 2, height - 2, width - 4, self.scroll[key])
+            self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
+            return
         if not is_olympic(self.league) and self.league not in NO_ODDS_LEAGUES and \
                 width >= (128 if self.league == "chky" else 149):
             # 8.7.0: college hockey's poll and field (or its bracket) need
             # less room, so its odds come beside them sooner - the whole
             # page on one screen at 174 columns
             odds_width = clamp(width * 40 // 100, 62, 84)
-            if bracket:
-                odds_width = clamp(width * 45 // 100, 78, 92)   # four rounds' columns
         left_width = width - odds_width
         if pro_soccer(self.league):
             self.palette.logo_begin(("playoffs", self.league))   # 8.4.0: the winners' bars
         lines, caption = self.playoff_lines(left_width - 4)
         if not odds_width:
-            if bracket:
-                # 8.9.0: the bracket first, the polls under it
-                lines = self.cfb_bracket_lines(width - 4) + \
-                    [blank(), rule(min(width - 4, 72)), blank()] + lines
-            else:
-                odds = self.championship_lines(width - 4)
-                if odds:
-                    lines = lines + [blank(), rule(min(width - 4, 72))] + odds
+            odds = self.championship_lines(width - 4)
+            if odds:
+                lines = lines + [blank(), rule(min(width - 4, 72))] + odds
             if pro_soccer(self.league):
                 # 8.4.0: the season's top scorers under the odds here too
                 boot = golden_boot_panel(self.soccer_leaders(), self.league,
@@ -72978,8 +73929,7 @@ class App:
             self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
             self.bracket_logo_columns(top + 1, 2, height - 2, self.scroll[key])
             return
-        odds = self.cfb_bracket_lines(odds_width - 4) if bracket else \
-            self.championship_lines(odds_width - 4)
+        odds = self.championship_lines(odds_width - 4)
         if pro_soccer(self.league):
             # 8.4.0: the season's top scorers under the odds
             boot = golden_boot_panel(self.soccer_leaders(), self.league, odds_width - 4)
@@ -72990,7 +73940,6 @@ class App:
         focus = self.split_focus(key, [len(lines), len(odds)], view)
         for index, (body, x, w, name) in enumerate(((lines, 0, left_width, caption),
                                                      (odds, left_width, odds_width,
-                                                      "Playoff bracket" if bracket else
                                                       "Championship odds"))):
             offset = clamp(self.scroll[(key, index)], 0, max(0, len(body) - view))
             dict.__setitem__(self.scroll, (key, index), offset)
@@ -76502,6 +77451,9 @@ class App:
         if self.popup:
             return [("j/k", "move"), ("enter", "pick"), ("/", "filter"), ("esc", "close")]
         if getattr(self, "course_card", None):
+            if "odds" in self.course_card:
+                # 8.10.0: college football's title odds over Betting
+                return [("j/k", "scroll"), ("PgDn/PgUp", "page"), ("esc", "close")]
             if "car" in self.course_card:
                 # 8.9.0: a racing car's pop-up, the same keys
                 what = "team" if str(self.course_card["car"]).startswith("team:") \
@@ -76691,6 +77643,8 @@ class App:
                                                      ("enter", "scout"), ("z", "game center")]
             if league in AN_LEAGUES:
                 hints += [("b", "book")]
+            if league == "cfb":
+                hints += [("o", "title odds")]          # 8.10.0
             hints += [("s", "order"), ("m", "picks only"), ("/", "find")]
             if grouped:
                 hints += [("c", "conference" if college else "division")]
@@ -80475,6 +81429,8 @@ class App:
         if key == curses.KEY_RESIZE:
             self.apply_background()
             return True
+        if "odds" in self.course_card:
+            return self.odds_card_key(key)          # 8.10.0: the title odds
         forward = (ord("]"), ord("j"), ord("l"), curses.KEY_DOWN, curses.KEY_RIGHT,
                    curses.KEY_NPAGE)
         back = (ord("["), ord("k"), ord("h"), curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE)
@@ -82759,16 +83715,11 @@ def run_oneshot(config, args):
             return 0
 
         if args.playoffs and league == "cfb":
-            # 8.9.0: the bracket (the committee's, or projected), then the polls
+            # 8.9.0: the bracket (the committee's, or projected), then the
+            # polls; 8.10.0: drawn out with the champion's stage, every FBS
+            # poll (the AP Top 25 first) and the field, as the tab has them
             show(cfp_pane_lines(oneshot_cfp(api, timeout), max(60, term_width - 2),
                                 favorites))
-            try:
-                picture = render_ranking_picture(fetch_first(api.rankings(league), timeout),
-                                                 league, width, favorites, field=0)
-            except Exception:  # noqa: BLE001 - the bracket alone, then
-                picture = []
-            if picture:
-                show([blank(), rule(min(width, 72)), blank()] + picture)
             return 0
         if args.playoffs:
             rounds, error = oneshot_playoffs(api, league, timeout, config)
