@@ -25528,7 +25528,8 @@ CFP_SHEET = ("cfp", "Fiesta", "Cotton", "Peach", "Rose", "Orange", "Sugar")
 CFP_CARD_ROWS = 5           # a game's box: its top edge, a team, the middle, a team, its foot
 CFP_LANE = 6                # rows from one first-round game to the next
 CFP_STAGE_ROWS = 12
-CFP_STAGE_MIN_COLS = 40     # narrower, the stage goes under the whole bracket
+CFP_STAGE_MIN_COLS = 40     # the stage in text beside the final from 40 columns
+CFP_STAGE_PICTURE_COLS = 30  # its picture from 30 (the owner's 174x47 has 34)
 CFP_WHITE, CFP_BLACK = (250, 250, 248), (12, 12, 14)
 CFP_GOLD_TOP, CFP_GOLD_FOOT = (250, 216, 112), (176, 128, 34)
 CFP_LETTERS = "@FFFFFF:0C0C0E~b"     # NATIONAL CHAMPION in text: white on black
@@ -25778,9 +25779,10 @@ def cfp_bracket_lines(rounds, games, width, favorites, art=None):
     names and days over four columns; a box for every game, filled or not,
     its bowl and day in its top edge and the bowl's small logo inside it
     where the terminal shows pictures; each winner's place wired to the box
-    it goes on to; and the champion's stage under the National Championship,
-    or under the whole bracket where that column is narrow. None where four
-    boxes will not fit across (bracket_layout draws it then)."""
+    it goes on to; and the champion's stage in the room under the National
+    Championship's box (its picture from CFP_STAGE_PICTURE_COLS of room, its
+    text from CFP_STAGE_MIN_COLS), else under the whole bracket. None where
+    four boxes will not fit across (bracket_layout draws it then)."""
     pictures = bool(art and art.pictures)
     shape = cfp_geometry(width, pictures)
     if shape is None or len(rounds) != 4:
@@ -25806,8 +25808,28 @@ def cfp_bracket_lines(rounds, games, width, favorites, art=None):
     tops["National Championship"] = [(semi_mid[0] + semi_mid[1]) // 2 - 2]
     bottom = tops["Quarterfinal"][-1] + CFP_CARD_ROWS
     stage_x = xs[3]
-    beside = width - stage_x >= CFP_STAGE_MIN_COLS
     stage_top = tops["National Championship"][0] + CFP_CARD_ROWS + 1
+    final = (by_name.get("National Championship") or [None])[0] or {}
+    champion = next((final[w]["team"] for w in ("top", "bottom")
+                     if final.get(w, {}).get("winner") and real_team(final[w].get("team"))),
+                    None)
+    site = final.get("site") or {}
+    day = " ".join((site.get("when") or "").split(" ")[:2])
+    note = " · ".join(p for p in (day, site.get("city") or "") if p)
+    # the stage in the room under the final's box: its picture from 30
+    # columns, its text (which needs more) from 40; else under the bracket
+    room = width - stage_x
+    stage = art.stage(champion, room, CFP_STAGE_ROWS) \
+        if pictures and room >= CFP_STAGE_PICTURE_COLS else None
+    beside = stage is not None or room >= CFP_STAGE_MIN_COLS
+    cols = room if beside else min(width, 64)
+    rows = CFP_STAGE_ROWS if beside else CFP_STAGE_ROWS - 2
+    if stage is None and pictures and not beside:
+        stage = art.stage(champion, cols, rows)
+    if stage is None:
+        stage = cfp_stage_text(champion, cols, rows, note)
+    elif not stage:
+        stage = [Line().add(" ", "normal") for _ in range(rows)]    # on its way: its room
     canvas = BracketCanvas(width, max(bottom, stage_top + CFP_STAGE_ROWS if beside else 0))
     heads = ("First Round", "Quarterfinals", "Semifinals", "National Championship")
     for index, name in enumerate(CFB_ROUNDS):
@@ -25851,20 +25873,6 @@ def cfp_bracket_lines(rounds, games, width, favorites, art=None):
                                                        r == end), "│"), "border")
             canvas.put(end, mid + 1, "─" * max(0, x1 - mid - 1), "border")
             canvas.cells[end][x1] = ("┤" if later == "Quarterfinal" else "┼", "border")
-    final = (by_name.get("National Championship") or [None])[0] or {}
-    champion = next((final[w]["team"] for w in ("top", "bottom")
-                     if final.get(w, {}).get("winner") and real_team(final[w].get("team"))),
-                    None)
-    site = final.get("site") or {}
-    day = " ".join((site.get("when") or "").split(" ")[:2])
-    note = " · ".join(p for p in (day, site.get("city") or "") if p)
-    cols = width - stage_x if beside else min(width, 64)
-    rows = CFP_STAGE_ROWS if beside else CFP_STAGE_ROWS - 2
-    stage = art.stage(champion, cols, rows) if pictures else None
-    if stage is None:
-        stage = cfp_stage_text(champion, cols, rows, note)
-    elif not stage:
-        stage = [Line().add(" ", "normal") for _ in range(rows)]    # on its way: its room
     if beside:
         out = canvas_lines_with(canvas, stage_top, stage_x, stage)
     else:
@@ -38005,10 +38013,11 @@ def info_cfp_bracket():
                             "placed the field)"),
         ("(8/9)", "the place the first round's winner fills, dotted until it does; a "
                   "dotted line alone, a later round's winner"),
-        ("the stage", "under the National Championship: the title game's logo, the "
-                      "place for the champion's logo (dashed until there is one), the "
-                      "trophy, and NATIONAL CHAMPION; drawn in text where the terminal "
-                      "shows no pictures"),
+        ("the stage", "in the room under the National Championship (under the "
+                      "whole bracket where that is too narrow): the title game's logo, "
+                      "the place for the champion's logo (dashed until there is one), "
+                      "the trophy, and NATIONAL CHAMPION; drawn in text where the "
+                      "terminal shows no pictures"),
         ("The polls", "every FBS poll, each its top 25: the AP Top 25, the AFCA "
                       "coaches' poll and the committee's rankings"),
         ("The field", "the twelve by seed: the record, the committee's rank (- not in "
