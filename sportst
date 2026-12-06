@@ -72863,7 +72863,8 @@ class App:
     def cfp_info(self):
         """The bracket pane's makings (cfp_picture): this season's field and
         games or, in the off-season, last season's finished bracket until the
-        new season has games. Kept while none of its sources has changed."""
+        new season has a field, a ranking or a poll (or games played). Each
+        season's is kept while none of its sources has changed."""
         year = self.season_year or Date.today().year
         teams_result = self.load_teams()
         standings = self.load_standings()
@@ -72876,32 +72877,33 @@ class App:
         loading = any(r.loading and not r.data
                       for r in (teams_result, standings, seeding, ranking, polls))
         seasons = [year] if self.bracket_is_old(year - 1) else [year, year - 1]
-        found = []
+        base = (id(teams_result.data), id(standings.data), id(seeding.data),
+                id(ranking.data), id(polls.data))
+        kept = getattr(self, "_cfp_kept", None)
+        if not isinstance(kept, dict):
+            kept = self._cfp_kept = {}
+        info = {}
         for season in seasons:
             games, games_loading, error = self.cfp_season_games(season)
-            found.append((season, games, games_loading, error))
-            if games or games_loading:
+            key = base + (id(games), games_loading, error)
+            if season in kept and kept[season][0] == key:
+                info = kept[season][1]
+            else:
+                teams = {t["id"]: t for t in parse_teams(teams_result.data)} \
+                    if teams_result.data else {}
+                conferences = team_conferences(standings.data) if standings.data else {}
+                current = standings_season(standings.data)[0] if standings.data else None
+                info = cfp_picture(season, games, core_ranking(seeding.data, teams),
+                                   core_ranking(ranking.data, teams), polls.data,
+                                   conferences, current)
+                info["error"] = error
+                kept[season] = (key, info)
+            loading = loading or games_loading
+            # the new season's playoff games are posted with no teams long
+            # before its field: last season's bracket until there is one
+            if info["mode"] or games_loading:
                 break
-        sources = (year, id(teams_result.data), id(standings.data), id(seeding.data),
-                   id(ranking.data), id(polls.data),
-                   tuple((s, id(g), w, e) for s, g, w, e in found))
-        kept = getattr(self, "_cfp_kept", None)
-        if kept and kept[0] == sources:
-            return dict(kept[1], loading=loading or any(w for _, _, w, _ in found))
-        teams = {t["id"]: t for t in parse_teams(teams_result.data)} \
-            if teams_result.data else {}
-        conferences = team_conferences(standings.data) if standings.data else {}
-        current = standings_season(standings.data)[0] if standings.data else None
-        info = {}
-        for season, games, games_loading, error in found:
-            info = cfp_picture(season, games, core_ranking(seeding.data, teams),
-                               core_ranking(ranking.data, teams), polls.data, conferences,
-                               current)
-            info["error"] = error
-            if info["mode"]:
-                break
-        self._cfp_kept = (sources, info)
-        return dict(info, loading=loading or any(w for _, _, w, _ in found))
+        return dict(info, loading=loading)
 
     def cfb_bracket_lines(self, width):
         """College football's playoff bracket, where the title odds were."""
