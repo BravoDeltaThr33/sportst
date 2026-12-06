@@ -2760,7 +2760,7 @@ class Fetcher:
                                                       "golfwiki", "golfmap"))
                 # 8.0.0: no poll published (college baseball and softball
                 # between seasons) is ESPN's 404, not a fault
-                if isinstance(key, tuple) and key and key[0] == "rankings" and \
+                if isinstance(key, tuple) and key and key[0] in ("rankings", "cfprank") and \
                         str(error or "").startswith("HTTP 404"):
                     quiet = True
                 if error and not quiet:
@@ -24897,6 +24897,611 @@ def render_ranking_picture(data, league, width, favorites, field=12):
     return flow_columns([b for b in blocks if b], width)
 
 
+# --------------------------------------------------------------------------
+# the College Football Playoff's bracket (8.9.0)
+# --------------------------------------------------------------------------
+#
+# College football's Playoffs tab has the bracket where the title odds were:
+# the committee's field and seeds once it has picked them, with each game's
+# date, bowl and score from ESPN's postseason scoreboard as they come; before
+# that, the field the committee's latest rankings would make under the
+# 2026-27 rules (the AP Top 25's until the committee's first rankings).
+
+CFP_RANKINGS = ("https://sports.core.api.espn.com/v2/sports/football/leagues/"
+                "college-football/rankings/{}")
+CFP_RANKING_ID, CFP_SEEDING_ID = "21", "22"     # ESPN's: the committee's top 25, its seeds
+CFP_TEAMS = 12
+# the first round top to bottom - the higher seed (at home), the lower, and
+# the seed on a bye its winner meets in the quarterfinals - and the seeds in
+# each half of the bracket (no reseeding)
+CFP_FIRST_ROUND = ((8, 9, 1), (5, 12, 4), (6, 11, 3), (7, 10, 2))
+CFP_HALVES = ((1, 8, 9, 4, 5, 12), (3, 6, 11, 2, 7, 10))
+CFP_POWER_FOUR = (("atlantic coast", "ACC"), ("big 12", "Big 12"), ("big ten", "Big Ten"),
+                  ("southeastern", "SEC"))
+NOTRE_DAME_ID = "87"
+CFP_ROUND_WORDS = (("first round", "First Round"), ("quarterfinal", "Quarterfinal"),
+                   ("semifinal", "Semifinal"), ("championship", "National Championship"))
+CFP_SHORT_ROUNDS = {"First Round": "First round", "Quarterfinal": "Quarterfinals",
+                    "Semifinal": "Semifinals", "National Championship": "Final"}
+
+
+def cfp_round(headline):
+    """The CFP round an ESPN game note names ('College Football Playoff
+    Quarterfinal at the Vrbo Fiesta Bowl'), or '' for any other bowl."""
+    low = (headline or "").lower()
+    if "playoff" not in low and "national championship" not in low:
+        return ""
+    for word, name in CFP_ROUND_WORDS:
+        if word in low:
+            return name
+    return ""
+
+
+def cfp_bowl(headline):
+    """The bowl a CFP game is played in, its sponsor's name left off: 'Vrbo
+    Fiesta Bowl' is the Fiesta, 'Goodyear Cotton Bowl Classic' the Cotton."""
+    found = re.findall(r"([A-Z][\w'.-]*) Bowl\b", headline or "")
+    return found[-1] if found else ""
+
+
+def cfp_games(events):
+    """ESPN's College Football Playoff games among a bowl season's, each with
+    its round: [(round, event)]."""
+    out = []
+    for event in events or []:
+        headline = next((clean(n) for n in event.get("notes") or [] if clean(n)), "")
+        name = cfp_round(headline)
+        if name:
+            out.append((name, dict(event, cfp_note=headline)))
+    return out
+
+
+def core_ranking(data, teams=None):
+    """A ranking from ESPN's core API (the committee's top 25, or its seeds)
+    as {'season', 'kind', 'name', 'week', 'date', 'rows': [{'rank', 'team',
+    'record'}]}, each team filled in from the league's teams ({id: team})."""
+    if not isinstance(data, dict) or not data.get("ranks"):
+        return {}
+    teams = teams or {}
+    season = dig(data, "season", "year")
+    if not isinstance(season, int):
+        found = re.search(r"/seasons/(\d{4})", str(data.get("$ref") or ""))
+        season = int(found.group(1)) if found else None
+    rows = []
+    for row in data.get("ranks") or []:
+        found = re.search(r"/teams/(\d+)", str(dig(row, "team", "$ref", default="") or ""))
+        rank = row.get("current")
+        if not found or not isinstance(rank, int) or rank < 1:
+            continue
+        team = dict(teams.get(found.group(1)) or {"id": found.group(1), "abbr": "",
+                                                  "name": "", "short": "", "location": ""})
+        rows.append({"rank": rank, "team": team,
+                     "record": clean(dig(row, "record", "summary", default="") or "")})
+    rows.sort(key=lambda row: row["rank"])
+    return {"season": season, "kind": clean(data.get("type") or ""),
+            "name": clean(data.get("shortName") or data.get("name") or ""),
+            "week": clean(dig(data, "occurrence", "displayValue", default="") or ""),
+            "date": str(data.get("date") or ""), "rows": rows}
+
+
+def site_poll(data, kind="ap"):
+    """A poll from ESPN's site rankings (the AP Top 25) as core_ranking's
+    shape, its ranked teams first, then those receiving votes (rank None)."""
+    poll = next((p for p in dig(data, "rankings", default=[]) or []
+                 if p.get("type") == kind and p.get("ranks")), None)
+    if not poll:
+        return {}
+    rows = []
+    for row in (poll.get("ranks") or []) + (poll.get("others") or []):
+        team = row.get("team") or {}
+        if not team.get("id"):
+            continue
+        rank = row.get("current")
+        record = clean(row.get("recordSummary") or "")
+        rows.append({"rank": rank if isinstance(rank, int) and rank > 0 else None,
+                     "team": {"id": str(team["id"]),
+                              "abbr": clean(team.get("abbreviation") or ""),
+                              "name": clean(team.get("displayName") or team.get("name") or ""),
+                              "short": clean(team.get("shortDisplayName") or ""),
+                              "location": clean(team.get("location") or ""),
+                              "color": clean(team.get("color") or "")},
+                     "record": "" if record == "0-0" else record})
+    season = dig(poll, "season", "year") or dig(data, "requestedSeason", "year")
+    return {"season": season if isinstance(season, int) else None, "kind": kind,
+            "name": clean(poll.get("shortName") or poll.get("name") or ""),
+            "week": clean(dig(poll, "occurrence", "displayValue", default="") or ""),
+            "date": str(poll.get("date") or ""),
+            "regular": dig(poll, "season", "type", "type") in (2, None), "rows": rows}
+
+
+def team_conferences(data):
+    """{team id: (its conference's name, its overall record)} from college
+    football's standings."""
+    out = {}
+    for team_id, (_, table, path) in standings_rows(data).items():
+        names = [p for p in path if p and p not in GROUP_ROOTS]
+        if names:
+            out[team_id] = (names[0], clean(stat_display(table, ["overall"]) or ""))
+    return out
+
+
+def cfp_conference(name):
+    """A conference's short name for the field's list ('SEC', 'Pac-12')."""
+    if not name:
+        return ""
+    if "independ" in name.lower():
+        return "Ind."
+    return GROUP_SHORT.get(name, short_group(name))
+
+
+def cfp_projection(rows, conferences, spare=()):
+    """The field the 2026-27 rules would make from a ranking's `rows` (rank
+    order): the highest-ranked team of each Power Four conference standing
+    in for its champion, the highest-ranked team of the other six FBS
+    conferences, Notre Dame when it is in the top twelve - these in on an
+    automatic bid - and the rest at large by rank; seeded straight by rank,
+    the top four on a bye. A team the ranking leaves out (an unranked Group
+    of Six team) comes from `spare` (the AP poll and its others receiving
+    votes) and is seeded below every ranked team.
+    Returns ([{'seed', 'rank', 'team', 'record', 'auto'}], [the next four out])."""
+    def conference(row):
+        return (conferences.get(str(row["team"].get("id"))) or ("", ""))[0]
+
+    def power(row):
+        low = conference(row).lower()
+        return next((short for word, short in CFP_POWER_FOUR if word in low), "")
+
+    def group_of_six(row):
+        name = conference(row)
+        return bool(name) and not power(row) and "independ" not in name.lower()
+
+    ranked = [dict(row, order=index) for index, row in enumerate(rows)
+              if str(row.get("team", {}).get("id") or "")]
+    seen = {str(row["team"]["id"]) for row in ranked}
+    extra = []
+    for row in spare:
+        team_id = str(row.get("team", {}).get("id") or "")
+        if team_id and team_id not in seen:
+            seen.add(team_id)
+            extra.append(dict(row, rank=None, order=len(ranked) + len(extra)))
+    autos = {}
+    for _, short in CFP_POWER_FOUR:
+        best = next((row for row in ranked + extra if power(row) == short), None)
+        if best:
+            autos.setdefault(str(best["team"]["id"]), best)
+    best = next((row for row in ranked + extra if group_of_six(row)), None)
+    if best:
+        autos.setdefault(str(best["team"]["id"]), best)
+    for row in ranked[:CFP_TEAMS]:
+        if str(row["team"]["id"]) == NOTRE_DAME_ID:
+            autos.setdefault(NOTRE_DAME_ID, row)
+    field = list(autos.values())
+    for row in ranked:
+        if len(field) >= CFP_TEAMS:
+            break
+        if str(row["team"]["id"]) not in autos:
+            field.append(row)
+    field.sort(key=lambda row: row["order"])
+    chosen = {str(row["team"]["id"]) for row in field}
+    out = []
+    for seed, row in enumerate(field[:CFP_TEAMS], 1):
+        # the standings' record is newer than the ranking's (Tuesday's)
+        record = (conferences.get(str(row["team"]["id"])) or ("", ""))[1] or \
+            row.get("record") or ""
+        out.append({"seed": seed, "rank": row.get("rank"), "team": row["team"],
+                    "record": record, "auto": str(row["team"]["id"]) in autos})
+    following = [row for row in ranked if str(row["team"]["id"]) not in chosen][:4]
+    return out, following
+
+
+def cfp_field_seeds(games, seeding=None, ranking=None):
+    """{seed: team} for the field the committee picked, or {} before it has:
+    its seedings (ESPN's), else the twelve teams in ESPN's first-round and
+    quarterfinal games in rank order (straight seeding: each game's own rank,
+    then the committee's) - kept only if the games pair as the bracket does."""
+    pairs = {frozenset((high, low)) for high, low, _ in CFP_FIRST_ROUND}
+
+    def fits(seeds):
+        if sorted(seeds) != list(range(1, CFP_TEAMS + 1)):
+            return False
+        seed_of = {str(team.get("id")): seed for seed, team in seeds.items()}
+        for name, event in games:
+            found = [seed_of.get(str(event[w].get("id"))) for w in ("home", "away")
+                     if real_team(event[w])]
+            if name == "First Round" and len(found) == 2 and \
+                    frozenset(found) not in pairs:
+                return False
+            if name == "Quarterfinal" and len(found) == 2 and \
+                    not any(s and s <= 4 for s in found):
+                return False
+        return True
+
+    if seeding and len(seeding.get("rows") or []) == CFP_TEAMS:
+        seeds = {row["rank"]: row["team"] for row in seeding["rows"]}
+        if fits(seeds):
+            return seeds
+    teams = {}
+    for name, event in games:
+        if name in ("First Round", "Quarterfinal"):
+            for which in ("home", "away"):
+                team = event[which]
+                if real_team(team) and team.get("id"):
+                    teams.setdefault(str(team["id"]), team)
+    committee = {str(row["team"].get("id")): row["rank"]
+                 for row in (ranking or {}).get("rows") or []}
+    if len(teams) == CFP_TEAMS - 4:
+        # the first round filled in before the quarterfinals: the byes are
+        # the highest-ranked of the rest
+        for row in (ranking or {}).get("rows") or []:
+            if len(teams) < CFP_TEAMS and str(row["team"].get("id")) not in teams:
+                teams[str(row["team"]["id"])] = row["team"]
+    if len(teams) != CFP_TEAMS:
+        return {}
+    # each game's rank (ESPN's: the seed, in 2025's games), the committee's
+    # for a team on a bye whose game has no teams yet; else the committee's
+    orders = (lambda team: (team.get("rank") or committee.get(str(team["id"]), 99),
+                            committee.get(str(team["id"]), 99)),
+              lambda team: (committee.get(str(team["id"]), 99), team.get("rank") or 99))
+    for order in orders:
+        listed = sorted(teams.values(), key=order)
+        seeds = dict(enumerate(listed, 1))
+        if fits(seeds):
+            return seeds
+    return {}
+
+
+def cfp_when(event):
+    """When a CFP game is: 'Dec 18 7 PM' in your time, the day alone while
+    its kickoff is still to be set."""
+    moment = parse_iso(event.get("date") or "")
+    if event.get("time_tba") or not moment:
+        day = parse_iso(str(event.get("date") or "")[:10] + "T12:00Z")
+        return strf(day, "%b %-d") if day else ""
+    local = moment.astimezone()
+    return strf(local, "%b %-d") + " " + strf(local, "%-I:%M %p").replace(":00", "")
+
+
+def cfp_status(event):
+    """The line under a CFP game in the bracket: its bowl and day (or its
+    day and kickoff) before it, the clock during it, the bowl after it."""
+    if not event:
+        return ""
+    bowl = cfp_bowl(event.get("cfp_note") or "")
+    if event.get("state") == "in":
+        return status_text(event)
+    if event.get("state") == "post":
+        return f"{bowl} Bowl" if bowl else "Final"
+    when = cfp_when(event)
+    day = " ".join(when.split(" ")[:2])
+    if bowl:
+        return f"{bowl}, {day}" if day else bowl
+    return when
+
+
+def cfp_rounds(seeds, games=()):
+    """The bracket from the twelve seeds ({seed: team}) for bracket_layout:
+    the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10, at the higher seed), the
+    quarterfinals (each winner against the seed on a bye), the semifinals
+    and the final, each series naming the ones that feed it so the wires
+    stand before anyone has won. Each of ESPN's CFP games ([(round, event)])
+    is found by the seeds in it, for its score, its winner and the line
+    under it; a place not decided yet is a placeholder."""
+    seed_of = {str(team.get("id")): seed for seed, team in seeds.items() if team.get("id")}
+    by_round = {}
+    for name, event in games or ():
+        by_round.setdefault(name, []).append(event)
+
+    def find(name, wanted):
+        for event in by_round.get(name, []):
+            if any(seed_of.get(str(event[w].get("id"))) in wanted for w in ("home", "away")):
+                return event
+        return None
+
+    def spot(team, seed, event):
+        score, won = None, False
+        for which in ("home", "away"):
+            if event and team.get("id") and str(event[which].get("id")) == str(team["id"]):
+                score = event[which].get("score")
+                won = bool(event[which].get("winner")) and event.get("state") == "post"
+        return side(team, seed, score, won)
+
+    def winner(entry):
+        return next(((entry[w]["team"], entry[w]["seed"]) for w in ("top", "bottom")
+                     if entry[w].get("winner")), None)
+
+    def place(text):
+        return side({"name": text})
+
+    first, quarters = [], []
+    for high, low, bye in CFP_FIRST_ROUND:
+        event = find("First Round", {high, low})
+        entry = series("First Round", "", spot(seeds[high], high, event),
+                       spot(seeds[low], low, event), cfp_status(event))
+        first.append(entry)
+        won = winner(entry)
+        event = find("Quarterfinal", {bye, high, low})
+        top = spot(won[0], won[1], event) if won else place(f"({high}/{low})")
+        quarter = series("Quarterfinal", "", top, spot(seeds[bye], bye, event),
+                         cfp_status(event))
+        quarter["from"] = (entry,)
+        quarters.append(quarter)
+    semis = []
+    for index, half in enumerate(CFP_HALVES):
+        fed = quarters[index * 2: index * 2 + 2]
+        event = find("Semifinal", set(half))
+        sides = []
+        for quarter in fed:
+            won = winner(quarter)
+            sides.append(spot(won[0], won[1], event) if won else place("TBD"))
+        semi = series("Semifinal", "", sides[0], sides[1], cfp_status(event))
+        semi["from"] = tuple(fed)
+        semis.append(semi)
+    event = next(iter(by_round.get("National Championship", [])), None)
+    sides = []
+    for semi in semis:
+        won = winner(semi)
+        sides.append(spot(won[0], won[1], event) if won else place("TBD"))
+    final = series("National Championship", "", sides[0], sides[1], cfp_status(event))
+    final["from"] = tuple(semis)
+    return [("First Round", first), ("Quarterfinal", quarters), ("Semifinal", semis),
+            ("National Championship", [final])]
+
+
+def cfp_picture(season, games, seeding=None, ranking=None, polls=None, conferences=None,
+                conference_season=None):
+    """What the bracket pane shows for a season: {'mode', 'rounds', 'field',
+    'next', 'source', 'season', 'games'}. mode is 'official' once the
+    committee has picked the field (its seeds, or ESPN's playoff games with
+    teams in them), 'projected' while a ranking of this season can stand in
+    (the committee's latest, else the AP Top 25), 'generic' when ESPN's games
+    do not fit the twelve-team bracket (drawn as they come), else ''."""
+    conferences = conferences or {}
+    if conference_season and conference_season != season:
+        # another season's standings: their conferences, not their records
+        conferences = {key: (name, "") for key, (name, _) in conferences.items()}
+    seeding = seeding if (seeding or {}).get("season") == season else {}
+    ranking = ranking if (ranking or {}).get("season") == season else {}
+    info = {"mode": "", "rounds": [], "field": [], "next": [], "source": {},
+            "season": season, "games": games, "conferences": conferences}
+    seeds = cfp_field_seeds(games, seeding, ranking)
+    if seeds:
+        committee = {str(row["team"].get("id")): row for row in (ranking or {}).get("rows")
+                     or []}
+        picked = parse_iso(str((seeding or {}).get("date") or ""))
+        ranked = parse_iso(str((ranking or {}).get("date") or ""))
+        if picked and ranked and ranked < picked:
+            # the committee's ranks beside its seeds only from the rankings
+            # it picked them by: Tuesday's would not match them
+            committee = {}
+        records = {}
+        for _, event in sorted(games, key=lambda g: str(g[1].get("date") or "")):
+            for which in ("home", "away"):
+                team = event[which]
+                if real_team(team) and team.get("record"):
+                    records.setdefault(str(team.get("id")), team["record"])
+        for row in (ranking or {}).get("rows") or []:
+            if row.get("record"):
+                records[str(row["team"].get("id"))] = row["record"]
+        for key, (_, record) in conferences.items():
+            if record and key in records:
+                records[key] = record       # this season's standings: the newest
+        for row in (seeding or {}).get("rows") or []:
+            if row.get("record"):
+                records[str(row["team"].get("id"))] = row["record"]
+        info["mode"], info["source"] = "official", (seeding or ranking or {})
+        info["rounds"] = cfp_rounds(seeds, games)
+        for seed, team in sorted(seeds.items()):
+            row = committee.get(str(team.get("id"))) or {}
+            info["field"].append({"seed": seed, "rank": row.get("rank"), "team": team,
+                                  "record": records.get(str(team.get("id")), ""),
+                                  "auto": False})
+        return info
+    plain = bracket_from_events([event for _, event in games], "cfb", CFB_ROUNDS)
+    if count_real_teams(plain) >= 2:
+        info["mode"], info["rounds"] = "generic", plain    # a format this does not know
+        return info
+    ap = site_poll(polls) if polls else {}
+    if ap and (ap.get("season") != season or not ap.get("regular")):
+        ap = {}
+    base = ranking if ranking.get("rows") else ap
+    if not base.get("rows"):
+        return info
+    rows = [row for row in base["rows"] if row.get("rank")]
+    spare = (ap.get("rows") or []) if base is not ap else \
+        [row for row in base["rows"] if not row.get("rank")]
+    field, following = cfp_projection(rows, conferences, spare)
+    if len(field) < CFP_TEAMS:
+        return info
+    info["mode"], info["source"] = "projected", base
+    info["field"], info["next"] = field, following
+    info["rounds"] = cfp_rounds({row["seed"]: row["team"] for row in field}, games)
+    return info
+
+
+def cfp_schedule_lines(games, width):
+    """Each round's days and sites, from ESPN's playoff games (teams or not):
+    the first round's days on campus, each bowl on its day, the final's
+    stadium and city."""
+    rounds = {}
+    for name, event in games or ():
+        rounds.setdefault(name, []).append(event)
+    lines = []
+    for name in CFB_ROUNDS:
+        events = sorted(rounds.get(name) or [], key=lambda e: str(e.get("date") or ""))
+        if not events:
+            continue
+        days = []
+        for event in events:
+            when = cfp_when(event)
+            day = " ".join(when.split(" ")[:2])
+            bowl = cfp_bowl(event.get("cfp_note") or "")
+            found = next((d for d in days if d[0] == day), None)
+            if not found:
+                found = (day, [])
+                days.append(found)
+            if bowl and bowl not in found[1]:
+                found[1].append(bowl)
+        if name == "First Round":
+            # 'Dec 18, 19': a month named once
+            shown, month = [], ""
+            for day, _ in days:
+                head, _, tail = day.partition(" ")
+                shown.append(tail if head == month and tail else day)
+                month = head
+            text = ", ".join(shown) + " · at the higher seed"
+        elif name == "National Championship":
+            venue = events[0].get("venue") or ""
+            city = events[0].get("venue_city") or ""
+            text = days[0][0] + (" · " + venue if venue else "") + \
+                (", " + city if city and city not in venue else "")
+        else:
+            text = " · ".join((", ".join(bowls) + " " if bowls else "") + day
+                              for day, bowls in days)
+        head = f" {CFP_SHORT_ROUNDS[name]:<14}"
+        for index, chunk in enumerate(wrap_spans(text, max(10, width - len(head)))):
+            line = Line().add(head, "header") if index == 0 else \
+                Line().add(" " * len(head), "normal")
+            lines.append(line.extend_spans(chunk))
+    if lines:
+        lines.insert(0, heading("Schedule"))
+    return lines
+
+
+def cfp_field_lines(info, width, favorites):
+    """The twelve as a list under the bracket: seed, school, record, the
+    committee's rank and the conference (* in on an automatic bid in a
+    projection), then the next four out."""
+    field = info.get("field") or []
+    if not field:
+        return []
+    projected = info.get("mode") == "projected"
+    conferences = info.get("conferences") or {}
+    name_w = clamp(width - 30, 12, 22)
+    # the committee's rank, while its rankings are of this season's
+    ranked = any(row.get("rank") for row in field)
+    lines = [heading("The field"),
+             Line().add(f" {'seed':<5}{'school':<{name_w + 2}}{'record':<8}"
+                        + (f"{'rank':>4}  " if ranked else "") + "conf", "header")]
+    for row in field:
+        team = row["team"]
+        star = fav_rank(favorites, "cfb", team) >= 0
+        conference = cfp_conference((conferences.get(str(team.get("id"))) or ("", ""))[0])
+        line = Line().add(f" {row['seed']:>3}  ", "accent")
+        line.add("★" if star else " ", "star" if star else "normal")
+        name = standings_name("cfb", team) if (team.get("location") or team.get("short")
+                                               or team.get("name")) else team.get("abbr", "?")
+        line.add(f"{name[:name_w]:<{name_w + 1}}", THEME.style("cfb", team, bold=row["seed"]
+                                                               <= 4))
+        line.add(f"{row.get('record') or '':<8}", "normal")
+        if ranked:
+            line.add(f"{row['rank'] if row.get('rank') else '-':>4}  ", "muted")
+        line.add(conference + ("*" if projected and row.get("auto") else ""), "dim")
+        lines.append(fit_line(line, width))
+    if projected:
+        lines.extend(wrap_spans("* in on an automatic bid: each Power Four conference's "
+                                "highest-ranked team (for its champion), the highest-"
+                                "ranked team of the other six, Notre Dame in the top 12. "
+                                "Seeds 1 to 4 have a bye.", width, "muted"))
+        following = info.get("next") or []
+        if following:
+            text = "Next in line: " + ", ".join(
+                f"{standings_name('cfb', row['team'])} ({row['rank']})"
+                for row in following if row.get("rank"))
+            lines.extend(wrap_spans(text, width, "dim"))
+    return lines
+
+
+def cfp_due(games, now=None):
+    """Is one of the playoff games on, or about to begin (postseason_due)?"""
+    return postseason_due({"events": [event.get("raw") or {} for _, event in games or ()]},
+                          now)
+
+
+def cfp_pane_lines(info, width, favorites):
+    """College football's bracket pane (8.9.0), where the championship odds
+    were: what the bracket is drawn from, the champion once there is one,
+    the bracket, the field and the schedule."""
+    season = info.get("season")
+    title = "College Football Playoff"
+    if isinstance(season, int):
+        title += f" · {season}-{(season + 1) % 100:02d}"
+    lines = [Line().add(title, "title")]
+    mode, source = info.get("mode"), info.get("source") or {}
+    stamp = parse_iso(source.get("date") or "")
+    when = strf(stamp.astimezone(), "%b %-d") if stamp else ""
+    week = (source.get("week") or "").lower()
+    week = "final" if "final" in week else week
+    note = ""
+    if mode == "official":
+        note = "The committee's field and seeds" + (
+            f", picked {when}" if when and source.get("kind") == "tournament" else "") + \
+            ". Each game's day, bowl and score as ESPN has them."
+    elif mode == "projected" and source.get("kind") == "cfp":
+        note = (f"Projected from the committee's {week} rankings"
+                + (f" ({when})" if when else "") + ", by its rules, until it picks the "
+                "field.")
+    elif mode == "projected":
+        note = ("Projected from the AP Top 25" + (f" ({week})" if week else "") +
+                " by the committee's rules, until the committee's own rankings come out.")
+    elif mode == "generic":
+        note = "ESPN's playoff games as they stand."
+    if note:
+        lines.extend(wrap_spans(note, width, "muted"))
+    lines.append(blank())
+    if not info.get("rounds"):
+        if info.get("loading"):
+            lines.append(Line().add("Loading the bracket…", "dim"))
+        elif info.get("error"):
+            lines.extend(wrap_spans(f"The bracket did not load: {info['error']}", width,
+                                    "err"))
+        else:
+            lines.extend(wrap_spans(
+                "No playoff field yet. The bracket is projected from the committee's "
+                "rankings once they come out in November (from the AP Top 25 before "
+                "them), then drawn from the field it picks.", width, "dim"))
+        return lines
+    champion = champion_line(info["rounds"], "cfb")
+    if champion:
+        lines += [champion, blank()]
+    lines += bracket_layout(info["rounds"], width, "cfb", favorites)
+    field = cfp_field_lines(info, width, favorites)
+    if field:
+        lines += [blank()] + field
+    schedule = cfp_schedule_lines(info.get("games"), width)
+    if schedule:
+        lines += [blank()] + schedule
+    return lines
+
+
+def oneshot_cfp(api, timeout):
+    """The bracket pane's makings for the command line (cfp_picture): this
+    season's, or last season's finished bracket until the new one has games."""
+    def get(source):
+        try:
+            return fetch_first(source, timeout) if isinstance(source, tuple) \
+                else http_json(source, timeout)
+        except Exception:  # noqa: BLE001 - a missing part leaves its piece out
+            return None
+
+    teams_data = get(api.teams("cfb"))
+    teams = {t["id"]: t for t in parse_teams(teams_data)} if teams_data else {}
+    standings = get(api.standings("cfb"))
+    seeding = core_ranking(get(CFP_RANKINGS.format(CFP_SEEDING_ID)), teams)
+    ranking = core_ranking(get(CFP_RANKINGS.format(CFP_RANKING_ID)), teams)
+    polls = get(api.rankings("cfb"))
+    conferences = team_conferences(standings) if standings else {}
+    current, played = standings_season(standings) if standings else (None, 0)
+    year = Date.today().year
+    info = {}
+    for season in (year, year - 1):
+        data = get(api.scoreboard("cfb", week=1, seasontype=3, year=season, groups="80"))
+        games = cfp_games(parse_scoreboard(data)) if data else []
+        info = cfp_picture(season, games, seeding, ranking, polls, conferences, current)
+        if info["mode"] or (current and played and current > season - 1):
+            break
+    return info
+
+
 # how many make the postseason from each group, and where the cut lines go
 # (the NBA's 7 to 10 play in for the last two spots)
 PICTURE_CUTS = {"nfl": [(7, "")], "nhl": [(8, "")], "mlb": [(6, "")],
@@ -32896,6 +33501,21 @@ def info_title_race(league):
 
 
 def info_playoffs(league):
+    if league == "cfb":
+        # 8.9.0: the polls, and the bracket where the odds were (info_cfp_bracket)
+        return [("This screen", [
+            _p("College football's playoffs: the polls, and beside them (above them on "
+               "a screen under 149 columns) the College Football Playoff's bracket, "
+               "where the championship odds were. Each pane scrolls on its own."),
+        ]), ("The polls", [
+            _p("The Playoff Committee's (the AP's until it is out), the AP Top 25 and "
+               "the coaches' poll, each a single column of 25 side by side, as many as "
+               "fit. No line across them: the committee's rules can take a team from "
+               "below the top twelve, so the field is in the bracket."),
+            ("1 ▲2", "the rank and how far it moved since the last poll (▼ down, new: "
+                     "unranked last time)"),
+            ("8-1", "the record; ★ one of your teams"),
+        ])]
     sections = _info_playoffs(league)
     if league == "chky":
         return [("Before the postseason", [
@@ -33666,6 +34286,8 @@ def screen_info_sections(app):
     if tab in ("Playoffs", "Medal Round"):
         if is_olympic(league) or league in NO_ODDS_LEAGUES:
             return info_playoffs(league)
+        if league == "cfb":
+            return info_playoffs(league) + [info_cfp_bracket()]     # 8.9.0: no odds
         return info_playoffs(league) + [info_championship(league)]
     if tab == "Betting":
         return info_betting(league)
@@ -34959,6 +35581,10 @@ HELP_TEXT = [
     ("", ""),
     ("Standings (college)", ""),
     ("h / l", "the previous / next conference in the list (j / k walk every team)"),
+    ("Playoffs (college football)", "the College Football Playoff's bracket beside the "
+                                    "polls, where the title odds were: the committee's "
+                                    "field and seeds once picked, projected from its "
+                                    "rankings before (8.9.0)"),
     ("Playoffs (college hockey)", "the championship odds beside the poll and the field "
                                   "from 128 columns: the whole page on one screen at 174 "
                                   "(8.7.0)"),
@@ -36567,6 +37193,37 @@ def render_championship(board, league, width, favorites, sources, note="", loadi
                                  c0 + bar_width, count)
         lines[first:first + count] = underlay_lines(lines[first:first + count], number)
     return lines
+
+
+def info_cfp_bracket():
+    """College football's playoff bracket pane (8.9.0), where the odds were."""
+    return ("The playoff bracket", [
+        _p("The College Football Playoff: twelve teams, the four highest-ranked on a "
+           "bye; 5 v 12, 8 v 9, 6 v 11 and 7 v 10 in the first round at the higher "
+           "seed, the winners against 4, 1, 3 and 2 in the quarterfinals, and the "
+           "bracket fixed from there (no reseeding)."),
+        ("committee's", "once the committee has picked the field: its seeds, and each "
+                        "game's day, kickoff (in your time), bowl and score from ESPN "
+                        "as they come"),
+        ("Projected", "before that, the field the committee's latest rankings would "
+                      "make by its 2026-27 rules: the highest-ranked team of the ACC, "
+                      "Big Ten, Big 12 and SEC (standing in for its champion), the "
+                      "highest-ranked of the other six FBS conferences and Notre Dame "
+                      "in the top 12 are in, then the rest by rank, seeded straight by "
+                      "rank. Before the committee's first rankings in November the AP "
+                      "Top 25 stands in"),
+        ("(8/9)", "the place the first round's winner fills; TBD a place still to be "
+                  "decided"),
+        ("Fiesta, Dec 30", "under a game: its bowl and day (or its day and kickoff), "
+                           "the clock while it is on, the bowl once it is over"),
+        ("The field", "the twelve by seed: the record, the committee's rank (- not in "
+                      "its top 25; left out where its rankings are older than the field or "
+                      "of another season) and the conference; * in on an automatic bid (in "
+                      "a projection); Next in line, the four after them"),
+        ("Schedule", "each round's days and bowls, and where the final is played"),
+        ("♛", "the national champion, once the final is decided"),
+        ("★", "one of your favourite teams"),
+    ])
 
 
 def info_championship(league):
@@ -64046,7 +64703,8 @@ DATA_SOURCES = [
      "for the shot map, each player's minutes, chances made, tackles and saves for "
      "the top performers (NWSL and Premier League matches too, 8.3.0); each "
      "action's spot and minute, for the Plays tab's momentum, xG race and average "
-     "positions (8.8.0)",
+     "positions (8.8.0); the College Football Playoff committee's rankings and its "
+     "seeds, for college football's bracket (8.9.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "mls", "nwsl", "epl"}),
     ("cdn.espn.com", "ESPN CDN", "standings fallback",
@@ -71969,7 +72627,9 @@ class App:
         """(lines, caption) for the bracket, or the playoff picture before
         there is one."""
         meta = LEAGUES[self.league]
-        rounds, loading, error = self.load_playoffs()
+        # 8.9.0: college football's bracket has a pane of its own (cfb_bracket_lines)
+        rounds, loading, error = ([], False, None) if self.league == "cfb" else \
+            self.load_playoffs()
         caption = (f"{meta['label']} · medal round" if is_olympic(self.league)
                    else f"{meta['name']} playoffs")
         if self.league in TABLE_LEAGUES:
@@ -72021,8 +72681,11 @@ class App:
         elif self.league == "milb":
             lines.extend(wrap_spans(MILB_PLAYOFF_NOTE, inner_width, "dim"))
         else:
-            lines.append(Line().add("No postseason games yet. Here is the playoff "
-                                    "picture as it stands.", "dim"))
+            lines.append(Line().add(
+                "The polls as they stand. The bracket has the playoff field."
+                if self.league == "cfb" else
+                "No postseason games yet. Here is the playoff picture as it stands.",
+                "dim"))
             lines.append(blank())
             picture = []
             if self.league in RANKED_LEAGUES - UNPOLLED_LEAGUES:
@@ -72030,10 +72693,11 @@ class App:
                 poll = self.fetcher.get(("rankings", self.league), url, ttl=1800,
                                         fallbacks=spare)
                 # 8.0.0: no rule across college hockey's poll, whose
-                # field the NPI picks (below)
+                # field the NPI picks (below); 8.9.0: nor college football's,
+                # whose field (not always the top twelve) is in its bracket
                 picture = render_ranking_picture(
                     poll.data, self.league, inner_width, self.favorites,
-                    field=0 if self.league == "chky" else 12) if poll.data else []
+                    field=0 if self.league in ("chky", "cfb") else 12) if poll.data else []
             if picture:
                 lines.extend(picture)
                 if self.league == "chky":
@@ -72171,6 +72835,78 @@ class App:
                     "a minute or two.")
         return board, sources, loading, note
 
+    # -- college football's playoff bracket (8.9.0) -------------------------
+
+    def cfp_season_games(self, season):
+        """ESPN's College Football Playoff games of a season ([(round, event)],
+        loading, error), from the FBS bowl season's scoreboard; asked again as
+        often as a live day while a playoff game is on or about to start. The
+        games are kept with the payload they came from, so they are read once."""
+        url, spare = self.api.scoreboard("cfb", week=1, seasontype=3, year=season,
+                                         groups="80")
+        key = ("cfppost", season)
+        held = getattr(self, "_cfp_games", {})
+        kept = self.fetcher.cache.get(key)
+        before = held.get(season)
+        games = before[1] if before and kept is not None and before[0] is kept.data else []
+        ttl = clamp(self.interval // 2, 10, 60) if cfp_due(games) else 900
+        result = self.fetcher.get(key, url, ttl=ttl, fallbacks=spare)
+        before = held.get(season)
+        if before and before[0] is result.data:
+            games = before[1]
+        else:
+            games = cfp_games(parse_scoreboard(result.data)) if result.data else []
+            held[season] = (result.data, games)
+            self._cfp_games = held
+        return games, result.loading and not result.data, result.error
+
+    def cfp_info(self):
+        """The bracket pane's makings (cfp_picture): this season's field and
+        games or, in the off-season, last season's finished bracket until the
+        new season has games. Kept while none of its sources has changed."""
+        year = self.season_year or Date.today().year
+        teams_result = self.load_teams()
+        standings = self.load_standings()
+        seeding = self.fetcher.get(("cfprank", CFP_SEEDING_ID),
+                                   CFP_RANKINGS.format(CFP_SEEDING_ID), ttl=1800)
+        ranking = self.fetcher.get(("cfprank", CFP_RANKING_ID),
+                                   CFP_RANKINGS.format(CFP_RANKING_ID), ttl=1800)
+        url, spare = self.api.rankings("cfb")
+        polls = self.fetcher.get(("rankings", "cfb"), url, ttl=1800, fallbacks=spare)
+        loading = any(r.loading and not r.data
+                      for r in (teams_result, standings, seeding, ranking, polls))
+        seasons = [year] if self.bracket_is_old(year - 1) else [year, year - 1]
+        found = []
+        for season in seasons:
+            games, games_loading, error = self.cfp_season_games(season)
+            found.append((season, games, games_loading, error))
+            if games or games_loading:
+                break
+        sources = (year, id(teams_result.data), id(standings.data), id(seeding.data),
+                   id(ranking.data), id(polls.data),
+                   tuple((s, id(g), w, e) for s, g, w, e in found))
+        kept = getattr(self, "_cfp_kept", None)
+        if kept and kept[0] == sources:
+            return dict(kept[1], loading=loading or any(w for _, _, w, _ in found))
+        teams = {t["id"]: t for t in parse_teams(teams_result.data)} \
+            if teams_result.data else {}
+        conferences = team_conferences(standings.data) if standings.data else {}
+        current = standings_season(standings.data)[0] if standings.data else None
+        info = {}
+        for season, games, games_loading, error in found:
+            info = cfp_picture(season, games, core_ranking(seeding.data, teams),
+                               core_ranking(ranking.data, teams), polls.data, conferences,
+                               current)
+            info["error"] = error
+            if info["mode"]:
+                break
+        self._cfp_kept = (sources, info)
+        return dict(info, loading=loading or any(w for _, _, w, _ in found))
+
+    def cfb_bracket_lines(self, width):
+        """College football's playoff bracket, where the title odds were."""
+        return cfp_pane_lines(self.cfp_info(), width, self.favorites)
+
     def winner_chip_for(self, team):
         """A playoff winner's bar in its alternate colour (winner_chip), the
         colour from the league's team list when the game left it out."""
@@ -72205,20 +72941,29 @@ class App:
         key = self.tab_name
         odds_width = 0
         self._bracket_logos = []
+        # 8.9.0: college football has the playoff bracket where the odds were
+        bracket = self.league == "cfb"
         if not is_olympic(self.league) and self.league not in NO_ODDS_LEAGUES and \
                 width >= (128 if self.league == "chky" else 149):
             # 8.7.0: college hockey's poll and field (or its bracket) need
             # less room, so its odds come beside them sooner - the whole
             # page on one screen at 174 columns
             odds_width = clamp(width * 40 // 100, 62, 84)
+            if bracket:
+                odds_width = clamp(width * 45 // 100, 78, 92)   # four rounds' columns
         left_width = width - odds_width
         if pro_soccer(self.league):
             self.palette.logo_begin(("playoffs", self.league))   # 8.4.0: the winners' bars
         lines, caption = self.playoff_lines(left_width - 4)
         if not odds_width:
-            odds = self.championship_lines(width - 4)
-            if odds:
-                lines = lines + [blank(), rule(min(width - 4, 72))] + odds
+            if bracket:
+                # 8.9.0: the bracket first, the polls under it
+                lines = self.cfb_bracket_lines(width - 4) + \
+                    [blank(), rule(min(width - 4, 72)), blank()] + lines
+            else:
+                odds = self.championship_lines(width - 4)
+                if odds:
+                    lines = lines + [blank(), rule(min(width - 4, 72))] + odds
             if pro_soccer(self.league):
                 # 8.4.0: the season's top scorers under the odds here too
                 boot = golden_boot_panel(self.soccer_leaders(), self.league,
@@ -72231,7 +72976,8 @@ class App:
             self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
             self.bracket_logo_columns(top + 1, 2, height - 2, self.scroll[key])
             return
-        odds = self.championship_lines(odds_width - 4)
+        odds = self.cfb_bracket_lines(odds_width - 4) if bracket else \
+            self.championship_lines(odds_width - 4)
         if pro_soccer(self.league):
             # 8.4.0: the season's top scorers under the odds
             boot = golden_boot_panel(self.soccer_leaders(), self.league, odds_width - 4)
@@ -72242,6 +72988,7 @@ class App:
         focus = self.split_focus(key, [len(lines), len(odds)], view)
         for index, (body, x, w, name) in enumerate(((lines, 0, left_width, caption),
                                                      (odds, left_width, odds_width,
+                                                      "Playoff bracket" if bracket else
                                                       "Championship odds"))):
             offset = clamp(self.scroll[(key, index)], 0, max(0, len(body) - view))
             dict.__setitem__(self.scroll, (key, index), offset)
@@ -82009,6 +82756,18 @@ def run_oneshot(config, args):
                 show([blank()])
             return 0
 
+        if args.playoffs and league == "cfb":
+            # 8.9.0: the bracket (the committee's, or projected), then the polls
+            show(cfp_pane_lines(oneshot_cfp(api, timeout), max(60, term_width - 2),
+                                favorites))
+            try:
+                picture = render_ranking_picture(fetch_first(api.rankings(league), timeout),
+                                                 league, width, favorites, field=0)
+            except Exception:  # noqa: BLE001 - the bracket alone, then
+                picture = []
+            if picture:
+                show([blank(), rule(min(width, 72)), blank()] + picture)
+            return 0
         if args.playoffs:
             rounds, error = oneshot_playoffs(api, league, timeout, config)
             if not rounds:
