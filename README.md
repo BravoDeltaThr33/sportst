@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.10.0
+sportst --version               # sportst 8.11.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.10.0
+py sportst --version            # sportst 8.11.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.9.0 to 8.10.0)
+### Upgrading from an earlier version (for example 8.10.0 to 8.11.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.10.0
+sportst --version               # sportst 8.11.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.10.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.11.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -457,7 +457,7 @@ Nations show as their IOC code in their own colour (USA, CAN, NOR); medal places
 
 ## 6. The screens
 
-The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings; the Premier League has its Title Race where the others have Playoffs, and F1, NASCAR, golf and tennis have tabs of their own (below). Section 16 has every key, and I on any screen explains it.
+The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings; college football and men's and women's college basketball add # Rankings after Betting, the Premier League has its Title Race where the others have Playoffs, and F1, NASCAR, golf and tennis have tabs of their own (below). Section 16 has every key, and I on any screen explains it.
 
 ### The Clubhouse layout
 
@@ -491,7 +491,7 @@ The home team on the left and the away team on the right, scrolling together: ba
 
 **A player's card** (NHL, AHL, men's college hockey, NBA, WNBA, men's and women's college basketball, NFL, college football, MLB, MLS, the NWSL and the Premier League). j / k pick a player and his card opens along the bottom: his photo (a picture in Kitty, Ghostty or WezTerm, blocks with Team logos set to drawn, otherwise his number on a badge); who he is (number, position, height, weight, age, shoots or bats and throws, birthplace, draft, season); his line in this game; his season with his league rank where he is in the top 25; his last ten as bars (a soccer player's goals, a keeper's saves); and, with the room, his games this season. Basketball adds **his night** (points by period, every basket and assist) and, on the bigger card (enter), **his shots** on a half court. Football's card opens from any of his rows and lists his other tables in short (rush 9-25 is nine carries for 25 yards). W opens his page on ESPN, theahl.com or College Hockey News and esc lets go. Profiles come from ESPN's player pages (HockeyTech's for the AHL; for college hockey, the team's roster and the player's career page at College Hockey News) and are kept for six hours. An MLS player's photo is MLS's own (its site has one of nearly every player, ESPN of fewer than half), a college hockey player's the one on his team's roster at College Hockey News. An MLS box score adds each player's minutes (MIN) and expected goals (xG); a college hockey one each skater's time on ice (TOI), once College Hockey News has the final box.
 
-With nobody picked, the room under the tables shows hockey's **three stars** or the **top performers**, each in his photo. The NHL and the AHL name their own three stars; no free source names college hockey's, so sportst picks them, the game's top three by game score (below). Basketball ranks its top performers by John Hollinger's **game score**: points + 0.4 × field goals made − 0.7 × field goals tried − 0.4 × free throws missed + 0.7 × offensive rebounds + 0.3 × defensive rebounds + steals + 0.7 × assists + 0.7 × blocks − 0.4 × fouls − turnovers (10 is a solid night, 20 a great one). College hockey's stars are ranked by Dom Luszczyszyn's **game score**, as far as a college box score goes: 0.75 a goal, 0.7 a first assist, 0.55 a second, 0.075 a shot on goal, 0.05 a blocked shot, 0.15 × plus-minus, 0.01 a faceoff won less 0.01 one lost, −0.15 a penalty taken; a goalie 0.1 a save, −0.75 a goal against (1 is a good night, 2 a big one). Football, baseball and MLS rank them by **fantasy points**, on a screen 36 rows or taller:
+With nobody picked, the room under the tables shows hockey's **three stars** or the **top performers**, each in his photo. A hockey game has its top performers while it is on, its top three so far by game score (below), and its three stars once it is over: the NHL and the AHL name their own; no free source names college hockey's, so sportst picks them, the game's top three by game score. Basketball ranks its top performers by John Hollinger's **game score**: points + 0.4 × field goals made − 0.7 × field goals tried − 0.4 × free throws missed + 0.7 × offensive rebounds + 0.3 × defensive rebounds + steals + 0.7 × assists + 0.7 × blocks − 0.4 × fouls − turnovers (10 is a solid night, 20 a great one). Hockey's top performers and college hockey's stars are ranked by Dom Luszczyszyn's **game score**, as far as a box score goes: 0.75 a goal, 0.7 a first assist, 0.55 a second, 0.075 a shot on goal, 0.05 a blocked shot, 0.15 × plus-minus, 0.01 a faceoff won less 0.01 one lost, −0.15 a penalty taken; a goalie 0.1 a save, −0.75 a goal against (1 is a good night, 2 a big one). Football, baseball and MLS rank them by **fantasy points**, on a screen 36 rows or taller:
 
 - **football,** half-point PPR: 1 a 25 passing yards, 4 a passing touchdown, -2 an interception; 1 a 10 rushing or receiving yards, 0.5 a catch, 6 a touchdown, -2 a fumble lost; on defence 1 a solo tackle, 0.5 an assisted one, 2 a sack, 1 a tackle for loss or pass defended, 3 an interception, 6 a touchdown; 3 a field goal, 1 an extra point (20 is a big game, 30 a great one).
 - **baseball:** a hitter 3 a single, 10 a home run, 2 an RBI, a run or a walk (doubles and triples count as singles, since the box score has none by player); a pitcher 0.75 an out, 2 a strikeout, 4 a win, -2 an earned run, -0.6 a hit or walk (10 is a good night at the plate, 20 a fine start).
@@ -515,10 +515,10 @@ The game's comparison card in titled boxes packed to fit: at 190x48 all of it; o
 
 A line for the score, status, venue, crowd and weather, then two panes of titled boxes:
 
-- **Football:** the game's flow (the margin as columns), every score, win probability, every drive, the **biggest swings** (the plays that moved win probability most) and the officials. j / k pick a score and **its drive** fills the bottom, play by play on the field with the down, distance and result.
+- **Football:** the game's flow (the margin as columns), every score, every drive, the **biggest swings** (the plays that moved win probability most) and the officials; the win probability chart is on Game Stats. j / k pick a score and **its drive** fills the bottom, play by play on the field with the down, distance and result.
 - **Hockey:** the goals with strength and assists, the three stars, shots by period, penalties and officials; the **shot map** (every shot on goal on the rink) beside the **game flow** (each team's running count of shot attempts, the goals marked; shots on goal in the AHL). j / k pick a goal for its card: where it came from on the rink, when, what it did to the score, the scorer (with his photo and his goals this season), the assists, the shot's type, distance and strength, and the goalie it beat. College hockey has the shot map once College Hockey News has the final box (no game flow: its chart has no times), in a box of its own under the left pane's lists, the rink as wide as the pane, and rings a goal on the rink where it was its team's only one in the period.
 - **Baseball:** the pitch-by-pitch screen (section 10), the scoring plays, the biggest swings and win probability.
-- **Basketball:** the shot chart (section 11), the game's flow and its biggest runs; s shows the scoring plays.
+- **Basketball:** the shot chart (section 11), the game's flow and its biggest runs, and in the NBA and WNBA win probability; s shows the scoring plays. College basketball has **who scored when** in win probability's place (its chart is on Game Stats): the game cut into stretches across the page (four minutes of a men's half, five of a women's quarter, an overtime in one), each side's points in each, bright where it won the stretch and dim where it lost it, its top five scorers under it with their points in each stretch, and the stretches still to play left open while the game is on. Under it, each side's **longest drought**: the longest it went without a field goal, from when to when, marked live while it is still going.
 - **Soccer:** the match events in order, goals with the assist and the score after it, cards and substitutions, each at its minute (90'+5' in stoppage time); then three pictures of the match, from ESPN's play by play, that no other screen has. **Momentum:** who was pressing, minute by minute: a column a minute, up in the home side's colours and down in the visitor's, from the shots (weighed by their expected goals), the corners won and the passes, crosses and runs into the other side's last third, with each goal and red card at its minute and each side's share of the passes into the last third. **xG race:** each side's expected goals adding up shot by shot, each goal a ball on its line, the totals at the end. **Average positions:** where each starter was on the ball, on average, on the pitch: the two teams' shapes, each side's formation and starters beside it with how often each was on the ball and who went off. Win probability is on Game Stats and in the Game Center.
 
 In Kitty and Ghostty the rink, court, diamond, strike zone, game flow, win probability and soccer's charts are pictures (section 14).
@@ -557,7 +557,7 @@ Divisions flow into as many columns as fit (the whole NFL at 190 columns); c sho
 - **NBA, NFL and MLB:** Hot and cold; **Win pace** (each team's win % with the record it is on pace for); and **Offence and defence**, every team placed by the points it scores and allows against the league average.
 - **MLS, the NWSL and the Premier League:** on a wide screen the table stays on the left and the club picked in it fills the right with its team page: the band with its record and form, the season as a chart (in Kitty and Ghostty a column a game, outlined and lit, across the panel's width), the next game, splits and the road ahead; its whole page and its squad open from there. Under the table, the **Golden Boot** (the top scorers, each a bar to the leader in his club's colours, with the most assists under them) and **Attack v defence**, every club by the goals it scores and concedes a game against the league's averages (in Kitty and Ghostty each club a dot in its colours with its name beside it).
 - **College hockey:** the conferences two to a row, the columns as even as they can be and a long name shortened (Long Island U.) where a column needs it, so every team fits on one screen at 174 columns.
-- **College football and basketball** fit one screen of boxes: the conferences (each with its leader and average margin), the picked conference's table (poll rank, records, points, streak, margin) with its games, Hot and cold, and the poll with the ranked teams by conference. h / l jump a conference; a narrower screen drops the poll, then stacks the boxes.
+- **College football and basketball** fit one screen of boxes: the conferences (each with its leader and average margin), the picked conference's table (poll rank, records, points, streak, margin) with its games, Hot and cold, and the poll with the ranked teams by conference (college football's the AP Top 25; every poll is on the Rankings tab). h / l jump a conference; a narrower screen drops the poll, then stacks the boxes.
 
 **A team's page.** Enter (or a second click) on a team opens its page: the season game by game on the left (W 27-20 OT with the record after it; games to come with the time and network; football by week with the bye; the series standing in the playoffs) and the season at a glance on the right:
 
@@ -580,6 +580,10 @@ Below 120 columns V switches between the games and the dashboard. Schedules come
 ### Stats (7), Playoffs (8), Betting (9) and Favorites (0)
 
 These have sections of their own: the Stats tab in section 8, the bracket and the championship odds in section 12, the lines, value picks and Ask Kim in section 9, and your teams in section 15.
+
+### Rankings (#)
+
+College football and men's and women's college basketball have a Rankings tab after Betting: every ranking and poll of the top division on one page that j / k scroll, so that their Playoffs tab is the bracket alone. The AP Top 25 comes first, then the coaches' poll (the AFCA's in football) and, in college football from November, the Playoff committee's rankings: each its top 25 in a column, as many side by side as fit and the rest under them, each team with its record and how far it moved since the last poll (new for one unranked then). Under the polls, college football's **field by seed**: the committee's twelve once it has picked them, before that the twelve its latest rankings would pick (each automatic bid marked, then the next in line), each with its record, the committee's rank and its conference. Men's college basketball has **if the season ended today** there instead: the AP poll's top 24 laid out as the NCAA tournament's top six seed lines with today's records, and each conference's ranked teams counted as a meter, a picture of where the top teams stand and not a bracketology.
 
 ### F1, NASCAR, golf and tennis
 
@@ -611,6 +615,8 @@ Z puts the picked game full screen from any tab and keeps it live (every ten sec
 | Hockey | a scorebug under each logo (shots on goal, POWER PLAY or SHORT-HANDED with the time left, EMPTY NET, the timeout); **SHOTS ON GOAL** on the rink with every goal; BY PERIOD over THE GAME (shots, power plays, faceoffs, hits); **GOALS** over **GOALIES**; college hockey: the rink from College Hockey News's shot chart after the final, xG in THE GAME, the goalies under it and **TOP PERFORMERS** by game score over the goals, each side's best in his photo; the Olympics and a college game being played have no shot locations, so their goals run on a timeline |
 | Baseball | **THE DIAMOND** (the runners, the count and outs, the pitcher's and batter's day, the last pitch; SCORING PLAYS after the final); BY INNING; **PITCHING**, each team's pitchers in order with W, L and S |
 | Soccer | the **SHOT MAP** (MLS): the pitch with every shot, ∘ off target or blocked, • on target, ● a goal, each side's shots and xG over it (in Kitty, Ghostty and WezTerm a real pitch, each shot sized by its expected goals); **THE MATCH**, a timeline with goals ● and cards ▮ (in Kitty and Ghostty a drawn track, each goal a ball in its scorer's colours and each card a card), then possession (a bar in the two sides' colours), shots, on target, xG, corners, fouls, saves and offsides; **TOP PERFORMERS** by fantasy points, each side's best in his photo; **GOALS** and **CARDS**; the minute in big digits |
+
+Hockey's **TEAM STATS** run to fifteen rows, each a two-colour bar between the sides' numbers: shots on goal, shooting %, save %, the power play (goals of chances), power-play %, penalty kill %, short-handed goals, faceoffs won, faceoff %, hits, blocked shots, takeaways, giveaways, penalties and penalty minutes, all from the box score each league already gives (ESPN's for the NHL, HockeyTech's for the AHL, NCAA.com's for college hockey). A stat a league does not keep is left out, and where the card is short the last ones go first.
 
 Every sport adds WIN PROBABILITY (ESPN's model: the game's swing as a line, each team's chance now before its abbreviation at its end, 38% NYG at the top and 62% IND at the bottom), TEAM STATS and LAST PLAYS (football's DRIVE, soccer's COMMENTARY). ESPN keeps no win probability for soccer or college hockey, so there it is sportst's own model (soccer's, in Kitty and Ghostty, the three chances stacked as on Game Stats), minute by minute, its title saying so with the chance of a draw (a tie): MLS's starts from the betting line (each side's goals to come as the three-way moneyline and the total price them) and moves with the score, the minutes left with the added time, and red cards; college hockey's starts from the two records (a home edge off neutral ice) and moves with the score and the clock, with five minutes of three on three before a regular-season tie and sudden death in the postseason. A score flashes a banner in the scoring team's colours (TOUCHDOWN, FIELD GOAL, EXTRA POINT, GOAL, RUN SCORES) and its bulbs white; the end flashes FINAL and the loser's bulbs burn low. Before the start it counts down over THE MATCHUP (the line, ESPN's predictor, the weather, the probable pitchers, form, venue, TV) and SEASON LEADERS.
 
@@ -727,7 +733,7 @@ The choice is saved. A book's number far from every other book's (another market
 
 **The detail.** On the left, every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, and the public's share of the bets and money on each side. On the right, sportst's read: the projected margin, win chances and score; the four estimates and their weights; the adjustments; the market signals; every bet with sportst's probability, edge and rating; and why the pick was made. Hockey adds the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); basketball and football the tale of the tape and the **margin odds**: the projected margin as a curve with the spread marked, each side's chance to win, and by 1-5, 6-10 or 11 and up (football: 1-3, 4-7, 8 and up), to cover, and to go over at the posted total and five points either side (football: three).
 
-**College football's title odds (o).** o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds, as section 12 describes them. j / k scroll it and any other key closes it.
+**College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
 Once some finals are in, **how the day's lines did** grades them against their closing lines (the books' consensus): who covered, over or under, the upsets and the day's tally (tab moves to it).
 
@@ -848,7 +854,7 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 | College football | the College Football Playoff's twelve teams, the committee's seeds and ESPN's games, projected before the field is picked (below) |
 | NBA | ESPN's playoff games by month, folded back into series with ESPN's own series scores |
 | WNBA | ESPN's playoff games: the top eight, best of three, then five, then seven for the title |
-| College basketball, men's and women's | the NCAA tournament from the round of 64, region by region in seed order (the First Four is left out so the bracket lines up) |
+| College basketball, men's and women's | the NCAA tournament from the round of 64, region by region in seed order (the First Four is left out so the bracket lines up); until its first games, a line saying when the bracket fills in |
 | NHL | the NHL's own published bracket, with its seeds |
 | AHL | HockeyTech's Calder Cup bracket with series wins: the first round best of three, the division rounds best of five, the last two best of seven |
 | College hockey | the NCAA tournament once it starts in March: four regionals of four teams, each named by its site, then the Frozen Four |
@@ -861,25 +867,27 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 | College softball | the Women's College World Series stage by stage (its brackets cross over, so the games are not wired) |
 | Olympics | the knockout games, from the qualification playoffs to the gold medal game, on the Medal Round tab |
 
+In college football and men's and women's college basketball the Playoffs tab is the bracket alone (the polls are on the Rankings tab, the title odds a pop-up on Betting), and a game not played yet has each team's odds to the right of its name: its moneyline (-180, +150), else its side of the point spread (-6.5, +6.5, PK), as the Betting tab has them (Action Network's consensus, else the sportsbooks' average, else ESPN's own line). A game with no line, or with a team still to come, has none, and from the start its score takes their place. In a narrow box the team's letters and the odds stay and the seed gives way: (12) becomes 12 in college football's boxes, and basketball's bracket drops it.
+
 In MLS and the NWSL each round's winner sits on a bar in its alternate colour, with every club's logo beside its abbreviation in Kitty, Ghostty and WezTerm. Under the bracket, the clubs still standing (the champion's road, once there is one), each with every round won, the score and against whom, and its next match; then the playoffs in numbers: the higher seeds through, the upsets, the games settled on penalties. The season's top scorers sit under the championship odds, or under the bracket on a screen too narrow for the odds beside it.
 
 ### College football's bracket
 
-College football's tab is one page that j / k scroll: the College Football Playoff's bracket across the top, every FBS poll under it, then the field and the schedule. Twelve teams, the four highest-ranked on a bye: the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10) at the higher seed, its winners against 1, 4, 3 and 2 in the quarterfinals, then the semifinals and the final, with no reseeding.
+College football's tab is the College Football Playoff's bracket alone, with the champion's stage (j / k scroll it on a short screen); every FBS poll and the field by seed are on the Rankings tab. Twelve teams, the four highest-ranked on a bye: the first round (8 v 9, 5 v 12, 6 v 11, 7 v 10) at the higher seed, its winners against 1, 4, 3 and 2 in the quarterfinals, then the semifinals and the final, with no reseeding.
 
 The bracket is drawn out before anyone is in it. Each game is a box, its bowl and day in the top edge (a first-round game's day, kickoff and town, as it is played at the higher seed's stadium), the clock while it is on and Final after it; inside, the seeds, the teams and the score, each place still to be decided dotted, with the one it waits on: (8/9) for the first round's winner. The Fiesta, Cotton, Peach and Rose Bowls host the quarterfinals and the Orange and Sugar Bowls the semifinals; until a team is in a semifinal it says Orange or Sugar, because ESPN's schedule says which half of the bracket plays in which bowl only then (and which quarterfinal is which bowl once the committee has placed the field: before that a quarterfinal is just that). In Kitty and Ghostty each box has its bowl's logo, small, beside the teams (the Playoff's own mark in the first round, the final and a semifinal still Orange or Sugar).
 
 In the empty room under the National Championship's box, on the right of the bracket, is the champion's stage (under the whole bracket where that room is too narrow): the title game's logo on the left, a gold-framed place for the champion's logo in the middle, dashed until the final is decided, the trophy on the right, and NATIONAL CHAMPION under them in white letters trimmed in black and gold. Where the terminal shows no pictures, the stage is drawn in text: the champion's name in its colours in a gold frame, the game's day and town, and the lettering.
 
-Once the committee has picked the field, the bracket is its seeds, with each game's bowl and day (its kickoff in your time), the clock while it is on, the score and a check on the winner, and the champion with a ♛ at the top. Before that, the bracket is projected from the committee's latest rankings by its rules for 2026-27, and says so: the highest-ranked team of the ACC, the Big Ten, the Big 12 and the SEC (standing in for its champion), the highest-ranked team of the other six FBS conferences and Notre Dame when it is in the top 12 get the automatic bids, the rest go in by rank, and the twelve are seeded straight by rank. Before the committee's first rankings in November, the AP Top 25 stands in.
+Once the committee has picked the field, the bracket is its seeds, with each game's bowl and day (its kickoff in your time), each team's odds until it starts, the clock while it is on, the score and a check on the winner, and the champion with a ♛ at the top. Before that, the bracket is projected from the committee's latest rankings by its rules for 2026-27, and says so: the highest-ranked team of the ACC, the Big Ten, the Big 12 and the SEC (standing in for its champion), the highest-ranked team of the other six FBS conferences and Notre Dame when it is in the top 12 get the automatic bids, the rest go in by rank, and the twelve are seeded straight by rank. Before the committee's first rankings in November, the AP Top 25 stands in.
 
-Under the bracket, every FBS poll, each its top 25 in a column, as many side by side as fit and the rest under them: the AP Top 25 first, then the AFCA coaches' poll and, from November, the Playoff Committee's rankings, each with how far a team moved since the last one. Then the field by seed with each team's record, the committee's rank and its conference (an asterisk on an automatic bid in a projection) and the next four out, then each round's days and bowls and where the final is played. Each team's chance to win the national championship is on the Betting tab: o opens it in a pop-up (section 9).
+Every FBS poll and the field by seed (with each team's record, the committee's rank and its conference, an asterisk on an automatic bid in a projection, and the next in line) are on the Rankings tab. Each team's chance to win the national championship is on the Betting tab: o opens it in a pop-up (section 9).
 
 ### Championship odds
 
 Beside the bracket (below it under 150 columns), every team's chance of winning the title: Kalshi's championship market (the middle of the bid and the ask) blended with DraftKings' futures as ESPN carries them (the bookmaker's margin taken out), the field scaled to 100%. A strip draws the whole field to scale in the teams' colours; below it the top 25 each get a meter with the market's price (mkt) and the book's odds, and teams that are out drop off. In soccer, in Kitty and Ghostty, the strip and the meters are drawn bars. Prices refresh every 10 minutes (the book every 30).
 
-The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's odds open in a pop-up on its Betting tab (o), and its Playoffs tab is the bracket.
+The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's and men's and women's college basketball's odds open in a pop-up on the Betting tab (o), and their Playoffs tab is the bracket alone.
 
 ### The title race (the Premier League)
 
@@ -887,7 +895,7 @@ The Premier League has no playoffs, so its tab 8 is the title race: the table wi
 
 ### The playoff picture
 
-From a new season's first games until its postseason, the tab shows who would be in if the season ended today, conference by conference by seed (division by division in the AHL), with the record (and points in hockey), the streak and a dashed line at the cut; the NBA adds a second line for the play-in (seeds 7 to 10). In college football and basketball the picture is the polls: the Playoff Committee's (the AP's until it is out), beside the AP Top 25 and the coaches' poll, each rank with its move since the last poll. Basketball's first poll is ruled off under the twelfth team; college football's playoff field, which the automatic bids can take below the top twelve, is in its bracket. Men's college hockey shows the USCHO poll, then the 16-team field today's NPI would pick, each conference's leader in with its automatic bid, in four regionals (1 v 16, 8 v 9 ...): a picture, not a bracketology, since the committee also moves teams for host sites and to keep conference rivals apart. From 128 columns its championship odds sit beside them, so the whole page fits one screen at 174.
+From a new season's first games until its postseason, the tab shows who would be in if the season ended today, conference by conference by seed (division by division in the AHL), with the record (and points in hockey), the streak and a dashed line at the cut; the NBA adds a second line for the play-in (seeds 7 to 10). College football and basketball have no picture here: their polls are on the Rankings tab, college football's bracket is projected from the committee's rankings until the field is picked, and college basketball's tab says when its bracket fills in. Men's college hockey shows the USCHO poll, then the 16-team field today's NPI would pick, each conference's leader in with its automatic bid, in four regionals (1 v 16, 8 v 9 ...): a picture, not a bracketology, since the committee also moves teams for host sites and to keep conference rivals apart. From 128 columns its championship odds sit beside them, so the whole page fits one screen at 174.
 
 ### If the playoffs started today (NFL, MLB, NHL, AHL, NBA)
 
@@ -898,8 +906,6 @@ During the season the picture is followed by the bracket today's standings would
 - **NBA:** the play-in first (seeds 1 to 6 go straight in, 7 meets 8 for the seventh seed, 9 meets 10, the loser of 7-8 meets the winner of 9-10 for the eighth), each game's chance from win %, then 1 v 8, 4 v 5, 3 v 6 and 2 v 7, best of seven.
 - **NFL:** four division winners (seeds 1 to 4) and three wild cards (5 to 7) a conference. The 1 seed sits out the wild-card round (2 v 7, 3 v 6, 4 v 5), then the field is reseeded; the higher seed is at home until the neutral Super Bowl. Each game's chance comes from the two records (log5 on win %, each pulled toward .500 by 11 games' worth) and 5 points of home field.
 - **MLB** (until the real bracket): three division winners (1 to 3) and three wild cards (4 to 6) a league. The top two sit out the best-of-three wild-card round (3 v 6 and 4 v 5, all at the higher seed); the winners meet them without reseeding (1 v the 4-5 winner, 2 v the 3-6 winner) over five, then seven for the pennant and the World Series (the better record at home). A series' chance is one game's (log5 on win %, each pulled toward .500 by 70 games' worth, and home field) played out over three, five or seven.
-
-**College basketball's seed lines.** Under the AP poll, *if the season ended today* lays the top 24 out as the NCAA tournament's top six seed lines with their records and counts each conference's ranked teams as a meter: where the top teams stand, not a bracketology.
 
 ## 13. Betting lines and upset watch
 
@@ -1127,6 +1133,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betti
 | `H` | Overview, where sportst opens |
 | `1` ... `9` | the tabs after Overview in tab-bar order (1 Scoreboard, 2 Scouting, 3 Boxscore ... 9 Betting; they depend on the league) |
 | `0` | Favorites, in every league |
+| `#` | Rankings, in college football and men's and women's college basketball: every poll |
 | `O` | Settings |
 | tab, shift-tab | next / previous screen, from any tab (on two panes with more to show, the other pane first) |
 
@@ -1311,7 +1318,7 @@ In the highlights card:
 | enter | the game's scouting report |
 | `$` | Ask Kim: the week's three best bets |
 | `U` | jump to the next game on upset watch |
-| `o` | college football: each team's chance to win the national championship, in a pop-up (`j` `k` scroll it, any other key closes it) |
+| `o` | college football and men's and women's college basketball: each team's chance to win the national championship, in a pop-up (`j` `k` scroll it, any other key closes it) |
 
 In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, `R` asks again (everything fetched fresh), and esc, `Q` or `$` close.
 
@@ -1508,7 +1515,8 @@ Every view also prints as plain text, in full colour when the output is a termin
 | `--plays ID` | scoring plays and drives; baseball's pitch view; basketball's shot chart |
 | `--standings` | standings, using your full terminal width; F1's two championships, NASCAR's points, the FedExCup, tennis's rankings |
 | `--stats` | every team's season stats; `--conference NAME` keeps one conference or division (SEC, "Big Ten", AFC North ...); F1, NASCAR and golf: every driver's or player's season |
-| `--playoffs` | the bracket, or the playoff picture while the season is on |
+| `--playoffs` | the bracket, or the playoff picture while the season is on; college football and basketball: the bracket alone, each team's odds in a game to come |
+| `--rankings` | every poll and ranking, as the Rankings tab has them, with `-L cfb`, `cbb` or `wcbb` |
 | `--medals` | an Olympic medal table (with `-L owg` or `osg`) |
 | `--bets` | the Betting tab: lines, projections and value picks; F1, NASCAR, golf and tennis: Kalshi's markets |
 | `--kim` | Ask Kim: the week's three best bets |
@@ -1533,6 +1541,7 @@ sportst --stats -L cbase --json           # the merged table as JSON
 sportst --bets -L cfb -w 9 --book best    # next week, best prices
 sportst --kim -L nba --book FanDuel
 sportst --playoffs -L ahl                 # the Calder Cup bracket
+sportst --rankings -L cfb                 # every FBS poll and the playoff field by seed
 sportst --playoffs -L milb                # each level's bracket and champions
 sportst --scores -L milb -d 2026-09-12    # every minor-league game that day
 sportst --scores -L osg -E swimming       # every swimming event and podium
