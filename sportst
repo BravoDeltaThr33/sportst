@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.10.0"
+VERSION = "8.11.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -1925,6 +1925,13 @@ WIKI_TABS = ["Overview", "Events", "Results", "Medalists", "Medals", "Favorites"
 # where the bracket would be
 TABLE_LEAGUES = {"epl"}
 TITLE_RACE_TABS = [("Title Race" if tab == "Playoffs" else tab) for tab in BASE_TABS]
+# 8.11.0: college football and basketball have a Rankings screen of their own
+# (every poll, out of the Playoffs tab, which keeps only the bracket), after
+# Betting so every other screen keeps its number; # opens it
+RANKINGS_LEAGUES = ("cfb", "cbb", "wcbb")
+RANKINGS_TABS = BASE_TABS[:BASE_TABS.index("Betting") + 1] + ["Rankings"] + \
+    BASE_TABS[BASE_TABS.index("Betting") + 1:]
+RANKINGS_KEY = "#"
 TABS = BASE_TABS
 TAB_SHORT = {"Scoreboard": "Scores", "Boxscore": "Box", "Game Stats": "Game",
              "Standings": "Stand", "Playoffs": "Bracket", "Favorites": "Favs",
@@ -1959,6 +1966,8 @@ def tabs_for(league):
         return TOURNAMENT_TABS
     if league in TABLE_LEAGUES:
         return TITLE_RACE_TABS
+    if league in RANKINGS_LEAGUES:
+        return RANKINGS_TABS
     return BASE_TABS
 
 USER_AGENT = (
@@ -21340,20 +21349,15 @@ def plays_sections(lines, width, corners=None):
 
 
 def football_plays_panes(summary, league, width, event=None):
-    """(left, right): the game's flow, scoring and win probability; drives,
-    the biggest swings and officials."""
+    """(left, right): the game's flow and scoring; drives, the biggest swings
+    and officials. 8.11.0: no win probability - the Game Stats tab has it -
+    so the scoring plays have its room."""
     away, home = summary_teams(summary)
     by_id = {t["id"]: t for t in (away, home) if t}
     left = game_strip(summary, league, width)
     if event:
         left.extend(bball_flow_lines(summary, event, league, width))
     left.extend(football_scoring_lines(summary, league, width, by_id))
-    if away and home and event:
-        chart = bball_win_prob_lines(summary, event, league, width, rows=5)
-        left.extend(chart + [blank()] if chart else
-                    winprob_chart(summary, away, home, league, width, height=7))
-    elif away and home:
-        left.extend(winprob_chart(summary, away, home, league, width, height=7))
     right = football_drive_lines(summary, league, width, by_id)
     if event:
         swings = football_swing_lines(summary, event, league, width)
@@ -21482,6 +21486,12 @@ def render_plays(summary, league, width, favorites=None):
         # 8.8.0: the win probability is Game Stats'; here what no other
         # screen draws - momentum, the xG race and the average positions
         lines.extend(soccer_plays_charts(summary, league, width))
+    elif away and home and league in ("cbb", "wcbb"):
+        # 8.11.0: the win probability is Game Stats'; here what no other
+        # screen shows - who scored when, and each side's longest drought
+        lines.extend(cbb_scoring_map_lines(summary, league, width))
+    elif away and home and sport == "football":
+        pass            # 8.11.0: the win probability is Game Stats' alone
     elif away and home:
         # 8.7.0: a soccer match's chart is sportst's three chances, stacked
         chart = soccer_winprob_lines(summary, league, width) if sport == "soccer" else []
@@ -23419,8 +23429,9 @@ def bracket_from_events(events, league, rounds, seeds=None, keep=None, namer=Non
         status = "" if event["state"] == "post" else status_text(event)
         if not status and notes and note_tail(headline):
             status = note_tail(headline)
-        grouped.setdefault(name, []).append(
-            series(name, conference_of(headline), top, bottom, status, headline))
+        entry = series(name, conference_of(headline), top, bottom, status, headline)
+        entry["event"] = event          # 8.11.0: its odds until it starts
+        grouped.setdefault(name, []).append(entry)
     order = [r for r in rounds if r in grouped] + [k for k in grouped if k not in rounds]
     return [(name, grouped[name]) for name in order]
 
@@ -24592,7 +24603,15 @@ def bracket_layout(rounds, width, league, favorites=None, connect=True, chip=Non
                 gap_x = 3 if logos is not None else 0
                 if gap_x and known:
                     logos.append((row + offset, x, team))
+                # 8.11.0: a game not played yet: each team's odds where its
+                # score goes (college football's and basketball's brackets),
+                # the seed giving way first where the box is narrow
+                odds = (spot.get("odds") or "") if score is None and known else ""
                 text = f"{label}{abbr}"[: box - 4 - gap_x]
+                if odds:
+                    room = max(1, box - 3 - len(odds) - gap_x)
+                    text = (f"{label}{abbr}" if len(label) + len(abbr) <= room
+                            else abbr)[:room]
                 style = THEME.style(league, team, bold=spot.get("winner"),
                                     dim=decided and not spot.get("winner"),
                                     fallback="normal") if known else "muted"
@@ -24605,6 +24624,10 @@ def bracket_layout(rounds, width, league, favorites=None, connect=True, chip=Non
                     body = (("★" if star else " ") + text).ljust(box - 4 - gap_x) + \
                         f"{'' if score is None else score:>3}"
                     put(row + offset, x + gap_x, body, bar)
+                elif odds:
+                    put(row + offset, x + gap_x, ("★" if star else " ") + text,
+                        "star" if star else style)
+                    put(row + offset, x + box - 1 - len(odds), odds, "dim")
                 else:
                     put(row + offset, x + gap_x, ("★" if star else " ") + text,
                         "star" if star else style)
@@ -25369,9 +25392,9 @@ def cfp_schedule_lines(games, width):
 
 
 def cfp_field_lines(info, width, favorites):
-    """The twelve as a list under the bracket: seed, school, record, the
-    committee's rank and the conference (* in on an automatic bid in a
-    projection), then the next four out."""
+    """The twelve as a list (on the Rankings tab since 8.11.0): seed,
+    school, record, the committee's rank and the conference (* in on an
+    automatic bid in a projection), then the next four out."""
     field = info.get("field") or []
     if not field:
         return []
@@ -25418,13 +25441,15 @@ def cfp_due(games, now=None):
                           now)
 
 
-def cfp_pane_lines(info, width, favorites, art=None):
+def cfp_pane_lines(info, width, favorites, art=None, odds=None):
     """College football's Playoffs tab (8.9.0's bracket pane; 8.10.0 the
     whole tab): what the bracket is drawn from, the champion once there is
     one, the bracket with every place drawn and each game's bowl, the
-    champion's stage under the National Championship, every FBS poll (the
-    AP Top 25 first) and the field. `art` (CfpArt): the pictures, where the
-    terminal shows them; None draws it all in text."""
+    champion's stage under the National Championship. 8.11.0: the bracket
+    alone - every FBS poll and the field are on the Rankings tab, each
+    round's days and bowls in its boxes - with each team's odds (`odds`,
+    event -> {team id: text}) in a game not played yet. `art` (CfpArt): the
+    pictures, where the terminal shows them; None draws it all in text."""
     season = info.get("season")
     title = "College Football Playoff"
     if isinstance(season, int):
@@ -25439,7 +25464,8 @@ def cfp_pane_lines(info, width, favorites, art=None):
     if mode == "official":
         note = "The committee's field and seeds" + (
             f", picked {when}" if when and source.get("kind") == "tournament" else "") + \
-            ". Each game's day, bowl and score as ESPN has them."
+            ". Each game's day and bowl as ESPN has them, its odds until it starts, " \
+            "then its score."
     elif mode == "projected" and source.get("kind") == "cfp":
         note = (f"Projected from the committee's {week} rankings"
                 + (f" ({when})" if when else "") + ", by its rules, until it picks the "
@@ -25468,22 +25494,18 @@ def cfp_pane_lines(info, width, favorites, art=None):
         lines += [blank(), champion]
     lines.append(blank())
     if mode == "generic":
+        bracket_mark_odds(rounds, odds)
         lines += bracket_layout(rounds, width, "cfb", favorites)
     else:
         # 8.10.0: every place drawn, filled in as the teams come
         rounds = rounds or cfp_rounds({seed: {} for seed in range(1, CFP_TEAMS + 1)})
-        drawn = cfp_bracket_lines(rounds, info.get("games") or (), width, favorites, art)
-        lines += drawn if drawn is not None else \
-            bracket_layout(rounds, width, "cfb", favorites)
-    polls = cfp_poll_lines(info.get("polls"), width, favorites)
-    if polls:
-        lines += [blank(), rule(min(width, 72)), blank()] + polls
-    field = cfp_field_lines(info, width, favorites)
-    if field:
-        lines += [blank()] + field
-    schedule = cfp_schedule_lines(info.get("games"), width)
-    if schedule:
-        lines += [blank()] + schedule
+        drawn = cfp_bracket_lines(rounds, info.get("games") or (), width, favorites, art,
+                                  odds)
+        if drawn is None:
+            cfp_sites(rounds, info.get("games") or ())
+            bracket_mark_odds(rounds, odds)
+            drawn = bracket_layout(rounds, width, "cfb", favorites)
+        lines += drawn
     return lines
 
 
@@ -25692,10 +25714,18 @@ def cfp_slot(spot, inner, favorites, names, score_w, tick, compact, decided=Fals
     star = fav_rank(favorites or {}, "cfb", team) >= 0
     won = bool(spot.get("winner"))
     score = spot.get("score")
-    tail = (f"{'' if score is None else score:>{score_w}}" if score_w else "") + \
+    # 8.11.0: a game not played yet has each team's odds where the score goes
+    odds = spot.get("odds") or "" if score is None else ""
+    shown = odds or ("" if score is None else str(score))
+    tail = (f"{shown:>{score_w}}" if score_w else "") + \
         ((("✓" if won else " ") if compact else (" ✓" if won else "  ")) if tick else "")
     lead = 0 if compact else 1
     room = inner - lead - seed_w - 2 - len(tail) - (0 if compact else 1)
+    if room < 4 and seed_text:
+        # 8.11.0: a narrow box keeps the odds and the school's letters, its
+        # seed without the brackets
+        seed_text, seed_w = str(seed), 2
+        room += 2
     name = cfp_school(team) if names else ""
     if not name or len(name) > room:
         name = team.get("abbr") or cfp_school(team)
@@ -25708,7 +25738,8 @@ def cfp_slot(spot, inner, favorites, names, score_w, tick, compact, decided=Fals
                                                      dim=decided and not won,
                                                      fallback="normal"))
     if tail:
-        line.add(tail[:-1] if won and tick else tail, "bold" if won else "normal")
+        line.add(tail[:-1] if won and tick else tail,
+                 "bold" if won else "dim" if odds else "normal")
         if won and tick:
             line.add("✓", "good")
     return line.pad(inner)
@@ -25774,7 +25805,7 @@ def cfp_geometry(width, pictures):
     return [index * (box + gap) for index in range(4)], box, logo
 
 
-def cfp_bracket_lines(rounds, games, width, favorites, art=None):
+def cfp_bracket_lines(rounds, games, width, favorites, art=None, odds=None):
     """The College Football Playoff's bracket drawn out (8.10.0): the round
     names and days over four columns; a box for every game, filled or not,
     its bowl and day in its top edge and the bowl's small logo inside it
@@ -25789,12 +25820,15 @@ def cfp_bracket_lines(rounds, games, width, favorites, art=None):
         return None
     xs, box, logo_cols = shape
     cfp_sites(rounds, games)
+    bracket_mark_odds(rounds, odds)          # 8.11.0: a game's odds until it starts
     compact = box < 24
     names = box >= 24
     spots = [entry[w] for _, entries in rounds for entry in entries for w in ("top", "bottom")]
     scored = any(spot.get("score") is not None for spot in spots)
     tick = any(spot.get("winner") for spot in spots)
     score_w = (2 if compact else 3) if scored else 0
+    score_w = max([score_w] + [len(spot.get("odds") or "") for spot in spots
+                               if spot.get("score") is None])
     by_name = dict(rounds)
     by_round = {}
     for name, event in games or ():
@@ -25979,6 +26013,131 @@ def cfp_poll_lines(data, width, favorites):
 
 
 CFP_POLL_ORDER = ("ap", "usa", "cfp")   # the AP Top 25, the AFCA coaches', the committee's
+
+
+# --------------------------------------------------------------------------
+# college football's and basketball's Rankings screen, and the odds in their
+# brackets (8.11.0)
+# --------------------------------------------------------------------------
+#
+# The owner's asks of 2026-12-06 (5:38 PM and 6:49 PM Central): a screen of
+# its own, Rankings, for every ranking and poll the Playoffs tab of college
+# football and college basketball had (the AP Top 25 first), the Playoffs
+# tab then the bracket alone - each game not played yet with each team's
+# odds to the right of its name, each game on or over with its score.
+
+TITLE_ODDS_POPUP = ("cfb", "cbb", "wcbb")   # their title odds: a pop-up on Betting (o)
+
+
+def rankings_polls(data):
+    """The top division's polls in ESPN's rankings, the AP Top 25 first, then
+    the coaches' and (college football's) the Playoff committee's; any other
+    top-division poll after them."""
+    polls = [p for p in dig(data, "rankings", default=[]) or []
+             if isinstance(p, dict) and p.get("ranks") and p.get("type") in POLL_TOP]
+    polls.sort(key=lambda p: CFP_POLL_ORDER.index(p.get("type"))
+               if p.get("type") in CFP_POLL_ORDER else 9)
+    return polls
+
+
+def standings_poll(data, league):
+    """The poll beside the Standings tab's tables (8.11.0): ESPN's first, but
+    college football's the AP Top 25 - never the Playoff committee's
+    rankings or its seedings, which are on the Rankings tab."""
+    if league != "cfb" or not isinstance(data, dict):
+        return data
+    polls = [p for p in data.get("rankings") or []
+             if isinstance(p, dict) and p.get("type") not in ("cfp", "tournament")]
+    polls.sort(key=lambda p: 0 if p.get("type") == "ap" else 1)
+    return dict(data, rankings=polls)
+
+
+def rankings_lines(league, data, width, favorites, extra=None, loading=False, error=None):
+    """The Rankings tab of college football and basketball (8.11.0): every
+    poll of the top division, the AP Top 25 first, each its top 25 in a
+    column, as many across as fit (college football's AFCA coaches' and the
+    Playoff committee's beside the AP's, college basketball's coaches'),
+    then `extra` - college football's field by seed, the men's top six seed
+    lines and ranked teams by conference."""
+    polls = rankings_polls(data) if data else []
+    lines = []
+    if polls:
+        count = max(1, min(len(polls), (width + 4) // 35))
+        name_w = clamp((width + 4) // count - 4 - 13, 12, 22)
+        blocks = [poll_block(poll, league, favorites, 0, name_w) for poll in polls]
+        lines += [heading("The polls"), blank()] + flow_columns([b for b in blocks if b],
+                                                                width)
+    elif loading:
+        lines.append(Line().add("Loading the polls…", "dim"))
+    elif error:
+        lines.extend(wrap_spans(f"The polls did not load: {error}", width, "err"))
+    else:
+        lines.extend(wrap_spans("No poll out yet: the first comes out before the season "
+                                "starts.", width, "dim"))
+    if extra:
+        lines += [blank()] + list(extra)
+    return lines
+
+
+def cbb_no_bracket_text(league):
+    """College basketball's Playoffs tab before its tournament has a game
+    (8.11.0): where the bracket comes from and where the rest went."""
+    rest = "the polls and the top six seed lines" if league == "cbb" else "the polls"
+    return ("No NCAA tournament games yet: the bracket fills in once the field is "
+            f"picked on Selection Sunday in March. Until then {rest} are on the Rankings "
+            f"tab ({RANKINGS_KEY}) and each team's chance to win it all on the Betting tab "
+            "(o).")
+
+
+def odds_price(value):
+    """An American price as the bracket shows it: '+150', '-180'."""
+    try:
+        value = int(round(float(value)))
+    except (TypeError, ValueError):
+        return ""
+    return f"+{value}" if value > 0 else str(value)
+
+
+def bracket_odds_text(line, event):
+    """{team id: its odds} for a bracket game not played yet (8.11.0): each
+    side's moneyline ('-180', '+150'), else each side's point spread ('-6.5',
+    '+6.5', 'PK' for none); {} without a line."""
+    if not line or not isinstance(event, dict):
+        return {}
+    away = str((event.get("away") or {}).get("id") or "")
+    home = str((event.get("home") or {}).get("id") or "")
+    a, h = odds_price(line.get("away_ml")), odds_price(line.get("home_ml"))
+    if a and h:
+        return {away: a, home: h}
+    spread = line.get("spread")
+    if isinstance(spread, (int, float)):
+        if not spread:
+            return {away: "PK", home: "PK"}
+        return {home: f"{spread:+g}", away: f"{-spread:+g}"}
+    return {}
+
+
+def bracket_mark_odds(rounds, odds):
+    """Each bracket place's 'odds' (8.11.0): its team's in a game not played
+    yet - odds(event) gives {team id: text}, from the game each series keeps
+    ('event'; a College Football Playoff game's place, its site's) - and ''
+    for every other place."""
+    for _, entries in rounds or ():
+        for entry in entries:
+            event = entry.get("event") or (entry.get("site") or {}).get("event")
+            texts = {}
+            if odds and isinstance(event, dict) and event.get("state") == "pre":
+                try:
+                    texts = odds(event) or {}
+                except Exception:  # noqa: BLE001 - odds are a nicety, never a crash
+                    texts = {}
+            for which in ("top", "bottom"):
+                spot = entry.get(which)
+                if isinstance(spot, dict):
+                    team = spot.get("team") or {}
+                    spot["odds"] = texts.get(str(team.get("id") or "")) or "" \
+                        if real_team(team) else ""
+    return rounds
 
 
 def light_on_dark(image, below=64):
@@ -26244,6 +26403,37 @@ class CfpArt:
 
     def stage(self, champion, cols, rows):
         return self.app.cfp_stage_cells(champion, cols, rows)
+
+
+def oneshot_bracket_odds(league, timeout, sources=True):
+    """The command line's bracket_odds_for (8.11.0): Action Network's
+    consensus line for each game's day (its board fetched once a day;
+    `sources` - the config's betting_sources - false leaves it out), else
+    ESPN's own line - bracket_odds_text's numbers; none with betting lines
+    off."""
+    boards = {}
+
+    def odds(event):
+        if not BETTING.enabled or not isinstance(event, dict) or event.get("state") != "pre" or \
+                not (real_team(event.get("away") or {}) and real_team(event.get("home") or {})):
+            return {}
+        line = None
+        when = parse_iso(event.get("date"))
+        if league in AN_LEAGUES and sources and when:
+            day = (when.astimezone(timezone.utc) - timedelta(hours=5)).date()
+            if day not in boards:
+                try:
+                    boards[day] = an_board(league, timeout, day=day)
+                except Exception:  # noqa: BLE001 - ESPN's line, then
+                    boards[day] = None
+            game = match_an_game(event, boards[day]) if boards[day] else None
+            if game:
+                books = game.get("books") or {}
+                line = books.get("Consensus") or average_lines(
+                    [l for n, l in books.items() if n not in ("Consensus", "Open")])
+        line = line or espn_line_as_book(event.get("line") or event.get("line_raw"))
+        return bracket_odds_text(line, event)
+    return odds
 
 
 def oneshot_cfp(api, timeout):
@@ -33199,11 +33389,14 @@ def info_player_card(league):
             ("the table", "his games, newest first: date, opponent (@ away, vs home or "
                           "neutral), a goalie's decision, and his line"),
             ("Three stars", "with nobody picked, the game's three stars fill the room "
-                            "the tables leave: ★ first, ★★ second, ★★★ third, each with "
-                            "his line tonight, his season and his last ten; a click "
-                            "opens his card. No free source names college hockey's own "
-                            "three stars, so they are sportst's pick: the game's top "
-                            "three by game score"),
+                            "the tables leave once it is over: ★ first, ★★ second, ★★★ "
+                            "third, each with his line tonight, his season and his last "
+                            "ten; a click opens his card. No free source names college "
+                            "hockey's own three stars, so they are sportst's pick: the "
+                            "game's top three by game score"),
+            ("Top performers", "8.11.0: while the game is on, its top three by game "
+                               "score (1st, 2nd, 3rd and each one's score) in the stars' "
+                               "place, as basketball's Boxscore has them"),
             ("game score", "Dom Luszczyszyn's one-number hockey box score, as far as a "
                            "college box score goes: 0.75 a goal, 0.7 a first assist and "
                            "0.55 a second, 0.075 a shot on goal, 0.05 a blocked shot, "
@@ -33237,8 +33430,16 @@ def info_player_card(league):
         ("the table", "his games, newest first: date, opponent (@ away, vs home), the "
                       "result where the source has it, and his line"),
         ("Three stars", "with nobody picked, the game's three stars (the NHL's own, or "
-                        "the AHL's) fill the room the tables leave: each with his line "
-                        "tonight, his season and his last ten; a click opens his card"),
+                        "the AHL's) fill the room the tables leave once it is over: each "
+                        "with his line tonight, his season and his last ten; a click "
+                        "opens his card"),
+        ("Top performers", "8.11.0: while the game is on, its top three by game score in "
+                           "the stars' place, as basketball's Boxscore has them - Dom "
+                           "Luszczyszyn's hockey game score: goals, first and second "
+                           "assists, shots, blocks, faceoffs, plus-minus and penalties "
+                           "for a skater, saves and goals against for a goalie - each "
+                           "with his line, his photo where there is one, his season and "
+                           "his last ten"),
     ])
 
 
@@ -33665,11 +33866,12 @@ def _info_plays(league):
     sport = sport_of(league)
     head = [("top line", "the score, status, venue, attendance and weather")]
     if sport == "football":
-        return [("This screen", head + [_p("The game's flow, the scores and the "
-                                           "win-probability chart on the left; every "
-                                           "drive and the biggest swings on the right. "
-                                           "j / k pick a score and its drive fills the "
-                                           "bottom of the screen.")]),
+        return [("This screen", head + [_p("The game's flow and the scores on the "
+                                           "left; every drive and the biggest swings on "
+                                           "the right. j / k pick a score and its drive "
+                                           "fills the bottom of the screen. The win "
+                                           "probability is the Game Stats tab's alone "
+                                           "since 8.11.0, so the scores have its room.")]),
                 ("Game flow", [
                     ("the chart", "the score margin through the game as columns, kickoff "
                                   "on the left, each column the margin at the end of its "
@@ -33712,16 +33914,6 @@ def _info_plays(league):
                     _p("One line a score where it fits: a routine extra point - "
                        "(… Kick) - is left off a line that would wrap (6.21.0); a missed "
                        "or two-point try stays."),
-                ]),
-                ("Win probability", [
-                    ("the chart", "ESPN's chance to win through the game, kickoff on the "
-                     "left, as an area (6.21.0, as on Game Stats): above the dashed 50% "
-                     "line the home team (top label) was favoured, shaded in its "
-                     "colours, below it the visitor in its own - a smooth line over a "
-                     "shaded area in Kitty, Ghostty and WezTerm, braille dots filled to the line "
-                     "elsewhere"),
-                    ("50%", "the even line"),
-                    ("biggest swing", "the play that moved the chance most"),
                 ]),
                 ("Drives", [
                     ("Q", "quarter the drive started"), ("team", "the team with the ball"),
@@ -33813,8 +34005,12 @@ def _info_plays(league):
                                   "that is short"),
                 ])] if league in ("nhl", "ahl", "chky") else [])
     if sport == "basketball":
+        college = league in ("cbb", "wcbb")
         return [("This screen", head + [_p("The game's flow, its biggest runs, the game, "
-                                           "its win probability and its officials on the "
+                                           + ("who scored when (8.11.0: the win "
+                                              "probability is the Game Stats tab's alone) "
+                                              if college else "its win probability ") +
+                                           "and its officials on the "
                                            "left, the shot chart on the right. Since "
                                            "6.22.0 the scoring plays are hidden until s "
                                            "shows them - then they are the whole left "
@@ -33836,15 +34032,36 @@ def _info_plays(league):
                                      "without an answer: who, how many, and from when "
                                      "to when (the clock and the period)"),
                 ]),
-                ("The game, Win probability, Officials", [
+                ("The game, Who scored when, Officials" if college else
+                 "The game, Win probability, Officials", [
                     ("The game", "the final or the score now, the arena and the "
                                  "attendance"),
+                    ("Who scored when", "8.11.0, where the win probability was: each "
+                                        "side's top five scorers down the side and the "
+                                        "game in stretches across - four minutes in the "
+                                        "men's halves (the stretches between their media "
+                                        "timeouts), five in the women's quarters, an "
+                                        "overtime one of its own - each player's points "
+                                        "in each stretch (· none, bold five or more), the "
+                                        "team's own on its first line, bold where it won "
+                                        "the stretch, dim where it lost it; pts the "
+                                        "total. Stretches still to come are left open "
+                                        "while the game is on. From ESPN's play by play: "
+                                        "no other screen shows when anyone scored")
+                    if college else
                     ("Win probability", "ESPN's chance to win play by play, a dot a "
                                         "stretch of the game from the tip on the left: "
                                         "the visitor's abbreviation at the top, the home "
                                         "team's at the bottom and 50% between, so the "
                                         "nearer a team's label the dots run, the likelier "
                                         "it was to win"),
+                ] + ([("Longest drought", "each side's longest wait for a field goal "
+                                          "(free throws do not end it): how long, and "
+                                          "from when to when by the period and clock - "
+                                          "from the tip, between baskets, or since its "
+                                          "last one, lit while it is still going; one "
+                                          "under a minute is left out")]
+                     if college else []) + [
                     ("Officials", "the game's referees, as ESPN lists them"),
                 ]),
                 ("Shot chart", [
@@ -34125,10 +34342,11 @@ def info_standings(league):
         sections.append(("Top 25, Hot and cold, Conference strength", [
             _p("Above the conferences' tables, with so many of them to scroll past "
                "(with a search or c filter on, only the tables show):"),
-            ("Top 25", "the latest poll ESPN lists first (the AP's; in football the "
-                       "Playoff Committee's once it is out): each team's rank, ▲ / ▼ how "
-                       "far it moved since the last one, its record today (from the "
-                       "standings, not the poll's) and (47) its first-place votes"),
+            ("Top 25", "the AP Top 25 (in football too since 8.11.0: the Playoff "
+                       "committee's rankings are on the Rankings tab, #): each team's "
+                       "rank, ▲ / ▼ how far it moved since the last one, its record "
+                       "today (from the standings, not the poll's) and (47) its "
+                       "first-place votes"),
             ("Hot and cold", "the five best and worst teams by point differential a "
                              "game (each a meter), at home and on the road; a narrow "
                              "screen keeps what fits beside the poll"),
@@ -34275,23 +34493,34 @@ def info_title_race(league):
 
 def info_playoffs(league):
     if league == "cfb":
-        # 8.10.0: one page - the bracket drawn out, the polls under it (info_cfp_bracket)
+        # 8.10.0: one page - the bracket drawn out (info_cfp_bracket); 8.11.0:
+        # the bracket alone, the polls and the field on the Rankings tab
         return [("This screen", [
-            _p("College football's playoffs on one page: the College Football "
-               "Playoff's bracket drawn out, each game in a box with its bowl, and under "
-               "the National Championship the champion's stage; under the bracket every "
-               "FBS poll, the AP Top 25 first; then the field and the schedule. j / k "
-               "scroll the page. The title odds that were here are on the Betting tab "
-               "now: press o there."),
-        ]), ("The polls", [
-            _p("Every FBS poll ESPN carries, each a single column of 25 side by side, "
-               "as many as fit and the rest under them: the AP Top 25, the AFCA "
-               "coaches' poll and, from November, the Playoff Committee's rankings. No "
-               "line across them: the committee's rules can take a team from below the "
-               "top twelve, so the field is in the bracket."),
-            ("1 ▲2", "the rank and how far it moved since the last poll (▼ down, new: "
-                     "unranked last time)"),
-            ("8-1", "the record; ★ one of your teams"),
+            _p("College football's playoffs, the bracket alone (8.11.0): the College "
+               "Football Playoff drawn out, each game in a box with its bowl and day, "
+               "each team's odds in it until the game starts and its score from "
+               "kickoff, and under the National Championship the champion's stage. "
+               "j / k scroll the page. Every FBS poll and the field by seed are on the "
+               "Rankings tab (#); the title odds on the Betting tab (o)."),
+        ])]
+    if league in ("cbb", "wcbb"):
+        # 8.11.0: the bracket alone (the polls on the Rankings tab)
+        return [("This screen", [
+            _p("The NCAA tournament's bracket alone (8.11.0), once it has games: the "
+               "rounds left to right, each game wired to the one its winner plays in, "
+               "each team's odds beside its name until the game starts, its score "
+               "from the tip. Before Selection Sunday it says so: the polls" +
+               (" and the top six seed lines" if league == "cbb" else "") +
+               " are on the Rankings tab (#), each team's chance to win it all on the "
+               "Betting tab (o)."),
+            ("-180  +150", "a game to come: each side's moneyline, Action Network's "
+                           "consensus as the Betting tab has it (ESPN's line where "
+                           "Action Network has none); -6.5 +6.5 each side's spread "
+                           "where there is no moneyline; nothing without a line"),
+            ("78 ✓", "the score from the tip; the check marks the winner, the loser "
+                     "is dimmed"),
+            ("(16)", "the seed; it gives way to the odds on a narrow screen"),
+            ("★", "one of your favourite teams"),
         ])]
     sections = _info_playoffs(league)
     if league == "chky":
@@ -35065,14 +35294,20 @@ def screen_info_sections(app):
             return info_playoffs(league)
         if league == "cfb":
             return info_playoffs(league) + [info_cfp_bracket()]     # 8.9.0: no odds
+        if league in TITLE_ODDS_POPUP:
+            return info_playoffs(league)            # 8.11.0: the odds on Betting (o)
         return info_playoffs(league) + [info_championship(league)]
+    if tab == "Rankings" and league in RANKINGS_LEAGUES:
+        return info_rankings(league)
     if tab == "Betting":
-        if league == "cfb":
-            # 8.10.0: the title odds are a pop-up here (o)
+        if league in TITLE_ODDS_POPUP:
+            # 8.10.0: the title odds are a pop-up here (o); 8.11.0: college
+            # basketball's too
             return info_betting(league) + [("Title odds (o)", [
                 _p("o opens each team's chance to win the national championship in a "
                    "pop-up over this tab: the odds the Playoffs tab had before its "
-                   "bracket (8.9.0). j / k scroll them; any other key closes them.")]),
+                   "bracket (college football, 8.9.0; college basketball, 8.11.0). "
+                   "j / k scroll them; any other key closes them.")]),
                 info_championship(league)]
         return info_betting(league)
     if tab == "Favorites":
@@ -36045,6 +36280,9 @@ HELP_TEXT = [
     ("Tabs", ""),
     ("H", "Overview, where sportst opens: your teams' results and next games"),
     ("1 … 9", "the tabs after Overview, in tab-bar order (1 Scoreboard … 9 Betting)"),
+    ("#", "college football and basketball: Rankings, every poll (the AP Top 25 first; "
+          "football's coaches' and Playoff committee's and its field by seed; the men's "
+          "top six seed lines) - their Playoffs tab is the bracket alone (8.11.0)"),
     ("0", "Favorites, in every league"),
     ("O", "Settings: every option, about sportst, its data sources"),
     ("tab / shift-tab", "next / previous tab, from any tab; on a screen of two panes "
@@ -36197,8 +36435,9 @@ HELP_TEXT = [
     ("enter", "the scouting report for that game"),
     ("$", "Ask Kim: the week's three best bets, from Kim himself"),
     ("enter, R  (Kim)", "skip to the end of his picks, then close · ask him again"),
-    ("o", "college football: each team's chance to win the national championship, in "
-          "a pop-up - j / k scroll it, any other key closes it (8.10.0)"),
+    ("o", "college football and basketball: each team's chance to win the national "
+          "championship, in a pop-up - j / k scroll it, any other key closes it "
+          "(8.10.0; college basketball 8.11.0)"),
     ("", ""),
     ("Overview tab (H)", ""),
     ("j / k", "pick a favourite team, then on down into Today"),
@@ -36304,7 +36543,8 @@ HELP_TEXT = [
     ("enter", "make his card bigger, then smaller again (a click on his row too)"),
     ("W", "open his page (ESPN, theahl.com, College Hockey News) in your browser"),
     ("esc", "let go of him: the game's three stars (basketball, football, baseball "
-            "and MLS: its top three) fill the room again"),
+            "and MLS: its top three; hockey while the game is on: its top three by "
+            "game score, 8.11.0) fill the room again"),
     ("J / K, PgDn", "scroll the box score"),
     ("", ""),
     ("Plays tab: clips", ""),
@@ -38018,16 +38258,48 @@ def info_cfp_bracket():
                       "the place for the champion's logo (dashed until there is one), "
                       "the trophy, and NATIONAL CHAMPION; drawn in text where the "
                       "terminal shows no pictures"),
-        ("The polls", "every FBS poll, each its top 25: the AP Top 25, the AFCA "
-                      "coaches' poll and the committee's rankings"),
-        ("The field", "the twelve by seed: the record, the committee's rank (- not in "
-                      "its top 25; left out where its rankings are older than the field or "
-                      "of another season) and the conference; * in on an automatic bid (in "
-                      "a projection); Next in line, the four after them"),
+        ("-1450  +895", "a game to come (8.11.0): each team's moneyline beside its "
+                        "name, Action Network's consensus as the Betting tab has it "
+                        "(ESPN's line where Action Network has none); -6.5 +6.5 each "
+                        "side's spread where there is no moneyline; nothing without "
+                        "a line. From kickoff its score takes the place"),
+        ("narrow", "under 100 columns a box keeps the school's letters and the odds, "
+                   "the seed losing its brackets ((12) becomes 12) where both will "
+                   "not fit"),
         ("♛", "the national champion, once the final is decided"),
         ("★", "one of your favourite teams"),
+        ("#", "the Rankings tab: every FBS poll and the field by seed (8.11.0)"),
         ("o", "on the Betting tab: each team's chance to win the national championship"),
     ])
+
+
+def info_rankings(league):
+    """College football's and basketball's Rankings tab (8.11.0)."""
+    polls = ("the AP Top 25, the AFCA coaches' poll and, from November, the Playoff "
+             "committee's rankings" if league == "cfb" else
+             "the AP Top 25 and the coaches' poll")
+    rows = [
+        _p("Every ranking and poll of the top division (8.11.0, off the Playoffs tab, "
+           "which is the bracket alone now): " + polls + ", the AP's first, each a "
+           "column of 25 side by side, as many as fit and the rest under them. "
+           "j / k scroll the page."),
+        ("1 ▲2", "the rank and how far it moved since the last poll (▼ down, new: "
+                 "unranked last time)"),
+        ("8-1", "the record the poll gives; ★ one of your teams"),
+    ]
+    if league == "cfb":
+        rows.append(("The field", "the twelve by seed: the record, the committee's rank "
+                                  "(- not in its top 25; left out where its rankings are "
+                                  "older than the field or of another season) and the "
+                                  "conference; * in on an automatic bid (in a "
+                                  "projection); Next in line, the four after them"))
+    if league == "cbb":
+        rows.append(("Seed lines", "If the season ended today: the first poll's top 24 "
+                                   "as the tournament's top six seed lines - a picture, "
+                                   "not a bracketology - then how many ranked teams each "
+                                   "conference has"))
+    rows.append(("8", "the Playoffs tab: the bracket"))
+    return [("This screen", rows)]
 
 
 def info_championship(league):
@@ -44743,7 +45015,7 @@ def hockey_game_scores(summary, event):
             plus = _int(str(stats.get("+/-") or "0").replace("+", ""))
             pens = taken.get(key, _int(stats.get("PIM")) // 2)
             score = (0.75 * g + 0.7 * first + 0.55 * second + 0.075 * shots +
-                     0.05 * _int(stats.get("BLK")) - 0.15 * pens +
+                     0.05 * _int(stats.get("BLK") or stats.get("BS")) - 0.15 * pens +
                      0.01 * _int(stats.get("FW")) - 0.01 * _int(stats.get("FL")) +
                      0.15 * plus)
             parts = [f"{g} G" if g else "", f"{a} A" if a else "",
@@ -44775,6 +45047,165 @@ def hockey_ranked(summary, event):
         ranked = []
     extra["_ranked"] = (extra.get("chn"), ranked)
     return ranked
+
+
+# -- hockey's Game Center team stats (8.11.0) ----------------------------------
+#
+# The owner's ask of 2026-12-06, 5:43 PM Central: more team stats in the
+# Game Center's TEAM STATS for the NHL, the AHL and college hockey. Each
+# from what that league's summary already carries (ESPN's for the NHL;
+# HockeyTech's game summary for the AHL; NCAA.com's box score for college
+# hockey), the rates worked out from the counts: no new source. A stat
+# either side lacks is left out, never shown blank; where the card has
+# fewer rows than stats, the last of HOCKEY_CENTER_STATS go first.
+
+HOCKEY_CENTER_STATS = [
+    # key, label, its short form (a narrow card)
+    ("shots", "Shots on goal", "SOG"), ("shooting", "Shooting %", "SH%"),
+    ("savepct", "Save %", "SV%"), ("pp", "Power play", "PP"),
+    ("pppct", "Power-play %", "PP%"), ("pk", "Penalty kill %", "PK%"),
+    ("shg", "Short-handed goals", "SHG"), ("fow", "Faceoffs won", "FOW"),
+    ("fopct", "Faceoff %", "FO%"), ("hits", "Hits", "HIT"),
+    ("blocks", "Blocked shots", "BLK"), ("takeaways", "Takeaways", "TK"),
+    ("giveaways", "Giveaways", "GV"), ("penalties", "Penalties", "PEN"),
+    ("pim", "Penalty minutes", "PIM"),
+]
+
+
+def hockey_center_numbers(summary, event):
+    """{'away': {key: (text, number)}, 'home': {...}} for HOCKEY_CENTER_STATS
+    - only what this game's summary has, for both sides."""
+    teams = dig(summary, "boxscore", "teams", default=[]) or []
+    home_block, away_block = split_by_side(teams, summary)
+    if home_block is None or away_block is None or not event:
+        return {}
+    raw = {"away": team_stat_index(away_block)[0], "home": team_stat_index(home_block)[0]}
+    # each side's goals and its goalies' saves, from the box score's players
+    goals, saves, faced = {}, {}, {}
+    for block in dig(summary, "boxscore", "players", default=[]) or []:
+        side = side_of(event, dig(block, "team", "id")) or block.get("homeAway")
+        if side not in ("away", "home"):
+            continue
+        for section in block.get("statistics") or []:
+            labels = [clean(label) for label in section.get("labels") or []]
+            goalie = section.get("name") == "goalies" or ("SV" in labels and "SA" in labels)
+            for entry in section.get("athletes") or []:
+                stats = dict(zip(labels, [clean(str(s)) for s in entry.get("stats") or []]))
+                if goalie:
+                    saves[side] = saves.get(side, 0) + _int(stats.get("SV"))
+                    faced[side] = faced.get(side, 0) + _int(stats.get("SA"))
+                elif "G" in stats:
+                    goals[side] = goals.get(side, 0) + _int(stats.get("G"))
+
+    def count(side, name):
+        found = raw[side].get(name)
+        text = str(found[1]).strip() if found else ""
+        if text in ("", "-"):
+            return None
+        match = re.match(r"^(\d+)\s*/\s*(\d+)$", text)
+        return (int(match.group(1)), int(match.group(2))) if match else _number(text)
+    out = {"away": {}, "home": {}}
+    shots = {side: count(side, "shotsTotal") for side in out}
+    for side in out:
+        other = "home" if side == "away" else "away"
+        mine = out[side]
+        scored = goals.get(side, _int((event.get(side) or {}).get("score")))
+        if isinstance(shots[side], (int, float)):
+            mine["shots"] = (str(int(shots[side])), shots[side])
+            if shots[side]:
+                mine["shooting"] = (f"{100 * scored / shots[side]:.1f}%",
+                                    scored / shots[side])
+        if faced.get(side):
+            pct = saves.get(side, 0) / faced[side]
+            mine["savepct"] = (f"{pct:.3f}".lstrip("0"), pct)
+        elif isinstance(shots[other], (int, float)) and shots[other]:
+            against = goals.get(other, _int((event.get(other) or {}).get("score")))
+            pct = max(0.0, (shots[other] - against) / shots[other])
+            mine["savepct"] = (f"{pct:.3f}".lstrip("0"), pct)
+        play, chances = count(side, "powerPlayGoals"), count(side, "powerPlayOpportunities")
+        if isinstance(play, tuple):              # 'goals/chances' (the AHL, college)
+            play, chances = play
+        if isinstance(play, (int, float)) and isinstance(chances, (int, float)):
+            mine["pp"] = (f"{int(play)}/{int(chances)}", play)
+            if chances:
+                mine["pppct"] = (f"{100 * play / chances:.0f}%", play / chances)
+        elif isinstance(play, (int, float)):
+            mine["pp"] = (str(int(play)), play)
+        for key, name in (("shg", "shortHandedGoals"), ("fow", "faceoffsWon"),
+                          ("hits", "hits"), ("blocks", "blockedShots"),
+                          ("takeaways", "takeaways"), ("giveaways", "giveaways"),
+                          ("penalties", "penalties"), ("pim", "penaltyMinutes")):
+            value = count(side, name)
+            if isinstance(value, (int, float)):
+                mine[key] = (str(int(value)), value)
+    # the penalty kill: the other side's power plays turned away
+    for side in out:
+        theirs = out["home" if side == "away" else "away"].get("pp")
+        if theirs and "/" in theirs[0]:
+            made, tries = (int(n) for n in theirs[0].split("/"))
+            if tries:
+                out[side]["pk"] = (f"{100 * (tries - made) / tries:.0f}%",
+                                   (tries - made) / tries)
+    # faceoffs: each side's share of the draws
+    won = [out[side].get("fow", (None, None))[1] for side in ("away", "home")]
+    if None not in won and sum(won):
+        for side, mine in zip(("away", "home"), won):
+            out[side]["fopct"] = (f"{100 * mine / sum(won):.1f}%", mine / sum(won))
+    for key, _, _ in HOCKEY_CENTER_STATS:     # both sides, or neither
+        if key not in out["away"] or key not in out["home"]:
+            out["away"].pop(key, None)
+            out["home"].pop(key, None)
+    return out
+
+
+def hockey_center_stats(summary, event, league, width, rows=None):
+    """The Game Center's TEAM STATS card for a hockey game (8.11.0): every
+    stat of HOCKEY_CENTER_STATS this game has, a line each - its name, the
+    away side's number, the two sides' shares as a bar in their colours,
+    the home side's - as many as `rows` holds under the teams' line; []
+    without team stats."""
+    numbers = hockey_center_numbers(summary, event)
+    if not numbers or not numbers.get("away"):
+        return []
+    away, home = event["away"], event["home"]
+    wanted = [(key, long, short) for key, long, short in HOCKEY_CENTER_STATS
+              if key in numbers["away"]]
+    if rows is not None:
+        wanted = wanted[:max(0, rows - 1)]
+    if not wanted:
+        return []
+    values = [(numbers["away"][key][0], numbers["home"][key][0]) for key, _, _ in wanted]
+    value_w = max([max(len(a), len(h)) for a, h in values] + [3])
+    narrow = width < 44
+    label_w = max(len(short if narrow else long) for _, long, short in wanted)
+    if width - label_w - 2 * value_w - 4 < 10 and not narrow:
+        narrow = True
+        label_w = max(len(short) for _, _, short in wanted)
+    bar_w = min(60, max(6, width - label_w - 2 * value_w - 4))
+    away_style = THEME.style(league, away, fallback="away")
+    home_style = THEME.style(league, home, fallback="home")
+    away_rgb = hex_to_rgb(THEME.color(league, away) or "") or (0, 0, 0)
+    home_rgb = hex_to_rgb(THEME.color(league, home) or "") or (255, 255, 255)
+    left_char = "▖▗" if color_distance(away_rgb, home_rgb) < 9000 else "▄"
+    # the sides over their numbers, a long name (college hockey's) cut to fit
+    head = Line().add(f"{(away.get('abbr') or 'AWAY')[:label_w + value_w]:>{label_w + 1 + value_w}} ",
+                      THEME.style(league, away, bold=True, fallback="away"))
+    head.add(" " * bar_w, "normal")
+    head.add(f" {home.get('abbr') or 'HOME'}", THEME.style(league, home, bold=True,
+                                                          fallback="home"))
+    lines = [fit_line(head, width)]
+    for (key, long, short), (a_text, h_text) in zip(wanted, values):
+        a_num, h_num = numbers["away"][key][1], numbers["home"][key][1]
+        row = Line().add(f"{(short if narrow else long):<{label_w}} ", "dim")
+        row.add(f"{a_text:>{value_w}} ", "bold")
+        if a_num + h_num > 0:
+            row.extend_spans(stat_bar(a_num / (a_num + h_num), bar_w, away_style,
+                                      home_style, left_char))
+        else:
+            row.extend_spans(stat_bar(0.5, bar_w, "muted", "muted"))
+        row.add(f" {h_text}", "bold")
+        lines.append(fit_line(row, width))
+    return lines
 
 
 def hockey_center_performers(summary, event, league, width, count=3, face=None):
@@ -45456,7 +45887,11 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
         column_y += tall
     stats_h = low_y + low_h - column_y
     if stats_h >= 3:
-        stats, _ = team_stat_sections(summary, league, left_w - 4)
+        # 8.11.0: hockey's every team stat its league's summary has
+        stats = hockey_center_stats(summary, event, league, left_w - 4, stats_h - 2) \
+            if sport == "hockey" else []
+        if not stats:
+            stats, _ = team_stat_sections(summary, league, left_w - 4)
         canvas.card(column_y, 0, stats_h, left_w, "TEAM STATS", stats, corners)
     inner = low_h - 2
     plays = recent_plays(summary, event, league, right_w - 4, count=max(4, inner))
@@ -52962,6 +53397,236 @@ def bball_stats_right(summary, event, league, width):
     return out
 
 
+# -- college basketball's Plays picture: who scored when (8.11.0) -----------
+#
+# The owner's ask of 2026-12-06, 6:50 PM Central: the win probability off
+# college basketball's Plays tab (the Game Stats tab has it), something in
+# its place that no other screen shows. What sportst already shows of a
+# basketball game: on Plays the game flow (the margin), the biggest runs,
+# the scoring plays and the shot chart; on Game Stats the team stats, the
+# score by half or quarter, the four factors, points in the paint, off
+# turnovers and on the break, the top performers by game score, the lead
+# tracker (each side's biggest lead and longest run, the lead changes and
+# ties, the share of the game each led) and the win probability; on the
+# Boxscore each player's totals; in the Game Center the same again. Nowhere:
+# when each player scored, or how long a side went without a basket. So WHO
+# SCORED WHEN: each side's top scorers down the side, the game in stretches
+# across (four minutes in the men's halves, the stretches between their
+# media timeouts; five in the women's quarters), each player's points in
+# each stretch, the side's own on its top line (bold where it won the
+# stretch), the stretches still to come left open; under it each side's
+# longest wait for a field goal, marked where it is still going. All of it
+# from ESPN's play by play, which every game with a Plays tab has.
+
+CBB_MAP_PLAYERS = 5             # scorers a side
+
+
+def cbb_stretches(league, periods):
+    """[(period, start, end)] in seconds into the game: each period cut into
+    stretches - four minutes in the men's halves, five in the women's
+    quarters - an overtime one stretch of its own."""
+    out, at = [], 0
+    regulation = 4 if quarters(league) else 2
+    for number in range(1, max(regulation, periods) + 1):
+        length = bball_period_length(league, number)
+        count = max(1, length // (300 if quarters(league) else 240)) \
+            if number <= regulation else 1
+        for index in range(count):
+            out.append((number, at + index * length / count,
+                        at + (index + 1) * length / count))
+        at += length
+    return out
+
+
+def cbb_scores(summary, league):
+    """[(seconds into the game, team id, player id, points, a field goal?,
+    period)] for every scoring play, in order."""
+    out = []
+    for play in game_plays(summary):
+        if not isinstance(play, dict) or not play.get("scoringPlay"):
+            continue
+        number = _int(dig(play, "period", "number", default=0))
+        points = _int(play.get("scoreValue"))
+        if not number or points <= 0:
+            continue
+        left = wire_seconds(dig(play, "clock", "displayValue", default=""))
+        start = sum(bball_period_length(league, n) for n in range(1, number))
+        at = start + bball_period_length(league, number) - (left if left is not None else 0)
+        kind = (clean(dig(play, "type", "text", default="")) + " " +
+                clean(play.get("text") or "")).lower()
+        field_goal = points > 1 and "free throw" not in kind
+        out.append((at, str(dig(play, "team", "id", default="") or ""),
+                    str(dig(play, "participants", 0, "athlete", "id", default="") or ""),
+                    points, field_goal, number))
+    return out
+
+
+def cbb_names(summary):
+    """{player id: his short name} from the box score."""
+    names = {}
+    for block in dig(summary, "boxscore", "players", default=[]) or []:
+        for section in block.get("statistics") or []:
+            for entry in section.get("athletes") or []:
+                athlete = entry.get("athlete") or {}
+                ident = str(athlete.get("id") or "")
+                if ident:
+                    names[ident] = clean(athlete.get("shortName") or
+                                         athlete.get("displayName") or "")
+    return names
+
+
+def cbb_droughts(scores, team, end, live):
+    """A side's longest stretch without a field goal: (seconds, from, to,
+    still going) - from the tip, between its baskets, and since its last
+    one to `end` - or None before there is any time to count."""
+    times = [s[0] for s in scores if s[1] == team and s[4]]
+    marks = [0.0] + times + [max([end] + times)]
+    best = None
+    for index, (start, stop) in enumerate(zip(marks, marks[1:])):
+        going = live and index == len(marks) - 2
+        if stop > start and (best is None or stop - start > best[0]):
+            best = (stop - start, start, stop, going)
+    return best
+
+
+def cbb_clock_at(league, seconds):
+    """'2nd half 12:10' ('Q3 4:02', 'OT 1:15') for a moment of the game, in
+    seconds into it."""
+    number, at = 1, 0
+    while number < 12 and seconds > at + bball_period_length(league, number):
+        at += bball_period_length(league, number)
+        number += 1
+    left = max(0, int(round(at + bball_period_length(league, number) - seconds)))
+    return f"{cbb_period_name(league, number)} {left // 60}:{left % 60:02d}"
+
+
+def cbb_period_name(league, number):
+    """'1st half', 'Q3', 'OT', '2OT'."""
+    regulation = 4 if quarters(league) else 2
+    if number > regulation:
+        return "OT" if number == regulation + 1 else f"{number - regulation}OT"
+    return f"Q{number}" if quarters(league) else ("1st half", "2nd half")[number - 1]
+
+
+def cbb_scoring_map_lines(summary, league, width):
+    """College basketball's WHO SCORED WHEN for the Plays tab (8.11.0; see
+    above): [] before a game has four scoring plays, or where it will not
+    fit."""
+    away, home = summary_teams(summary)
+    scores = cbb_scores(summary, league)
+    if not away or not home or len(scores) < 4:
+        return []
+    live = dig(summary, "header", "competitions", 0, "status", "type", "state",
+               default="post") == "in"
+    plays = [p for p in game_plays(summary) if isinstance(p, dict)]
+    played = max([_int(dig(p, "period", "number", default=0)) for p in plays] + [1])
+    stretches = cbb_stretches(league, played)
+    now = max(s[0] for s in scores)
+    for play in reversed(plays):
+        number = _int(dig(play, "period", "number", default=0))
+        left = wire_seconds(dig(play, "clock", "displayValue", default=""))
+        if number and left is not None:
+            now = max(now, sum(bball_period_length(league, n) for n in range(1, number)) +
+                      bball_period_length(league, number) - left)
+            break
+    end = now if live else stretches[-1][2]
+    shown = sum(1 for _, a, _ in stretches if not live or a < end)
+    names = cbb_names(summary)
+    periods = sorted(set(p for p, _, _ in stretches))
+    seps, total_w = len(periods) - 1, 4
+    cell_w = 4 if 12 + 4 * len(stretches) + seps + total_w <= width else 3
+    name_w = clamp(width - cell_w * len(stretches) - seps - total_w, 6, 16)
+    if name_w + cell_w * len(stretches) + seps + total_w > width:
+        return []
+
+    def slot(at, period):
+        mine = [i for i, (p, _, _) in enumerate(stretches) if p == period]
+        if not mine:
+            return len(stretches) - 1
+        return max([i for i in mine if stretches[i][1] <= at] or mine[:1])
+    sides = []
+    for team in (away, home):
+        ident = str(team.get("id") or "")
+        cells, people = [0] * len(stretches), {}
+        for at, side, who, points, _, period in scores:
+            if side != ident:
+                continue
+            index = slot(at, period)
+            cells[index] += points
+            if who:
+                people.setdefault(who, [0] * len(stretches))[index] += points
+        top = sorted(people.items(), key=lambda kv: (-sum(kv[1]), names.get(kv[0], "")))
+        sides.append((team, cells, top[:CBB_MAP_PLAYERS]))
+    minutes = 5 if quarters(league) else 4
+    about = next((text for text in (
+        f"each player's points in each {minutes}-minute stretch, the team's on top",
+        f"points in each {minutes}-minute stretch", "")
+        if len("Who scored when") + 2 + len(text) <= width), "")
+    lines = [fit_line(heading("Who scored when").add(f"  {about}" if about else "",
+                                                     "muted"), width)]
+    # the periods over their stretches, each stretch by the minute it starts at
+    head, clocks = Line().add(" " * name_w, "normal"), Line().add(" " * name_w, "normal")
+    for number in periods:
+        mine = [s for s in stretches if s[0] == number]
+        if number > 1:
+            head.add("│", "border")
+            clocks.add("│", "border")
+        head.add(cbb_period_name(league, number)[:cell_w * len(mine)].center(
+            cell_w * len(mine)), "header")
+        start = sum(bball_period_length(league, n) for n in range(1, number))
+        for _, a, _ in mine:
+            left = int(round(start + bball_period_length(league, number) - a))
+            clocks.add(f"{left // 60:>{cell_w - 1}} ", "muted")
+    head.add(f"{'pts':>{total_w}}", "header")
+    lines += [fit_line(head, width), fit_line(clocks, width)]
+
+    def row_line(label, label_style, values, team, others=None):
+        line = Line().add(f"{label[:name_w - 1]:<{name_w}}", label_style)
+        for index, ((period, _, _), value) in enumerate(zip(stretches, values)):
+            if index and period != stretches[index - 1][0]:
+                line.add("│", "border")
+            if index >= shown:
+                line.add(" " * cell_w, "normal")      # still to come
+            elif not value:
+                line.add(f"{'·':>{cell_w - 1}} ", "muted")
+            elif others is not None:                # the side: bold where it won
+                line.add(f"{value:>{cell_w - 1}} ", THEME.style(
+                    league, team, bold=value > others[index], dim=value < others[index],
+                    fallback="accent"))
+            else:                                   # a player: bold from five
+                line.add(f"{value:>{cell_w - 1}} ", THEME.style(
+                    league, team, bold=value >= 5, fallback="normal"))
+        return fit_line(line.add(f"{sum(values):>{total_w}}", "bold"), width)
+    for index, (team, cells, top) in enumerate(sides):
+        if index:
+            lines.append(blank())
+        lines.append(row_line(team.get("abbr") or "?", THEME.style(
+            league, team, bold=True, fallback="accent"), cells, team, sides[1 - index][1]))
+        for who, values in top:
+            lines.append(row_line(f" {names.get(who) or '?'}", "normal", values, team))
+    # each side's longest wait for a field goal
+    droughts = []
+    for team, _, _ in sides:
+        drought = cbb_droughts(scores, str(team.get("id") or ""), end, live)
+        if not drought or drought[0] < 60:
+            continue
+        length, start, stop, going = drought
+        began, ended = cbb_clock_at(league, start), cbb_clock_at(league, stop)
+        if began.rsplit(" ", 1)[0] == ended.rsplit(" ", 1)[0]:
+            ended = ended.rsplit(" ", 1)[1]          # '1st half 6:39 to 2:47'
+        when = (f"since {began}" if going and start else "since the tip" if going else
+                f"{began} to {ended}" if start else f"from the tip to {ended}")
+        line = Line().add(f"{(team.get('abbr') or '?')[:5]:<6}", THEME.style(
+            league, team, bold=True, fallback="accent"))
+        line.add(f"{int(length) // 60}:{int(length) % 60:02d} ", "live" if going else "bold")
+        words = "without a field goal · " if width >= 30 + len(when) else "· "
+        line.add(words + when, "muted")
+        droughts.append(fit_line(line, width))
+    if droughts:
+        lines += [blank(), Line().add("Longest drought", "header")] + droughts
+    return lines + [blank()]
+
+
 ESPN_ATHLETE = "https://site.web.api.espn.com/apis/common/v3/sports/{}/{}/athletes/{}"
 
 
@@ -55102,6 +55767,16 @@ INFO_GAME_CENTER = [
              "again, no trails"),
     ("below", "the line score and the team stats on the left; before the game the "
               "line, ESPN's predictor and the weather"),
+    ("hockey stats", "8.11.0: TEAM STATS in the NHL, the AHL and college hockey has "
+                     "every number the league's own summary gives - shots on goal, "
+                     "shooting %, save %, the power play (goals/chances) and its %, the "
+                     "penalty kill %, short-handed goals, faceoffs won and the faceoff "
+                     "%, hits, blocked shots, takeaways, giveaways, penalties and their "
+                     "minutes - each a bar of the two sides' shares, as many as the card "
+                     "has rows for (the last ones go first). A number either side lacks "
+                     "is left out: the AHL and college hockey count no takeaways, and "
+                     "faceoffs and hits only in some games. Short names (SOG, SV%, PK%) "
+                     "on a card under 44 columns"),
     ("badge", "beside each score on a big screen, where the digits leave room (a "
               "three-letter badge needs about 130 columns): the team's letters on its "
               "colours - or its real logo, in a terminal that shows pictures (Kitty, "
@@ -67368,9 +68043,10 @@ class App:
         elif key == ord("z") and rows:
             # the Game Center over the Betting tab: esc comes back to the list
             self.open_center(self.league, rows[clamp(self.bet_index, 0, len(rows) - 1)]["event"])
-        elif key == ord("o") and self.league == "cfb":
+        elif key == ord("o") and self.league in TITLE_ODDS_POPUP:
             # 8.10.0: the chances to win the national championship, the
-            # Playoffs tab's odds before 8.9.0's bracket, in a pop-up
+            # Playoffs tab's odds before 8.9.0's bracket, in a pop-up;
+            # 8.11.0: college basketball's too
             self.open_odds_card()
         else:
             return False
@@ -67608,9 +68284,10 @@ class App:
         self._ranks_cache = (table, ranks)
         return ranks
 
-    def top25_ranks(self):
+    def top25_ranks(self, standings=False):
         """{team id: its rank} in the current poll, or None outside college
-        sports ({} while the poll loads)."""
+        sports ({} while the poll loads). `standings`: the Standings tab's
+        poll (standings_poll: college football's AP Top 25, 8.11.0)."""
         if self.league not in COLLEGE_LEAGUES:
             return None
         if self.league == "csoft":
@@ -67637,8 +68314,9 @@ class App:
             return out
         url, spare = self.api.rankings(self.league)
         poll = self.fetcher.get(("rankings", self.league), url, ttl=1800, fallbacks=spare)
+        data = standings_poll(poll.data, self.league) if standings else poll.data
         out = {}
-        for row in dig(poll.data, "rankings", 0, "ranks", default=[]) or []:
+        for row in dig(data, "rankings", 0, "ranks", default=[]) or []:
             if isinstance(row.get("current"), int) and row["current"] <= 25:
                 out[str(dig(row, "team", "id", default=""))] = row["current"]
         return out
@@ -67830,8 +68508,9 @@ class App:
         return [(title, left), (zone_title, right)]
 
     def plays_panes(self, summary, event, width):
-        """Football: scoring and win probability | drives. Hockey: goals and
-        stars | shots, penalties and officials."""
+        """Football: the game's flow and the scoring | drives, the biggest
+        swings and officials (8.11.0: no win probability - Game Stats has
+        it). Hockey: goals and stars | shots, penalties and officials."""
         inner = self.pane_width(width) - 4          # inside the subsections' boxes
         if sport_of(self.league) == "football":
             left, right = football_plays_panes(summary, self.league, inner, event)
@@ -68567,7 +69246,8 @@ class App:
 
     def tab_key(self, index):
         """The key that opens tab `index`: H, 1-9, 0 for Favorites, O for
-        Settings (handle_key)."""
+        Settings, # for college football's and basketball's Rankings
+        (8.11.0; handle_key)."""
         tabs = self.tabs
         if not 0 <= index < len(tabs):
             return ""
@@ -68578,6 +69258,8 @@ class App:
             return "0"
         if name == "Settings":
             return "O"
+        if name == "Rankings" and self.league in RANKINGS_LEAGUES:
+            return RANKINGS_KEY
         return str(index) if 1 <= index <= 9 else ""
 
     def live_counts(self):
@@ -70244,6 +70926,9 @@ class App:
         if title in ("Playoffs", "Medal Round", "Title Race"):
             self.draw_playoffs(top, height, width, title)
             return
+        if title == "Rankings" and self.league in RANKINGS_LEAGUES:
+            self.draw_rankings(top, height, width)       # 8.11.0
+            return
 
         if title == "Standings" and self.standings_team and \
                 self.standings_team[0] == self.league:
@@ -70267,6 +70952,9 @@ class App:
                 url, spare = self.api.rankings(self.league)
                 poll = self.fetcher.get(("rankings", self.league), url, ttl=1800,
                                         fallbacks=spare).data
+                # 8.11.0: college football's the AP Top 25 - the committee's
+                # rankings are on the Rankings tab
+                poll = standings_poll(poll, self.league)
                 games, games_title = self.standings_games()
                 try:
                     view_now = college_standings_view(
@@ -70290,7 +70978,7 @@ class App:
             elif standings.data:
                 chosen = self.standings_sel.get(self.league)
                 group = self.group_filter.get(family(self.league), "")
-                top25 = self.top25_ranks() if group == TOP25_GROUP else None
+                top25 = self.top25_ranks(standings=True) if group == TOP25_GROUP else None
                 if top25 is not None:
                     group = ""
                 # 8.4.0: a soccer table on the left, the picked club on the right
@@ -70331,8 +71019,9 @@ class App:
                     poll = None
                     if self.league in COLLEGE_LEAGUES:
                         url, spare = self.api.rankings(self.league)
-                        poll = self.fetcher.get(("rankings", self.league), url, ttl=1800,
-                                                fallbacks=spare).data
+                        poll = standings_poll(self.fetcher.get(
+                            ("rankings", self.league), url, ttl=1800,
+                            fallbacks=spare).data, self.league)
                     lines = basketball_standings_extras(lines, spots, standings.data,
                                                         self.league, inner_width,
                                                         self.favorites,
@@ -72722,7 +73411,11 @@ class App:
         College hockey's three stars (8.2.0), as the NHL's and the AHL's are
         shown - his goals and assists, a goalie's save percentage - are
         sportst's own pick, the game's top three by game score: no free
-        source names the ones the game's announcers pick."""
+        source names the ones the game's announcers pick. 8.11.0: while a
+        hockey game is on, its top three performers by game score (as
+        basketball's are), the three stars once it is over."""
+        if sport_of(self.league) == "hockey" and event.get("state") == "in":
+            return self.hockey_performers(event, summary)
         if self.league == "chky":
             stars = []
             at = {ref.get("id"): index for index, ref in enumerate(self._box_refs)}
@@ -72788,6 +73481,30 @@ class App:
                                    f"{value:.1f}"})
         return stars
 
+    def hockey_performers(self, event, summary):
+        """A hockey game's top three performers while it is on (8.11.0): the
+        best three by game score (hockey_ranked - Dom Luszczyszyn's: goals,
+        first and second assists, shots, blocks, faceoffs, plus-minus and
+        penalties for a skater; saves and goals against for a goalie), as
+        basketball's Boxscore picks its by game score. Each is one of the box
+        score's players, his line in this game beside him."""
+        stars = []
+        at = {ref.get("id"): index for index, ref in enumerate(self._box_refs)}
+        for player in hockey_ranked(summary, event):
+            if player["id"] not in at:
+                continue
+            place = len(stars) + 1
+            ref = self._box_refs[at[player["id"]]]
+            stars.append({"star": place, "ref": at[player["id"]], "name": player["name"],
+                          "jersey": player["jersey"], "team": event[player["side"]],
+                          "pos": player["pos"], "photo": ref.get("headshot") or "",
+                          "player_id": player["id"], "line": player["line"],
+                          "label": f"{('1st', '2nd', '3rd')[place - 1]} · game score "
+                                   f"{player['score']:.2f}"})
+            if place == 3:
+                break
+        return stars
+
     def star_ref(self, star):
         """Which of the box score's players a star is (by team and number)."""
         if isinstance(star.get("ref"), int):
@@ -72804,7 +73521,9 @@ class App:
         photo (where the terminal shows pictures), his line in this game,
         his season and his last ten, and a click opens his own card."""
         stars = self.box_stars(event, summary)[:3]
-        hoops = sport_of(self.league) == "basketball"
+        # 8.11.0: a hockey game's top performers while it is on
+        hoops = sport_of(self.league) == "basketball" or \
+            (sport_of(self.league) == "hockey" and event.get("state") == "in")
         # 8.2.0: college hockey's three stars, sportst's own pick (box_stars)
         title = "Top performers · by game score" if hoops else (
             "Top performers · by fantasy points" if sport_of(self.league) in
@@ -73491,10 +74210,17 @@ class App:
             if extras:
                 lines += [blank()] + extras
         elif rounds:
+            if self.league in TITLE_ODDS_POPUP:
+                # 8.11.0: each team's odds in a game not played yet
+                bracket_mark_odds(rounds, self.bracket_odds_for)
             lines.extend(bracket_layout(rounds, inner_width, self.league, self.favorites,
                                         connect=self.league not in ("cbase", "csoft")))
         elif loading:
             lines.append(Line().add("Loading the bracket…", "dim"))
+        elif self.league in ("cbb", "wcbb"):
+            # 8.11.0: the bracket alone - the polls (and the men's seed
+            # lines) are on the Rankings tab, the title chances on Betting
+            lines.extend(wrap_spans(cbb_no_bracket_text(self.league), inner_width, "dim"))
         elif is_olympic(self.league):
             lines.append(Line().add("The medal round has not started yet. The "
                                     "Standings tab has the groups.", "dim"))
@@ -73586,8 +74312,11 @@ class App:
     def championship_lines(self, width):
         """The odds panel for this league, or [] where there is none (the
         Olympics; Minor League Baseball, whose four levels each crown one;
-        college softball, which no market or poll prices)."""
-        if is_olympic(self.league) or self.league in NO_ODDS_LEAGUES:
+        college softball, which no market or poll prices) or where it is a
+        pop-up on the Betting tab (college football, 8.10.0; college
+        basketball, 8.11.0)."""
+        if is_olympic(self.league) or self.league in NO_ODDS_LEAGUES or \
+                self.league in TITLE_ODDS_POPUP:
             return []
         board, sources, loading, note = self.championship_rows()
         return render_championship(board, self.league, width, self.favorites, sources, note,
@@ -73734,7 +74463,64 @@ class App:
         art = CfpArt(self) if graphics and graphics.enabled and \
             getattr(self, "team_logos", "off") != "off" and \
             getattr(self, "logo_style", "off") != "off" else None
-        return cfp_pane_lines(self.cfp_info(), width, self.favorites, art)
+        return cfp_pane_lines(self.cfp_info(), width, self.favorites, art,
+                              self.bracket_odds_for)
+
+    def bracket_odds_for(self, event):
+        """{team id: its odds} for a bracket game not played yet (8.11.0):
+        the Betting tab's source - Action Network's consensus line for the
+        game's day (the books' average without one) - else ESPN's own line;
+        bracket_odds_text says which number. {} for a game on or over, one
+        with a team still to come, or no line - and none at all with
+        betting lines off (Settings)."""
+        if not BETTING.enabled or not isinstance(event, dict) or event.get("state") != "pre" or \
+                not (real_team(event.get("away") or {}) and real_team(event.get("home") or {})):
+            return {}
+        line = None
+        if self.league in AN_LEAGUES and self.config.get("betting_sources", True):
+            when = parse_iso(event.get("date"))
+            if when:
+                # the game's day in New York, as Action Network keeps its days
+                day = (when.astimezone(timezone.utc) - timedelta(hours=5)).date()
+                board = self.fetcher.get(("an", self.league, "d", day.isoformat()),
+                                         Loader("api.actionnetwork.com", an_board,
+                                                self.league, day=day), ttl=600)
+                game = match_an_game(event, board.data) if board.data else None
+                if game:
+                    books = game.get("books") or {}
+                    line = books.get("Consensus") or average_lines(
+                        [l for n, l in books.items() if n not in ("Consensus", "Open")])
+        line = line or espn_line_as_book(event.get("line") or event.get("line_raw"))
+        return bracket_odds_text(line, event)
+
+    # -- college football's and basketball's Rankings tab (8.11.0) ----------
+
+    def rankings_view_lines(self, width):
+        """The Rankings tab's lines (rankings_lines): every poll, then college
+        football's field by seed (cfp_field_lines, from the bracket's own
+        makings) or the men's seed lines and ranked teams by conference."""
+        league = self.league
+        url, spare = self.api.rankings(league)
+        polls = self.fetcher.get(("rankings", league), url, ttl=1800, fallbacks=spare)
+        extra = []
+        if polls.data and league == "cfb":
+            extra = cfp_field_lines(self.cfp_info(), width, self.favorites)
+        elif polls.data and league == "cbb":
+            extra = cbb_seed_lines(polls.data, self.load_standings().data, league, width,
+                                   self.favorites)
+        return rankings_lines(league, polls.data, width, self.favorites, extra,
+                              loading=polls.loading and not polls.data, error=polls.error)
+
+    def draw_rankings(self, top, height, width):
+        """College football's and basketball's Rankings tab (8.11.0): one
+        pane, scrolling, at every width."""
+        key = self.tab_name
+        lines = self.rankings_view_lines(width - 4)
+        self.draw_box(top, 0, height, width, f"{LEAGUES[self.league]['name']} rankings",
+                      "accent")
+        self.scroll[key] = clamp(self.scroll[key], 0, max(0, len(lines) - (height - 2)))
+        self.draw_lines(lines, top + 1, 2, height - 2, width - 4, self.scroll[key])
+        self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
 
     def cfp_pictures(self, names):
         """{name: PNG, or None where it could not be had} for the bracket's
@@ -73821,8 +74607,9 @@ class App:
     def open_odds_card(self):
         """College football's chances to win the national championship in a
         pop-up over the Betting tab (8.10.0, o): the odds the Playoffs tab
-        had before 8.9.0's bracket took their place."""
-        if self.league != "cfb":
+        had before 8.9.0's bracket took their place. 8.11.0: college
+        basketball's too, men's and women's, off their Playoffs tab."""
+        if self.league not in TITLE_ODDS_POPUP:
             return False
         self.course_card = {"odds": self.league, "scroll": 0}
         return True
@@ -73913,6 +74700,7 @@ class App:
             self.draw_scrollbar(top + 1, width - 2, height - 2, len(lines), self.scroll[key])
             return
         if not is_olympic(self.league) and self.league not in NO_ODDS_LEAGUES and \
+                self.league not in TITLE_ODDS_POPUP and \
                 width >= (128 if self.league == "chky" else 149):
             # 8.7.0: college hockey's poll and field (or its bracket) need
             # less room, so its odds come beside them sooner - the whole
@@ -74170,7 +74958,7 @@ class App:
         if mine:
             self.selected_id = mine[0][1]["id"]
         if self.tab_name in ("Overview", "Favorites", "Settings", "Stats", "Standings",
-                             "Playoffs", "Title Race"):
+                             "Playoffs", "Title Race", "Rankings"):
             self.tab = self.tabs.index("Scoreboard")
         self.status_message = strf(day, "%A, %B %-d") + \
             (" - your team's game is highlighted." if mine else ".")
@@ -77641,7 +78429,14 @@ class App:
             hints += [("g", "stat group"), ("s", "sort"), ("S", "next column"), ("/", "find")]
             return hints + tail
         if tab in ("Playoffs", "Medal Round", "Title Race"):
+            if league in RANKINGS_LEAGUES:
+                # 8.11.0: the polls on their own tab, the title odds on Betting
+                return [("j/k", "scroll"), (RANKINGS_KEY, "rankings"),
+                        ("9 o", "title odds"), ("p", "league"), ("r", "refresh")] + tail
             return [("j/k", "scroll"), ("p", "league"), ("r", "refresh")] + tail
+        if tab == "Rankings" and league in RANKINGS_LEAGUES:
+            return [("j/k", "scroll"), ("8", "bracket"), ("p", "league"),
+                    ("r", "refresh")] + tail
         if tab == "Medals":
             return [("j/k", "scroll"), ("e", "sport"), ("h/l", "Games")] + tail
         if tab == "Betting":
@@ -77652,8 +78447,8 @@ class App:
                                                      ("enter", "scout"), ("z", "game center")]
             if league in AN_LEAGUES:
                 hints += [("b", "book")]
-            if league == "cfb":
-                hints += [("o", "title odds")]          # 8.10.0
+            if league in TITLE_ODDS_POPUP:
+                hints += [("o", "title odds")]          # 8.10.0; college basketball 8.11.0
             hints += [("s", "order"), ("m", "picks only"), ("/", "find")]
             if grouped:
                 hints += [("c", "conference" if college else "division")]
@@ -78385,6 +79180,9 @@ class App:
                 self.tab = key - ord("0")
         elif key == ord("O"):
             self.tab = tabs.index("Settings")
+        elif key == ord(RANKINGS_KEY) and self.league in RANKINGS_LEAGUES:
+            # 8.11.0: college football's and basketball's every poll
+            self.tab = tabs.index("Rankings")
         elif key == ord("C"):
             self.open_calendar()
         elif key == ord("H"):
@@ -83562,6 +84360,24 @@ def run_oneshot(config, args):
         if args.today:
             show(cli_today(config, timeout, min(76, max(50, term_width - 1)), favorites))
             return 0
+        if args.rankings:
+            # 8.11.0: college football's and basketball's Rankings tab
+            if league not in RANKINGS_LEAGUES:
+                sys.stderr.write(f"{APP}: --rankings wants -L cfb, cbb or wcbb\n")
+                return 1
+            wide = max(60, term_width - 2)
+            data = fetch_first(api.rankings(league), timeout)
+            extra = []
+            try:
+                if league == "cfb":
+                    extra = cfp_field_lines(oneshot_cfp(api, timeout), wide, favorites)
+                elif league == "cbb":
+                    extra = cbb_seed_lines(data, fetch_first(api.standings(league), timeout),
+                                           league, wide, favorites)
+            except Exception:  # noqa: BLE001 - the polls alone, then
+                extra = []
+            show(rankings_lines(league, data, wide, favorites, extra))
+            return 0
         if is_solo(league):
             # 8.3.0: F1, NASCAR, golf and tennis print their own screens
             if args.box or args.plays or args.team_stats or args.playoffs or args.odds \
@@ -83726,12 +84542,19 @@ def run_oneshot(config, args):
         if args.playoffs and league == "cfb":
             # 8.9.0: the bracket (the committee's, or projected), then the
             # polls; 8.10.0: drawn out with the champion's stage, every FBS
-            # poll (the AP Top 25 first) and the field, as the tab has them
+            # poll (the AP Top 25 first) and the field, as the tab has them;
+            # 8.11.0: the bracket alone, each game's odds until it starts
+            # (the polls and the field: --rankings)
             show(cfp_pane_lines(oneshot_cfp(api, timeout), max(60, term_width - 2),
-                                favorites))
+                                favorites, odds=oneshot_bracket_odds(
+                                    league, timeout, config.get("betting_sources", True))))
             return 0
         if args.playoffs:
             rounds, error = oneshot_playoffs(api, league, timeout, config)
+            if not rounds and league in ("cbb", "wcbb"):
+                # 8.11.0: the bracket alone (the polls: --rankings)
+                show(wrap_spans(cbb_no_bracket_text(league), width, "dim"))
+                return 0
             if not rounds:
                 picture = []
                 if not is_olympic(league):
@@ -83770,6 +84593,9 @@ def run_oneshot(config, args):
             champion = champion_line(rounds, league)
             if champion:
                 show([champion, blank()])
+            if league in TITLE_ODDS_POPUP:
+                bracket_mark_odds(rounds, oneshot_bracket_odds(        # 8.11.0
+                    league, timeout, config.get("betting_sources", True)))
             show(bracket_layout(rounds, max(60, term_width - 2), league, favorites,
                                 connect=league not in ("cbase", "csoft")))
             return 0
@@ -83956,6 +84782,9 @@ def make_parser():
     parser.add_argument("--playoffs", action="store_true",
                         help="print the playoff bracket (or the current playoff "
                              "picture) and exit")
+    parser.add_argument("--rankings", action="store_true",
+                        help="print every poll of college football or basketball "
+                             "(-L cfb, cbb or wcbb; the Rankings tab) and exit")
     parser.add_argument("--logo-test", action="store_true",
                         help="print a team's badge, every meter look, then its logo "
                              "drawn in each style, to see which ones your terminal font "
@@ -84090,7 +84919,7 @@ def main(argv=None):
     oneshot = any([args.scores, args.box, args.standings, args.json, args.stats, args.bets,
                    args.team_stats, args.plays, args.favorites, args.odds,
                    args.playoffs, args.logo_test, args.medals, args.list_events,
-                   args.kim, args.today])
+                   args.kim, args.today, args.rankings])
     if oneshot:
         try:
             return run_oneshot(config, args)
