@@ -134,7 +134,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a sortable Stats tab of every team's numbers and each team's players, standings, the playoff bracket (or the playoff picture) with championship odds, and filters by conference, division and the Top 25.
 - **Every team:** a team page, the season game by game beside a dashboard of it, and its roster with a card for every player.
-- **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded against their closing lines, and Ask Kim ($) for the week's three best bets.
+- **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded on sportst's own pre-game picks (had you bet them, won or lost, and by how much) and against their closing lines, and Ask Kim ($) for the week's three best bets.
 - **Game day:** a BottomLine ticker of every league's scores, a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs), every round's results, both championships with the points still to race for, the circuit or track of the weekend and who has won there (an F1 circuit's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.11.0
+sportst --version               # sportst 8.12.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.11.0
+py sportst --version            # sportst 8.12.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.10.0 to 8.11.0)
+### Upgrading from an earlier version (for example 8.11.0 to 8.12.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.11.0
+sportst --version               # sportst 8.12.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.11.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.12.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -422,7 +422,7 @@ The Olympics open on the Games under way or starting within six weeks, or else t
 
 P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA, `4` WNBA, `5` CBB (men's, Division I), `6` WCBB (women's, Division I), `7` NHL, `8` AHL, `i` CHKY (men's, Division I), `9` MLB, `0` MiLB, `a` CBASE (Division I), `d` CSOFT (Division I), `m` MLS, `w` NWSL, `l` EPL (the Premier League), `r` F1, `n` NASCAR, `o` PGA (the PGA Tour), `t` Tennis (ATP and WTA), `f` Winter Olympics (Milano Cortina 2026), `h` Summer Olympics (Paris 2024).
 
-The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same twenty-two in order. The picker lists every league all year, in season or not; the rail's League list (section 6) shows only the leagues in season. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings.
+The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same twenty-two in order. The picker lists every league all year, in season or not; the rail's League list (section 6) shows only the leagues in season. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings. In the Clubhouse layout the wordmark at the top of the rail turns into the league's name for three seconds as you pick it (section 6).
 
 ## 5. The Olympics
 
@@ -461,7 +461,7 @@ The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 P
 
 ### The Clubhouse layout
 
-sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them), the screens with their keys, the leagues in season with how many games each has on now, and under them the BottomLine's scores a league to a page, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too, and LEAGUE says in season while some are left off. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
+sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them; below), the screens with their keys, the leagues in season with how many games each has on now, and under them the BottomLine's scores a league to a page, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too, and LEAGUE says in season while some are left off. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. **League name turns:** pick another league (the picker, L, the rail, or a game in another league) and the wordmark turns into the league's name, NFL. in the wordmark's own letters over the same green and white stripes, for three seconds, then turns back. Each time it is one of five turns picked at random, never the same twice running: a **flip board** (each letter flaps over like a departure board's), a **stripe sweep** (the three stripes run back over the name as tall bands and leave the new one behind), a **reel roll** (each letter rolls up out of sight like a scoreboard's reel and the new ones roll in), a **channel change** (the picture shrinks to a bright line like an old set's between channels, a burst of snow, and the new name opens out of the line) and a **speed streak** (the wordmark speeds off to the right and the new name races in from the left, brakes past its mark and settles). Where the terminal shows no pictures the same five play in text; Settings → Display → League name turns → off keeps the wordmark still. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
 
 Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a strip** of keys along the top, and the BottomLine and the wire go back along the foot. Settings → Display → Layout → Classic gives the boxed layout of 7.x instead: the tab bar in a box across the top, every panel outlined, the BottomLine and the wire along the foot. It changes at once, and I on any screen explains the layout in front of you.
 
@@ -602,7 +602,7 @@ Each also has a **Betting** tab of Kalshi's open markets as chances (the next ra
 
 On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). Enter, space or a second click opens a title's card.
 
-A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
+A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
 ### The Game Center (Z, on any game)
 
@@ -735,7 +735,17 @@ The choice is saved. A book's number far from every other book's (another market
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
-Once some finals are in, **how the day's lines did** grades them against their closing lines (the books' consensus): who covered, over or under, the upsets and the day's tally (tab moves to it).
+**How the day's bets did.** Once some finals are in (the week's, in football), the tab grades each one on sportst's own read before it started: the bet it rated highest, at the number, price and stake it named, settled as a sportsbook would settle it, so you can see whether following its advice won or lost. A scorecard leads: sportst's picks won-lost (and pushed), the units they won or lost at its stakes (1u is 1% of a bankroll), the return on those stakes, the winners it called, favourites against the spread, overs and unders, the upsets, and its record over the line history kept. Under it the games come in groups:
+
+| Group | |
+| --- | --- |
+| sportst's picks | the games it advised a bet on, most stars first: ✔ WON, ✘ LOST or ● PUSH, the units, the pick with its stars and price, and the stake |
+| no bet | the games it read and saw no edge in: nothing advised, nothing won or lost |
+| not read | the games no copy of sportst read before they started, so there is nothing to grade |
+
+Each game also shows its final, the closing line (the books' consensus, else ESPN's), who covered (a moneyline league: whether the favourite won), the total over or under, and the side sportst picked to win with its chance, ticked when it won. Beside the lines the results are a box of their own (tab moves to it); with nothing left to bet they fill the tab. A soccer game is settled on its ninety minutes, and waits under not settled yet until that score is known.
+
+sportst reads a game whenever a Betting tab (or `sportst --bets`) shows it before the start, keeps its last read in its line history and never reads a game again once it has started. To have every game read, leave sportst on a league's Betting tab, or run `sportst --bets` from cron (section 13).
 
 ### How sportst projects a game
 
@@ -913,10 +923,11 @@ Every game carries its line: the spread (the run line in baseball, the puck line
 
 **Upset watch:** when a real favourite is losing, tied late or barely ahead late, its game is tinted orange on the scoreboard and listed in the footer, and U jumps to the next one. A real favourite has a spread of at least 3 points or a moneyline of -150 or shorter (both adjustable, section 17); a three-run lead counts as safe in baseball, two goals in hockey and eight points in football.
 
-ESPN drops the odds from its scoreboard the moment a game starts, so sportst keeps its own copy in `~/.cache/sportst/lines.json`, recording every change it sees; for a game that started before sportst saw its line, it asks ESPN's core API, which still has it. To keep tracking lines while the app is closed, run it from cron:
+ESPN drops the odds from its scoreboard the moment a game starts, so sportst keeps its own copy in `~/.cache/sportst/lines.json`, recording every change it sees; for a game that started before sportst saw its line, it asks ESPN's core API, which still has it. To keep tracking lines while the app is closed, run it from cron, and add `--bets` to have sportst read every game before it starts, for the Betting tab's results (section 9):
 
 ```
 */30 * * * * /home/you/.local/bin/sportst --scores -L nfl > /dev/null 2>&1
+5 * * * * /home/you/.local/bin/sportst --bets -L nba > /dev/null 2>&1
 ```
 
 ## 14. Colours and logos
@@ -952,7 +963,7 @@ ESPN numbers college baseball teams apart from its other college sports, so spor
 
 Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it finds itself in one. WezTerm needs its Kitty graphics on (`config.enable_kitty_graphics = true` in its wezterm.lua; sportst's own window on Windows has them on). Wherever this README says Kitty and Ghostty, WezTerm counts too. Pictures replace the text art for:
 
-- **the wordmark:** sportst. over its two racing stripes at the top of the rail, drawn at the terminal's own cell size (in the Classic layout, the Overview's SPORTS TERMINAL title in chrome in your scheme's colours);
+- **the wordmark:** sportst. over its two racing stripes at the top of the rail, drawn at the terminal's own cell size, and its five turns into a league's name (in the Classic layout, the Overview's SPORTS TERMINAL title in chrome in your scheme's colours);
 - **the trophies** in a college rivalry game's corner on the Scoreboard (football, basketball, hockey and baseball), from your own photos (below);
 - **logos:** big beside the Game Center's score, under a final and on a team's page; small beside every team down the lists;
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
@@ -1439,6 +1450,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `olympic_events` | `{}` | the sport each Olympics opens on, saved when you pick one with E |
 | `layout` | `clubhouse` | clubhouse (the rail, labels and hairlines) or classic (the tab bar and boxes) |
 | `rail_leagues` | `season` | the rail's League list: season (the leagues in season, any with a game today and the one on screen) or all |
+| `logo_turns` | `true` | picking another league turns the rail's wordmark into its name for three seconds, by one of five turns at random; false keeps it still |
 | `color_scheme` | `clubhouse` | clubhouse, espn, abc, cbs or nbc (section 14) |
 | `team_colors` | `true` | false turns team colouring off |
 | `color_floor` | `0.62` | the legibility floor for dark team colours |
@@ -1468,7 +1480,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `upset_min_moneyline` | `-150` | the moneyline at or below which a team counts as a real favourite |
 | `upset_close_spread` | `7.0` | how big a favourite must be for the CLOSE alert |
 | `upset_bell` | `false` | ring the bell on a new alert |
-| `line_history_days` | `21` | how long saved lines are kept |
+| `line_history_days` | `21` | how long saved lines, and sportst's reads before each start, are kept |
 | `timeout_seconds` | `15` | the per-request HTTP timeout |
 | `api_host` | `site.api.espn.com` | which ESPN host to try first |
 | `clip_player` | `auto` | what plays a scoring play's clip: auto, mpv, ffplay, vlc or browser |
@@ -1518,7 +1530,7 @@ Every view also prints as plain text, in full colour when the output is a termin
 | `--playoffs` | the bracket, or the playoff picture while the season is on; college football and basketball: the bracket alone, each team's odds in a game to come |
 | `--rankings` | every poll and ranking, as the Rankings tab has them, with `-L cfb`, `cbb` or `wcbb` |
 | `--medals` | an Olympic medal table (with `-L owg` or `osg`) |
-| `--bets` | the Betting tab: lines, projections and value picks; F1, NASCAR, golf and tennis: Kalshi's markets |
+| `--bets` | the Betting tab: lines, projections and value picks, then how the day's (or week's) finished games did against sportst's reads, which it keeps; F1, NASCAR, golf and tennis: Kalshi's markets |
 | `--kim` | Ask Kim: the week's three best bets |
 | `--book NAME` | with `--bets` or `--kim`: avg, best, or one sportsbook (FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada) |
 | `--odds ID` | a game's betting line, its movement and the result against it |
