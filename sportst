@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.11.0"
+VERSION = "8.12.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -783,6 +783,9 @@ DEFAULT_CONFIG = {
     # 8.3.0: the rail's League list: "season" (the leagues in season, any
     # with a game today and the one on screen) or "all"; P lists every one
     "rail_leagues": "season",
+    # 8.12.0: another league picked turns the rail's wordmark into its name
+    # for three seconds and back (one of five turns at random)
+    "logo_turns": True,
     "color_scheme": "clubhouse",
     "refresh_seconds": 30,
     "auto_refresh": True,
@@ -1031,7 +1034,7 @@ class DistanceField:
     def paint(self, layers, rgb):
         """Lay the shapes over premultiplied (red, green, blue, alpha) layers
         in a colour (r, g, b from 0 to 1), each pixel as much as they cover it."""
-        red, green, blue, alpha = layers
+        red, green, blue, alpha = layers[:4]
         cr, cg, cb = rgb
         for i, dist in enumerate(self.d):
             c = 0.5 - dist
@@ -1179,6 +1182,850 @@ def wordmark_text():
     return [Line([(" ", "normal"), ("sportst", f"@{ink}~b"), (".", f"@{dot}~b"),
                   ("  ", "normal"), (level * 9, f"@{first}")]),
             Line([(" " * 9, "normal"), (under * 9, f"@{second}"), (" ", "normal")])]
+
+
+# 8.12.0: another league picked (the picker, L, the rail, a game opened in
+# another league) turns the rail's wordmark into the league's name - NFL. and
+# the stripes, in the wordmark's own letters - for three seconds, and back.
+# Five turns, one picked at random each time (never the same twice running):
+# a flip board, a stripe sweep, a reel roll, a channel change and a speed
+# streak. Where the terminal shows pictures each way is a sheet of frames
+# made off the main thread (SheetMaker) and played at LOGO_TURN_FPS by
+# choosing the sheet's rows; elsewhere the same five are played in text
+# (logo_turn_text). The capitals below are drawn in the wordmark's way:
+# round strokes, squared corners, the same slant and stretch.
+LOGO_TURNS = ("flip", "sweep", "roll", "tune", "streak")
+LOGO_TURN_NAMES = {"flip": "flip board", "sweep": "stripe sweep", "roll": "reel roll",
+                   "tune": "channel change", "streak": "speed streak"}
+LOGO_TURN_SECONDS = {"flip": 0.72, "sweep": 0.62, "roll": 0.70, "tune": 0.80,
+                     "streak": 0.72}
+LOGO_TURN_FPS = 24
+LOGO_TURN_HOLD = 3.0             # seconds on the league's name
+LOGO_TURN_WAIT = 2.5             # seconds a turn waits for its frames before it gives up
+LOGO_CAP = 29.5                  # the capitals' height, design pixels
+LOGO_CAP_GAP = 3.6               # between two capitals (the small letters have 3.2)
+LOGO_LABELS = {"owg": "OWG", "osg": "OSG", "tennis": "TENNIS"}
+
+
+def logo_label(league):
+    """The name a league's turn spells: its short name in capitals (MiLB keeps
+    its small i), the Olympics as OWG and OSG."""
+    league = family(league)
+    label = LOGO_LABELS.get(league) or LEAGUE_SHORT.get(league) or league.upper()
+    return label if label == "MiLB" else label.upper()
+
+
+def wordmark_caps(r, wide):
+    """Capitals for the leagues' names in the wordmark's letters: {char:
+    (advance, strokes)}, y = 0 at the capitals' top and LOGO_CAP at the
+    baseline, round strokes of radius r, stretched `wide` sideways (as
+    wordmark_letters); the small i for MiLB."""
+    arc, line = wordmark_arc, wordmark_line
+    top, bot, c = r, LOGO_CAP - r, 4.5
+    mid = LOGO_CAP * 0.5
+
+    def path(*parts):
+        out = []
+        for part in parts:
+            out += part if not out else part[1:]
+        return out
+
+    def corner(x, y, k, a0, a1):
+        return arc(x, y, k, k, a0, a1, 10)
+
+    glyphs = {}
+
+    def glyph(ch, width, *strokes):
+        glyphs[ch] = (width, [s for s in strokes if s])
+
+    def span(width):
+        return width * wide, r, width * wide - r
+
+    w, x0, x1 = span(19.5)      # A: squared, its bar a hair under the middle
+    glyph("A", w, path(line((x0, bot), (x0, top + c)), corner(x0 + c, top + c, c, 180, 270),
+                       line((x0 + c, top), (x1 - c, top)), corner(x1 - c, top + c, c, 270, 360),
+                       line((x1, top + c), (x1, bot))),
+          line((x0, mid + 1.0), (x1, mid + 1.0)))
+    w, x0, x1 = span(19.0)      # B: two bowls, the upper a little narrower
+    xb, mb, k = x1 - 1.6, mid - 0.4, 4.0
+    glyph("B", w, path(line((x0, bot), (x0, top)), line((x0, top), (xb - k, top)),
+                       corner(xb - k, top + k, k, 270, 360), line((xb, top + k), (xb, mb - k)),
+                       corner(xb - k, mb - k, k, 0, 90), line((xb - k, mb), (x0, mb))),
+          path(line((x0, mb), (x1 - k, mb)), corner(x1 - k, mb + k, k, 270, 360),
+               line((x1, mb + k), (x1, bot - k)), corner(x1 - k, bot - k, k, 0, 90),
+               line((x1 - k, bot), (x0, bot))))
+    for ch, size in (("C", 18.0), ("E", 16.5), ("G", 19.5)):   # a box open on the right
+        w, x0, x1 = span(size)
+        shell = [line((x1, top), (x0 + c, top)), corner(x0 + c, top + c, c, 270, 180),
+                 line((x0, top + c), (x0, bot - c)), corner(x0 + c, bot - c, c, 180, 90)]
+        if ch == "G":
+            shell += [line((x0 + c, bot), (x1 - c, bot)), corner(x1 - c, bot - c, c, 90, 0),
+                      line((x1, bot - c), (x1, mid + 0.5)),
+                      line((x1, mid + 0.5), ((x0 + x1) / 2 + 1.5, mid + 0.5))]
+        else:
+            shell.append(line((x0 + c, bot), (x1, bot)))
+        glyph(ch, w, path(*shell), line((x0, mid), (x1 - 2.2, mid)) if ch == "E" else None)
+    w, x0, x1 = span(16.0)
+    glyph("F", w, path(line((x0, bot), (x0, top + c)), corner(x0 + c, top + c, c, 180, 270),
+                       line((x0 + c, top), (x1, top))),
+          line((x0, mid), (x1 - 2.4, mid)))
+    w, x0, x1 = span(19.5)
+    glyph("H", w, line((x0, top), (x0, bot)), line((x1, top), (x1, bot)),
+          line((x0, mid), (x1, mid)))
+    glyph("I", 2 * r, line((r, top), (r, bot)))
+    w, x0, x1 = span(18.5)
+    glyph("K", w, line((x0, top), (x0, bot)), line((x1, top), (x0 + 1.5, mid)),
+          line((x0 + 5.5, mid - 2.0), (x1, bot)))
+    w, x0, x1 = span(15.0)
+    glyph("L", w, path(line((x0, top), (x0, bot - c)), corner(x0 + c, bot - c, c, 180, 90),
+                       line((x0 + c, bot), (x1, bot))))
+    w, x0, x1 = span(24.0)      # M: two stems and a V past the middle; W the same upside down
+    xm = (x0 + x1) / 2
+    glyph("M", w, path(line((x0, bot), (x0, top)), line((x0, top), (xm, mid + 3.5)),
+                       line((xm, mid + 3.5), (x1, top)), line((x1, top), (x1, bot))))
+    glyph("W", w, path(line((x0, top), (x0, bot)), line((x0, bot), (xm, mid - 3.5)),
+                       line((xm, mid - 3.5), (x1, bot)), line((x1, bot), (x1, top))))
+    w, x0, x1 = span(19.5)
+    glyph("N", w, path(line((x0, bot), (x0, top)), line((x0, top), (x1, bot)),
+                       line((x1, bot), (x1, top))))
+    w, x0, x1 = span(20.0)
+    ring = (arc(x1 - c, top + c, c, c, -90, 0, 10) + arc(x1 - c, bot - c, c, c, 0, 90, 10)
+            + arc(x0 + c, bot - c, c, c, 90, 180, 10) + arc(x0 + c, top + c, c, c, 180, 270, 10))
+    glyph("O", w, ring + ring[:1])
+    for ch, size in (("P", 18.5), ("R", 19.5)):
+        w, x0, x1 = span(size)
+        mp, k = mid + 1.0, 4.0
+        xb = x1 if ch == "P" else x1 - 0.6
+        glyph(ch, w, path(line((x0, bot), (x0, top)), line((x0, top), (xb - k, top)),
+                          corner(xb - k, top + k, k, 270, 360), line((xb, top + k), (xb, mp - k)),
+                          corner(xb - k, mp - k, k, 0, 90), line((xb - k, mp), (x0, mp))),
+              line((x0 + 7.5, mp), (x1, bot)) if ch == "R" else None)
+    w, x0, x1 = span(18.5)      # S: the small s, as tall as a capital
+    c2 = min(c, (mid - top) / 2) + 0.6
+    glyph("S", w, path(line((x1, top), (x0 + c2, top)), corner(x0 + c2, top + c2, c2, 270, 180),
+                       line((x0, top + c2), (x0, mid - c2)), corner(x0 + c2, mid - c2, c2, 180, 90),
+                       line((x0 + c2, mid), (x1 - c2, mid)), corner(x1 - c2, mid + c2, c2, 270, 360),
+                       line((x1, mid + c2), (x1, bot - c2)), corner(x1 - c2, bot - c2, c2, 0, 90),
+                       line((x1 - c2, bot), (x0, bot))))
+    w = 17.0 * wide
+    glyph("T", w, line((r - 0.6, top), (w - r + 0.6, top)), line((w / 2, top), (w / 2, bot)))
+    w, x0, x1 = span(19.0)      # Y: a squared cup on a stem
+    xm, ym = (x0 + x1) / 2, mid + 1.0
+    glyph("Y", w, path(line((x0, top), (x0, ym - c)), corner(x0 + c, ym - c, c, 180, 90),
+                       line((x0 + c, ym), (x1 - c, ym)), corner(x1 - c, ym - c, c, 90, 0),
+                       line((x1, ym - c), (x1, top))),
+          line((xm, ym), (xm, bot)))
+    w = 11.0 * wide
+    xs = w - r - 1.0
+    glyph("1", w, path(line((r, top + 5.5), (xs - 3.5, top)), line((xs - 3.5, top), (xs, top)),
+                       line((xs, top), (xs, bot))))
+    stem = LOGO_CAP - WORDMARK_XH + r
+    glyph("i", 2 * r, line((r, stem), (r, LOGO_CAP - r)), [(r, LOGO_CAP - WORDMARK_XH - 4.2)])
+    return glyphs
+
+
+def logo_bbox(layers):
+    """(x0, y0, x1, y1) of the pixels a layer covers, as indexes, or None:
+    a word's plates carry theirs (LogoPlates.word), worked out once."""
+    if len(layers) > 5:
+        return layers[5]
+    alpha, width = layers[3], layers[4]
+    lit = [i for i, a in enumerate(alpha) if a > 0]
+    if not lit:
+        return None
+    rows = (lit[0] // width, lit[-1] // width)
+    xs = [i % width for i in lit]
+    return min(xs), rows[0], max(xs), rows[1]
+
+
+class LogoPlates:
+    """The wordmark's geometry at a cell size, as wordmark_png lays it out,
+    and words drawn in it (8.12.0): each letter, the full stop and the
+    stripes as premultiplied (red, green, blue, alpha) layers the picture's
+    size, with its width as a fifth item."""
+
+    def __init__(self, cell, rows=WORDMARK_ROWS, max_cols=RAIL_WIDTH - 9):
+        cw, ch = max(4.0, float(cell[0])), max(8.0, float(cell[1]))
+        self.cw, self.ch = cw, ch
+        box_w, box_h = WORDMARK_BOX
+        self.scale = min(ch * rows / box_h, (max_cols * cw - 2) / WORDMARK_WIDTH)
+        self.cols = int(math.ceil((WORDMARK_WIDTH * self.scale + 2) / cw - 1e-6))
+        self.width = max(1, int(round(self.cols * cw)))
+        self.height = max(1, int(round(rows * ch)))
+        self.oy = (rows * ch - box_h * self.scale) / 2
+        self.lean = math.tan(math.radians(WORDMARK_SHEAR))
+        self.colours = [tuple(v / 255.0 for v in hex_to_rgb(value)) for value in
+                        (WORDMARK_INK, WORDMARK_DOT) + tuple(WORDMARK_STRIPES)]
+        self.r = WORDMARK_STROKE
+        self.small = wordmark_letters(self.r, WORDMARK_WIDE)
+        self.caps = wordmark_caps(self.r, WORDMARK_WIDE)
+        self.words = {}
+        self.cut = {}
+
+    def at(self, x, y):
+        """The design's pixels to the picture's, leaning right (wordmark_png)."""
+        return 1.0 + (x + (WORDMARK_BASE - y) * self.lean) * self.scale, self.oy + y * self.scale
+
+    def blank(self):
+        n = self.width * self.height
+        return [[0.0] * n, [0.0] * n, [0.0] * n, [0.0] * n, self.width]
+
+    def paint(self, layers, strokes, radius, rgb):
+        field = DistanceField(self.width, self.height)
+        for line in strokes:
+            field.stroke([self.at(px, py) for px, py in line], radius * self.scale)
+        field.paint(layers, rgb)
+
+    def stripes(self, start, end=WORDMARK_WIDTH - 2, layers=None):
+        """The three stripes from design x `start` to `end`, as wordmark_png
+        draws them, onto `layers` (new ones by default)."""
+        layers = layers or self.blank()
+        band = 3.4
+        slant = band * self.lean * 1.6
+        y = WORDMARK_BASE - WORDMARK_XH + 9.0
+        for shade in self.colours[2:]:
+            if end - start > 1:
+                field = DistanceField(self.width, self.height)
+                field.polygon([[self.at(start, y), self.at(end, y),
+                                self.at(end - slant, y + band), self.at(start - slant, y + band)]])
+                field.paint(layers, shade)
+            y += band + 1.4
+        return layers
+
+    def stripes_from(self, start, base):
+        """The stripes from design x `start`, cut from one plate of them
+        drawn from `base` (at or left of `start`) along their slanted left
+        edge: the reel roll's sliding stripes for about the cost of a copy a
+        frame, where drawing them would cost three polygons."""
+        plate = self.cut.get(base)
+        if plate is None:
+            plate = self.stripes(base)
+            plate.append(logo_bbox(plate))
+            self.cut = {base: plate}
+        out = [list(plate[0]), list(plate[1]), list(plate[2]), list(plate[3]), self.width]
+        if start <= base + 0.01 or not plate[5]:
+            return out
+        left, first, _, last = plate[5]
+        band, gap = 3.4, 1.4
+        slant = band * self.lean * 1.6
+        top = WORDMARK_BASE - WORDMARK_XH + 9.0
+        across = (slant + band * self.lean) * self.scale        # the edge's lean, in pixels
+        cosine = band * self.scale / math.hypot(across, band * self.scale)
+        width = self.width
+        for y in range(first, last + 1):
+            yd = (y + 0.5 - self.oy) / self.scale
+            k = min(2, max(0, int((yd - top) // (band + gap))))
+            t = min(1.0, max(0.0, (yd - top - k * (band + gap)) / band))
+            edge = 1.0 + (start - slant * t + (WORDMARK_BASE - yd) * self.lean) * self.scale
+            row = y * width
+            for x in range(left, min(width, int(edge + 2))):
+                cover = 0.5 + (x + 0.5 - edge) * cosine
+                if cover >= 1:
+                    continue
+                j = row + x
+                cover = max(0.0, cover)
+                for layer in out[:4]:
+                    layer[j] *= cover
+        return out
+
+    def word(self, text):
+        """A word's parts: {"letters": [(layers, x0, x1)] (design x), "dot",
+        "stripes", "flat" (all of it on one plate, as wordmark_png paints the
+        wordmark: "sportst" is the wordmark pixel for pixel), "stripe_start",
+        "dot_x"}, made once a word."""
+        if text in self.words:
+            return self.words[text]
+        while len(self.words) > 3:
+            self.words.pop(next(k for k in self.words if k != APP))
+        r, base = self.r, WORDMARK_BASE
+        placed = []
+        if text == APP:
+            x, top, gap, shapes = 2.0, base - WORDMARK_XH, 3.2, self.small
+        else:
+            x, top, gap, shapes = 2.0, base - LOGO_CAP, LOGO_CAP_GAP, self.caps
+        for char in text:
+            advance, lines = shapes.get(char) or shapes.get(char.upper()) or (0.0, [])
+            placed.append(([[(px + x, py + top) for px, py in line] for line in lines],
+                           x, x + advance))
+            x += advance + gap
+        dot_x = (x if text == APP else x - gap + 3.2) + 0.6 + (r - 2.45)
+        start = dot_x + 2 * r + 4.5
+        out = {"dot_x": dot_x, "stripe_start": start, "stripes": self.stripes(start)}
+        out["letters"] = []
+        for strokes, x0, x1 in placed:
+            layers = self.blank()
+            self.paint(layers, strokes, r, self.colours[0])
+            out["letters"].append((layers, x0, x1))
+        out["dot"] = self.blank()
+        self.paint(out["dot"], [[(dot_x + r, base - r)]], r + 0.2, self.colours[1])
+        flat = self.stripes(start)
+        self.paint(flat, [line for strokes, _, _ in placed for line in strokes], r,
+                   self.colours[0])
+        self.paint(flat, [[(dot_x + r, base - r)]], r + 0.2, self.colours[1])
+        out["flat"] = flat
+        bare = self.blank()                 # the letters and the stop, no stripes
+        for layers, _, _ in out["letters"]:
+            logo_over(bare, layers)
+        logo_over(bare, out["dot"])
+        out["bare"] = bare
+        for layers in [flat, bare, out["dot"]] + [item[0] for item in out["letters"]]:
+            layers.append(logo_bbox(layers))
+        self.words[text] = out
+        return out
+
+    def px(self, x):
+        """Design x at the baseline, in the picture's pixels."""
+        return self.at(x, WORDMARK_BASE)[0]
+
+
+def layers_rgba(layers):
+    """Premultiplied layers as straight RGBA bytes (wordmark_png's way)."""
+    red, green, blue, alpha = layers[:4]
+    out = bytearray(len(alpha) * 4)
+    for i, a in enumerate(alpha):
+        if a <= 0:
+            continue
+        if a > 1:
+            a = 1.0
+        out[i * 4] = max(0, min(255, int(round(red[i] / a * 255))))
+        out[i * 4 + 1] = max(0, min(255, int(round(green[i] / a * 255))))
+        out[i * 4 + 2] = max(0, min(255, int(round(blue[i] / a * 255))))
+        out[i * 4 + 3] = min(255, int(round(a * 255)))
+    return bytes(out)
+
+
+def logo_over(dst, src, alpha=1.0):
+    """src over dst (premultiplied layers), times alpha."""
+    dr, dg, db, da = dst[:4]
+    sr, sg, sb, sa = src[:4]
+    for i, a in enumerate(sa):
+        if a <= 0:
+            continue
+        a *= alpha
+        inv = 1 - a
+        dr[i] = sr[i] * alpha + dr[i] * inv
+        dg[i] = sg[i] * alpha + dg[i] * inv
+        db[i] = sb[i] * alpha + db[i] * inv
+        da[i] = a + da[i] * inv
+
+
+def logo_copy(dst, src, clip):
+    """src's pixels in clip (x0, y0, x1, y1) laid straight into dst."""
+    width = dst[4]
+    x0, y0, x1, y1 = (int(round(v)) for v in clip)
+    x0, x1 = max(0, x0), min(width, x1)
+    for y in range(max(0, y0), min(len(dst[3]) // width, y1)):
+        a, b = y * width + x0, y * width + x1
+        for channel in range(4):
+            dst[channel][a:b] = src[channel][a:b]
+
+
+def logo_blit(dst, src, fx=None, fy=None, alpha=1.0, clip=None, tint=None, shift=None):
+    """src drawn over dst through a transform that keeps x and y apart:
+    fx(X) and fy(Y) give the source x and y a destination pixel's centre
+    comes from (None: the same one), shift[Y] moves row Y's source x on by
+    whole pixels; sampled bilinear. clip: (x0, y0, x1, y1) of destination
+    pixels drawn; tint: (rgb, share) mixed into the colour."""
+    width = dst[4]
+    height = len(dst[3]) // width
+    box = logo_bbox(src)
+    if not box or alpha <= 0:
+        return
+    bx0, by0, bx1, by1 = box
+    x0, y0, x1, y1 = clip or (0, 0, width, height)
+    x0, y0 = max(0, int(math.floor(x0))), max(0, int(math.floor(y0)))
+    x1, y1 = min(width, int(math.ceil(x1))), min(height, int(math.ceil(y1)))
+    if x0 >= x1 or y0 >= y1:
+        return
+    sr, sg, sb, sa = src[:4]
+    dr, dg, db, da = dst[:4]
+    columns = []
+    for X in range(x0, x1):
+        sx = (fx(X + 0.5) if fx else X + 0.5) - 0.5
+        ix = int(math.floor(sx))
+        columns.append((X, ix, 1.0 - (sx - ix), sx - ix))
+    tr = tg = tb = share = 0.0
+    if tint:
+        (tr, tg, tb), share = tint
+    keep = 1.0 - share
+    for Y in range(y0, y1):
+        sy = (fy(Y + 0.5) if fy else Y + 0.5) - 0.5
+        iy = int(math.floor(sy))
+        if iy + 1 < by0 or iy > by1:
+            continue
+        ty = sy - iy
+        taps = [(row * width, wy) for row, wy in ((iy, 1 - ty), (iy + 1, ty))
+                if wy > 1e-9 and by0 <= row <= by1]
+        move = shift[Y] if shift else 0
+        out = Y * width
+        for X, ix, w0, w1 in columns:
+            ix += move
+            if ix + 1 < bx0 or ix > bx1:
+                continue
+            first, second = ix >= bx0 and w0 > 1e-9, ix + 1 <= bx1 and w1 > 1e-9
+            r_ = g_ = b_ = a_ = 0.0
+            for base, wy in taps:
+                j = base + ix
+                if first:
+                    a = sa[j]
+                    if a > 0:
+                        k = w0 * wy
+                        r_ += sr[j] * k
+                        g_ += sg[j] * k
+                        b_ += sb[j] * k
+                        a_ += a * k
+                if second:
+                    a = sa[j + 1]
+                    if a > 0:
+                        k = w1 * wy
+                        r_ += sr[j + 1] * k
+                        g_ += sg[j + 1] * k
+                        b_ += sb[j + 1] * k
+                        a_ += a * k
+            a_ *= alpha
+            if a_ <= 0.001:
+                continue
+            if share:
+                r_ = r_ * alpha * keep + tr * a_ * share
+                g_ = g_ * alpha * keep + tg * a_ * share
+                b_ = b_ * alpha * keep + tb * a_ * share
+            else:
+                r_, g_, b_ = r_ * alpha, g_ * alpha, b_ * alpha
+            i = out + X
+            inv = 1 - a_
+            dr[i] = r_ + dr[i] * inv
+            dg[i] = g_ + dg[i] * inv
+            db[i] = b_ + db[i] * inv
+            da[i] = a_ + da[i] * inv
+
+
+def _ease(t):
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
+    return t * t * (3 - 2 * t)
+
+
+def _ease_in(t):
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
+    return t * t * t
+
+
+def _ease_out(t):
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
+    return 1 - (1 - t) ** 3
+
+
+def _ease_back(t, k=1.6):
+    t = (0.0 if t < 0 else (1.0 if t > 1 else t)) - 1
+    return 1 + t * t * ((k + 1) * t + k)
+
+
+def _turn_flip(P, old, new, t, i):
+    """A flip board: each column of cells a flap, flipping one after another
+    from the left - the old top half folds down over the hinge, the new
+    bottom half drops from it."""
+    out = P.blank()
+    w, h = P.width, P.height
+    a, b = old["flat"], new["flat"]
+    hinge = h / 2
+    stagger = 0.55 / max(1, P.cols - 1)
+    for col in range(P.cols):
+        x0, x1 = int(round(col * P.cw)), int(round((col + 1) * P.cw))
+        p = (t - col * stagger) / 0.45
+        if p <= 0 or p >= 1:
+            logo_copy(out, a if p <= 0 else b, (x0, 0, x1, h))
+            continue
+        logo_copy(out, b, (x0, 0, x1, hinge))
+        logo_copy(out, a, (x0, hinge, x1, h))
+        k = math.cos(p * math.pi)
+        dark = ((0.05, 0.06, 0.06), 0.65 * (1 - abs(k)))
+        if k > 0.02:
+            logo_blit(out, a, fy=lambda y, k=k: hinge - (hinge - y) / k,
+                      clip=(x0, hinge - hinge * k, x1, hinge), tint=dark)
+        elif k < -0.02:
+            logo_blit(out, b, fy=lambda y, k=-k: hinge + (y - hinge) / k,
+                      clip=(x0, hinge, x1, hinge + (h - hinge) * -k), tint=dark)
+        row = int(hinge) * w
+        for x in range(x0, min(x1, w)):
+            for layer in out[:3]:
+                layer[row + x] *= 0.35
+    return out
+
+
+def _turn_sweep(P, old, new, t, i):
+    """A stripe sweep: the three stripes run back over the wordmark as tall
+    bands, mint, cream and deep mint, one after another, and leave the new
+    name behind them."""
+    out = P.blank()
+    w, h = P.width, P.height
+    a, b = old["flat"], new["flat"]
+    band_len = w * 0.42
+    travel = w + band_len + h * P.lean + 8
+    gap, delay = 2.0, 0.12
+    strip_h = (h - gap * 2) / 3
+    span = 1 - delay * 2
+    red, green, blue, alpha = out[:4]
+    for k in range(3):
+        y0 = k * (strip_h + gap)
+        y1 = h if k == 2 else y0 + strip_h + gap
+        lead = w + 4 - travel * _ease((t - k * delay) / span)
+        cr, cg, cb = P.colours[2 + k]
+        band_bottom = int(round(y0 + strip_h))
+        for y in range(int(round(y0)), min(h, int(round(y1)))):
+            shift = (h - y) * P.lean
+            lx, rx = lead + shift, lead + band_len + shift
+            in_band = y < band_bottom or k == 2
+            row = y * w
+            cut_a = max(0, min(w, int(math.ceil(lx - 0.5))))
+            cut_b = max(0, min(w, int(math.floor(rx - 0.5)) + 1))
+            for channel, layer in enumerate(out[:4]):
+                layer[row:row + cut_a] = a[channel][row:row + cut_a]
+                if cut_b < w:
+                    layer[row + cut_b:row + w] = b[channel][row + cut_b:row + w]
+            if not in_band:
+                # the gap under a band: the old name or the new, as the band
+                continue
+            for x in range(cut_a, cut_b):
+                j = row + x
+                cx = x + 0.5
+                cover = max(0.0, min(1.0, cx - lx, rx - cx)) if rx - lx > 1 else 0.0
+                under = a if cx - lx < 1 else (b if rx - cx < 1 else None)
+                inv = 1 - cover
+                if under is None:
+                    red[j], green[j], blue[j], alpha[j] = cr * cover, cg * cover, cb * cover, \
+                        cover
+                else:
+                    red[j] = cr * cover + under[0][j] * inv
+                    green[j] = cg * cover + under[1][j] * inv
+                    blue[j] = cb * cover + under[2][j] * inv
+                    alpha[j] = cover + under[3][j] * inv
+    return out
+
+
+def _turn_items(P, word):
+    """[(layers, x0 px, x1 px)]: each letter, then the full stop."""
+    items = [(layers, P.px(x0), P.px(x1)) for layers, x0, x1 in word["letters"]]
+    items.append((word["dot"], P.px(word["dot_x"]), P.px(word["dot_x"] + 6)))
+    return items
+
+
+def _turn_roll(P, old, new, t, i):
+    """A reel roll: each letter rolls up out of the box like a scoreboard's
+    reel, left to right; the new name's letters roll up into it and settle,
+    and the stripes slide to their new start."""
+    h = P.height
+    start = old["stripe_start"] + (new["stripe_start"] - old["stripe_start"]) * _ease(t)
+    out = P.stripes_from(start, min(old["stripe_start"], new["stripe_start"]))
+    olds, news = _turn_items(P, old), _turn_items(P, new)
+    step_old = 0.30 / max(1, len(olds) - 1)
+    step_new = 0.30 / max(1, len(news) - 1)
+    for n, (layers, x0, x1) in enumerate(olds):
+        p = (t - n * step_old) / 0.42
+        if p <= 0:
+            logo_over(out, layers)
+        elif p < 1:
+            dy = -h * 1.05 * _ease_in(p)
+            for ghost, alpha in ((0, 1.0), (0.18, 0.28)):
+                gy = dy + h * 0.30 * ghost * (1 if p > 0.1 else 0)
+                logo_blit(out, layers, fy=lambda y, gy=gy: y - gy, alpha=alpha,
+                          clip=(x0 - 12, 0, x1 + 12, h))
+    for n, (layers, x0, x1) in enumerate(news):
+        p = (t - 0.22 - n * step_new) / 0.48
+        if p >= 1:
+            logo_over(out, layers)
+        elif p > 0:
+            dy = h * 1.05 * (1 - _ease_back(p, 1.9))
+            for ghost, alpha in (((0, 1.0), (0.18, 0.28)) if p < 0.6 else ((0, 1.0),)):
+                gy = dy + h * 0.30 * ghost
+                logo_blit(out, layers, fy=lambda y, gy=gy: y - gy, alpha=alpha,
+                          clip=(x0 - 12, 0, x1 + 12, h))
+    return out
+
+
+def _turn_tune(P, old, new, t, i):
+    """A channel change: the picture collapses to a bright line as an old set
+    does between channels, a burst of snow, then the new name opens out of
+    the line, rolling and fringed as it tunes in."""
+    out = P.blank()
+    w, h = P.width, P.height
+    a, b = old["flat"], new["flat"]
+    cy = h * 0.52
+    white = (0.95, 0.98, 0.96)
+    rnd = random.Random(i * 7919 + 17)
+    red, green, blue, alpha = out[:4]
+    if t <= 0.36:
+        p = _ease_in(t / 0.36)
+        k = max(0.035, 1 - p)
+        kx, cx = 1 - 0.10 * p, w * 0.45
+        logo_blit(out, a, fx=lambda x: cx + (x - cx) / kx, fy=lambda y: cy + (y - cy) / k,
+                  tint=(white, min(0.9, p * 1.1)),
+                  clip=(0, cy - h * k / 2 - 2, w, cy + h * k / 2 + 2))
+        if p > 0.55:
+            glow = (p - 0.55) / 0.45
+            for x in range(int(w * 0.04), int(w * 0.92)):
+                for dy, strength in ((0, 0.95), (-1, 0.5), (1, 0.5)):
+                    j = (int(cy) + dy) * w + x
+                    lit = strength * glow
+                    red[j] = white[0] * lit + red[j] * (1 - lit)
+                    green[j] = white[1] * lit + green[j] * (1 - lit)
+                    blue[j] = white[2] * lit + blue[j] * (1 - lit)
+                    alpha[j] = lit + alpha[j] * (1 - lit)
+        return out
+    if t <= 0.50:
+        p = (t - 0.36) / 0.14
+        density = 0.16 * (1 - abs(p - 0.5) * 1.2)
+        shades = [P.colours[n] for n in (0, 1, 2, 4)]
+        count = int(w * h * density)
+        for _ in range(count):
+            j = rnd.randrange(w * h)
+            c = shades[rnd.randrange(4)]
+            lit = 0.35 + rnd.random() * 0.5
+            red[j], green[j], blue[j], alpha[j] = c[0] * lit, c[1] * lit, c[2] * lit, lit
+        return out
+    p = (t - 0.50) / 0.50
+    k = max(0.035, min(1.0, _ease_back(min(1.0, p / 0.7), 1.3)))
+    settle = max(0.0, 1 - p / 0.85)
+    jitter = [-int(round((rnd.random() - 0.5) * 6 * settle)) for _ in range(h)]
+    fy = lambda y: cy + (y - cy) / k               # noqa: E731
+    if settle > 0.05:
+        for move, shade in ((2, (1.0, 0.25, 0.35)), (-2, (0.25, 0.55, 1.0))):
+            logo_blit(out, b, fx=lambda x, m=move * settle: x - m, fy=fy, shift=jitter,
+                      alpha=0.45 * settle, tint=(shade, 0.9))
+    logo_blit(out, b, fy=fy, shift=jitter, tint=(white, 0.85 * settle))
+    return out
+
+
+def _turn_streak(P, old, new, t, i):
+    """A speed streak: the wordmark speeds off to the right streaking along
+    its stripes, and the new name races in from the left, brakes past its
+    mark and settles; its stripes run out behind the full stop."""
+    out = P.blank()
+    w = P.width
+    a, bare = old["flat"], new["bare"]
+    if t < 0.42:
+        p = _ease_in(t / 0.42)
+        dx, stretch = w * 1.15 * p, 1 + 0.9 * p
+        for ghost, alpha in ((3, 0.12), (2, 0.2), (1, 0.32), (0, 1.0)):
+            gdx = dx - ghost * 9 * p * 2.2
+            logo_blit(out, a, fx=lambda x, gdx=gdx: (x - gdx) / stretch, alpha=alpha)
+        _streak_lines(P, out, max(0, dx - 40), dx * 0.9, p, i)
+        if t < 0.36:
+            return out
+    p = (t - 0.36) / 0.64
+    dx = -w * 0.95 * (1 - _ease_back(min(1.0, p / 0.75), 1.4))
+    for ghost, alpha in ((3, 0.10), (2, 0.18), (1, 0.30), (0, 1.0)):
+        if ghost and p > 0.55:
+            continue
+        gdx = dx - ghost * 10 * (1 - min(1.0, p / 0.55))
+        logo_blit(out, bare, fx=lambda x, gdx=gdx: x - gdx, alpha=alpha)
+    s = _ease_out((p - 0.35) / 0.65)
+    if s <= 0:
+        return out
+    start = new["stripe_start"]
+    end = start + (WORDMARK_WIDTH - 2 - start) * s
+    under = P.stripes(start + dx / P.scale, end + dx / P.scale)
+    logo_over(under, out)
+    return under
+
+
+def _streak_lines(P, out, x0, x1, p, i):
+    w, h = P.width, P.height
+    rnd = random.Random(i * 31 + 5)
+    if x1 <= x0:
+        return
+    red, green, blue, alpha = out[:4]
+    for _ in range(5):
+        y = int(h * (0.25 + 0.6 * rnd.random()))
+        length = (x1 - x0) * (0.4 + 0.6 * rnd.random())
+        start = x0 + (x1 - x0 - length) * rnd.random()
+        colour = P.colours[rnd.choice((2, 3, 4))]
+        for x in range(max(0, int(start)), min(w, int(start + length))):
+            j = y * w + x
+            lit = max(0.0, min(1.0, 0.55 * p * (x - start) / max(1, length)))
+            red[j] = colour[0] * lit + red[j] * (1 - lit)
+            green[j] = colour[1] * lit + green[j] * (1 - lit)
+            blue[j] = colour[2] * lit + blue[j] * (1 - lit)
+            alpha[j] = lit + alpha[j] * (1 - lit)
+
+
+def logo_turn_frames(turn, plates, old, new, fps=LOGO_TURN_FPS):
+    """The frames (layers) of one way of a turn, the last one the new word as
+    it rests."""
+    make = {"flip": _turn_flip, "sweep": _turn_sweep, "roll": _turn_roll, "tune": _turn_tune,
+            "streak": _turn_streak}[turn]
+    n = max(2, int(round(LOGO_TURN_SECONDS[turn] * fps)))
+    return [make(plates, old, new, (k + 1) / n, k) for k in range(n - 1)] + [new["flat"]]
+
+
+LOGO_PLATES = {}
+
+
+def logo_turn_sheet(cell, turn, old, new, tint=None):
+    """(PNG, frames, columns) of one way of a turn, the name `old` (APP: the
+    wordmark) into `new`: its frames one under another, two rows a frame;
+    tint: CRT mode's (made off the main thread, as the glow sheets are).
+    (None, 0, 0) when it cannot be made."""
+    try:
+        key = (round(float(cell[0]), 2), round(float(cell[1]), 2))
+        plates = LOGO_PLATES.get(key)
+        if plates is None:
+            LOGO_PLATES.clear()
+            plates = LOGO_PLATES[key] = LogoPlates(cell)
+        frames = logo_turn_frames(turn, plates, plates.word(old), plates.word(new))
+        png = png_encode(plates.width, plates.height * len(frames),
+                         b"".join(layers_rgba(layers) for layers in frames))
+        return (tint(png) if tint else png), len(frames), plates.cols
+    except Exception:  # noqa: BLE001 - a turn is a nicety, never a crash
+        return None, 0, 0
+
+
+LOGO_TEXT_WIDTH = 20             # the text wordmark's columns (wordmark_text)
+
+
+def logo_text_cells(label):
+    """A name as the text wordmark writes it (wordmark_text): two rows of
+    LOGO_TEXT_WIDTH (char, style) cells - the name in bold cream, its full
+    stop in mint, two stripes in sextants, the lower one leaning back - and
+    the column the upper stripe starts at."""
+    ink, dot, first, second = ("@" + value.lstrip("#") for value in
+                               (WORDMARK_INK, WORDMARK_DOT) + WORDMARK_STRIPES[:2])
+    level, under = sextant_char(4 | 8), sextant_char(1 | 2)
+    top = [(" ", "normal")] + [(char, ink + "~b") for char in label] + \
+        [(".", dot + "~b"), (" ", "normal"), (" ", "normal")]
+    start = len(top)
+    top += [(level, first)] * (LOGO_TEXT_WIDTH - start)
+    bottom = [(" ", "normal")] * (start - 2) + [(under, second)] * (LOGO_TEXT_WIDTH - start) \
+        + [(" ", "normal")] * 2
+    return [top[:LOGO_TEXT_WIDTH], bottom[:LOGO_TEXT_WIDTH]], start
+
+
+def text_turn_frames(turn, old, new, fps=LOGO_TURN_FPS):
+    """One way of a turn in text (8.12.0), where the terminal shows no
+    pictures: the same five turns in characters, frames of two Lines
+    LOGO_TEXT_WIDTH wide, the last the name `new` at rest."""
+    (a, a_start), (b, b_start) = logo_text_cells(old), logo_text_cells(new)
+    width = LOGO_TEXT_WIDTH
+    grey, white = "@7A808A", "@F7FAF8~b"
+    none = (" ", "normal")
+    ink, dot, first, second = ("@" + value.lstrip("#") for value in
+                               (WORDMARK_INK, WORDMARK_DOT) + WORDMARK_STRIPES[:2])
+    level, under = sextant_char(4 | 8), sextant_char(1 | 2)
+    shades = [ink, dot, first, second]
+    n = max(2, int(round(LOGO_TURN_SECONDS[turn] * fps)))
+    frames = []
+    for k in range(n - 1):
+        t = (k + 1) / n
+        rnd = random.Random(k * 7919 + len(old) * 31 + len(new))
+        rows = [[none] * width, [none] * width]
+        if turn == "flip":
+            # each column a flap: the old top half falls (a flap's edge at
+            # the hinge), the new one lands under it
+            for x in range(width):
+                p = (t - x * 0.55 / (width - 1)) / 0.45
+                if p <= 0 or p >= 1:
+                    source = a if p <= 0 else b
+                    rows[0][x], rows[1][x] = source[0][x], source[1][x]
+                elif p < 0.5:
+                    rows[0][x], rows[1][x] = ("▄", grey), a[1][x]
+                else:
+                    rows[0][x], rows[1][x] = (b[0][x][0], grey), ("▀", grey)
+        elif turn == "sweep":
+            # a mint band and a cream one race right to left, the old name
+            # ahead of them, the new one behind
+            for y, colour in ((0, first), (1, second)):
+                lead = width + 1 - (width + 8) * _ease((t - 0.12 * y) / 0.88) + (1 - y)
+                for x in range(width):
+                    if x < lead:
+                        rows[y][x] = a[y][x]
+                    elif x < lead + 6:
+                        rows[y][x] = ("█", colour)
+                    else:
+                        rows[y][x] = b[y][x]
+        elif turn == "roll":
+            # the letters roll up and out, the new ones up from below; the
+            # stripes slide to where the new name's start
+            start = int(round(a_start + (b_start - a_start) * _ease(t)))
+            for x in range(max(0, start), width):
+                rows[0][x] = (level, first)
+            for x in range(max(0, start - 2), width - 2):
+                rows[1][x] = (under, second)
+            for n_, x in enumerate(range(1, a_start - 2)):
+                p = (t - n_ * 0.30 / max(1, a_start - 4)) / 0.42
+                if p <= 0:
+                    rows[0][x] = a[0][x]
+                elif p < 0.5:
+                    rows[0][x] = ("▀", grey)
+            for n_, x in enumerate(range(1, b_start - 2)):
+                p = (t - 0.22 - n_ * 0.30 / max(1, b_start - 4)) / 0.48
+                if p >= 1:
+                    rows[0][x] = b[0][x]
+                elif p >= 0.5:
+                    rows[0][x] = (b[0][x][0], grey)
+                elif p > 0:
+                    rows[1][x] = (b[0][x][0], grey)
+        elif turn == "tune":
+            # the picture collapses to a bright line, snow, then the new
+            # name rolls in, each row jumping a column as it tunes in
+            if t <= 0.36:
+                if t < 0.18:
+                    rows = [[(c, white if c.strip() else s) for c, s in row] for row in a]
+                else:
+                    left, right = int(width * 0.05 + t * 4), int(width * 0.95 - t * 4)
+                    for x in range(left, right):
+                        rows[0][x], rows[1][x] = ("▄", white), ("▀", white)
+            elif t <= 0.50:
+                for y in range(2):
+                    for x in range(width):
+                        if rnd.random() < 0.45:
+                            rows[y][x] = (rnd.choice("░▒▓·:"), rnd.choice(shades))
+            else:
+                settle = max(0.0, 1 - (t - 0.50) / 0.42)
+                for y in range(2):
+                    move = rnd.choice((-1, 0, 1)) if rnd.random() < settle else 0
+                    for x in range(width):
+                        if 0 <= x - move < width:
+                            char, style = b[y][x - move]
+                            rows[y][x] = (char, white if settle > 0.5 and char.strip() and
+                                          style.startswith(ink) else style)
+        else:
+            # speed streak: the old name speeds off right trailing streaks,
+            # the new one races in from the left and its stripes run out
+            if t < 0.42:
+                dx = int(round(_ease_in(t / 0.42) * (width + 4)))
+                for y in range(2):
+                    for x in range(width):
+                        if 0 <= x - dx < width and a[y][x - dx] != none:
+                            rows[y][x] = a[y][x - dx]
+                    for x in range(max(0, dx - 3), min(width, dx + 1)):
+                        if rows[y][x] == none:
+                            rows[y][x] = ("─", first if y == 0 else second)
+            if t >= 0.36:
+                p = (t - 0.36) / 0.64
+                dx = -int(round((1 - _ease_back(min(1.0, p / 0.75), 1.4)) * (width - 2)))
+                for x in range(1, b_start - 2):
+                    if 0 <= x + dx < width:
+                        rows[0][x + dx] = b[0][x]
+                s = _ease_out((p - 0.35) / 0.65)
+                if s > 0:
+                    for x in range(b_start, b_start + int(round((width - b_start) * s))):
+                        rows[0][min(width - 1, x)] = b[0][min(width - 1, x)]
+                    for x in range(b_start - 2,
+                                   b_start - 2 + int(round((width - b_start) * s))):
+                        rows[1][min(width - 1, x)] = b[1][min(width - 1, x)]
+        frames.append(rows)
+    frames.append(b)
+    out = []
+    for rows in frames:
+        lines = []
+        for row in rows:
+            spans = []
+            for char, style in row:
+                if spans and spans[-1][1] == style:
+                    spans[-1] = (spans[-1][0] + char, style)
+                else:
+                    spans.append((char, style))
+            lines.append(Line(spans))
+        out.append(lines)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -6743,6 +7590,7 @@ class LineBook:
         self.path = path
         self.games = {}
         self.dirty = False
+        self.stamp = None           # the file as last read or written (file_stamp)
         self.load()
 
     @staticmethod
@@ -6751,6 +7599,7 @@ class LineBook:
 
     def load(self):
         try:
+            self.stamp = self.file_stamp()
             with open(self.path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
             games = data.get("games") if isinstance(data, dict) else None
@@ -6765,15 +7614,58 @@ class LineBook:
         if not self.dirty:
             return
         try:
+            self.merge_reads()
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             temporary = self.path + ".tmp"
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump({"version": 1, "games": self.games}, handle,
                           separators=(",", ":"))
             os.replace(temporary, self.path)
+            self.stamp = self.file_stamp()
             self.dirty = False
         except OSError:
             pass
+
+    def file_stamp(self):
+        """The file's inode, time and size, to tell whether another copy has
+        written it since; None without one."""
+        try:
+            info = os.stat(self.path)
+        except OSError:
+            return None
+        return info.st_ino, info.st_mtime_ns, info.st_size
+
+    def merge_reads(self):
+        """Another copy of sportst (sportst --bets from cron, the app in
+        another terminal) may have kept reads since this one loaded the file
+        (8.12.0): before this copy writes over it, the newer read of each
+        game stands, and a game only the other copy has read comes in whole."""
+        stamp = self.file_stamp()
+        if stamp is None or stamp == self.stamp:
+            return                  # nobody else has written it
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return
+        games = data.get("games") if isinstance(data, dict) else None
+        if not isinstance(games, dict):
+            return
+        for key, theirs in games.items():
+            if not isinstance(theirs, dict) or not isinstance(theirs.get("read"), dict):
+                continue
+            mine = self.games.get(key)
+            if not isinstance(mine, dict):
+                self.games[key] = theirs
+                continue
+            read = mine.get("read")
+            if isinstance(read, dict) and (read.get("t") or 0) >= (theirs["read"].get("t") or 0):
+                continue
+            mine["read"] = theirs["read"]
+            if isinstance(theirs.get("graded"), dict):
+                mine["graded"] = theirs["graded"]
+            else:
+                mine.pop("graded", None)
 
     def prune(self):
         horizon = time.time() - max(1, BETTING.history_days) * 86400
@@ -6832,6 +7724,54 @@ class LineBook:
             entry["closed"] = True
             self.dirty = True
 
+    def keep_read(self, league, event, read):
+        """sportst's read on a game still to start (8.12.0): the last one
+        before the start stands, to be graded once the game is final."""
+        if not read or event.get("state") != "pre" or not event.get("id"):
+            return
+        entry = self._entry(league, event)
+        if same_read(entry.get("read"), read):
+            return
+        entry["read"] = read
+        entry.pop("graded", None)
+        self.dirty = True
+
+    def grade(self, league, event):
+        """A finished game's kept read graded, once (8.12.0): see
+        grade_read. None when there is no read or the score cannot settle
+        it yet."""
+        entry = self.games.get(self.key(league, event.get("id")))
+        if not entry or not entry.get("read"):
+            return None
+        if entry.get("graded"):
+            return entry["graded"]
+        graded = grade_read(entry["read"], event, league)
+        if graded:
+            entry["graded"] = graded
+            self.dirty = True
+        return graded
+
+    def record(self, league):
+        """sportst's graded reads in a league over the days the book keeps
+        (8.12.0): {"won", "lost", "push", "units", "staked", "right",
+        "called", "games"}."""
+        out = {"won": 0, "lost": 0, "push": 0, "units": 0.0, "staked": 0.0, "right": 0,
+               "called": 0, "games": 0}
+        for entry in list(self.games.values()):
+            graded = entry.get("graded") if entry.get("league") == league else None
+            if not isinstance(graded, dict):
+                continue
+            out["games"] += 1
+            result = graded.get("result")
+            if result in ("won", "lost", "push"):
+                out[result] += 1
+                out["units"] += float(graded.get("units") or 0)
+                out["staked"] += float(graded.get("staked") or 0)
+            if graded.get("called") is not None:
+                out["called"] += 1
+                out["right"] += 1 if graded["called"] else 0
+        return out
+
     def adopt(self, league, event, line, source="core"):
         """A line recovered after kickoff, for a game we never saw pre-game."""
         entry = self._entry(league, event)
@@ -6868,6 +7808,8 @@ def attach_lines(events, league, book, fetch_core=None, selected_id=None):
         else:
             if book is not None:
                 book.close(league, event)
+                if event["state"] == "post":
+                    book.grade(league, event)       # 8.12.0: sportst's read, graded
             entry = book.get(league, event["id"]) if book else None
             line = (entry or {}).get("line")
             if line is None and fetch_core is not None and (
@@ -8386,12 +9328,13 @@ class SheetMaker:
         self.waiting = {}       # key -> its maker, the newest last
         self.lock = threading.Lock()
         self.busy = False
+        self.making = None      # the key being made now (8.12.0: not asked for twice)
 
     def get(self, key, make):
         with self.lock:
             if key in self.made:
                 return self.made[key]
-            if key not in self.waiting:
+            if key not in self.waiting and key != self.making:
                 self.waiting[key] = make
                 while len(self.waiting) > self.WAITING:
                     self.waiting.pop(next(iter(self.waiting)))
@@ -8405,6 +9348,13 @@ class SheetMaker:
         with self.lock:
             return key in self.made
 
+    def forget(self, test):
+        """Drop the makers still waiting whose key passes `test` (8.12.0: an
+        earlier league switch's turn, no longer wanted)."""
+        with self.lock:
+            for key in [key for key in self.waiting if test(key)]:
+                del self.waiting[key]
+
     def _work(self):
         while True:
             with self.lock:
@@ -8413,12 +9363,14 @@ class SheetMaker:
                     return
                 key = next(reversed(self.waiting))
                 make = self.waiting.pop(key)
+                self.making = key
             try:
                 png = make()
             except Exception:  # noqa: BLE001 - a glow is a nicety, never a crash
                 png = None
             with self.lock:
                 self.made[key] = png
+                self.making = None
                 while len(self.made) > self.keep:
                     self.made.pop(next(iter(self.made)))
             if self.on_ready:
@@ -12884,88 +13836,495 @@ def closing_line_for(event, board=None):
     elif pick.get("home_ml") is not None and pick.get("away_ml") is not None:
         favorite = "home" if pick["home_ml"] < pick["away_ml"] else "away"
     return {"spread": spread, "total": pick.get("total"), "favorite": favorite,
+            "away_ml": pick.get("away_ml"), "home_ml": pick.get("home_ml"),
             "provider": "consensus"}
 
 
-def line_report_lines(events, league, width, board=None, week=False):
-    """The day's finished games against their closing lines, for a Betting
-    tab with nothing left to bet: the line, who covered, over or under, and
-    the day's tally (favourites against the spread, overs, upsets)."""
-    done = []
+# -- sportst's read, kept and graded (8.12.0) ------------------------------------
+#
+# The Betting tab (and sportst --bets) works out sportst's read on each game
+# still to start, and the line book keeps the last one before the start (a
+# game's entry, "read"). Once the game is final the read is graded as a
+# sportsbook settles a bet: the pick - the bet sportst rated highest, at the
+# number and price it named - won, lost or pushed, and what that did to the
+# stake it advised; and whether the side it gave the better chance won. A
+# game sportst never read before its start has nothing to grade: it gave no
+# advice on it. The results lay the day's (or week's) finished games out as
+# a scorecard and a table grouped by what sportst advised.
+
+READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p")
+RESULT_CHIP = {"won": ("✔ WON", "good"), "lost": ("✘ LOST", "bad"),
+               "push": ("● PUSH", "dim"), "pass": ("· PASS", "muted")}
+
+
+def read_of(row):
+    """sportst's read on one game from its Betting row, kept small for the
+    line book: {"t", "pick" (the bet it rates highest, if any), "lean"
+    (the side it gives the best chance: home, away, or a soccer draw), "proj"
+    (its projected score)} - None without a projection."""
+    model = (row or {}).get("model")
+    if not model:
+        return None
+    read = {"t": int(time.time())}
+    pick = row.get("pick")
+    if pick:
+        read["pick"] = {key: (round(pick[key], 4) if isinstance(pick.get(key), float)
+                              else pick.get(key)) for key in READ_PICK_KEYS}
+    if model.get("draw"):
+        chances = {side: model.get(f"p_{side}") for side in ("home", "draw", "away")}
+        chances = {side: p for side, p in chances.items() if p is not None}
+        if chances:
+            side = max(chances, key=chances.get)
+            read["lean"] = {"side": side, "p": round(chances[side], 3)}
+    elif model.get("p_home") is not None:
+        p = model["p_home"]
+        read["lean"] = {"side": "home" if p >= 0.5 else "away", "p": round(max(p, 1 - p), 3)}
+    if model.get("proj"):
+        read["proj"] = [round(value, 2) for value in model["proj"]]
+    return read
+
+
+def same_read(old, new):
+    """Whether two reads say the same: the same pick at the same number,
+    price and stars, and the same side favoured, by much the same chance."""
+    def key(read):
+        pick = (read or {}).get("pick") or {}
+        lean = (read or {}).get("lean") or {}
+        return (pick.get("kind"), pick.get("side"), pick.get("line"), pick.get("price"),
+                pick.get("stars"), lean.get("side"))
+    if not old or not new or key(old) != key(new):
+        return False
+    before = ((old.get("lean") or {}).get("p")) or 0
+    after = ((new.get("lean") or {}).get("p")) or 0
+    return abs(before - after) < 0.005
+
+
+def grade_bet(bet, event, league):
+    """How a bet on a finished game settled: 'won', 'lost' or 'push' - on
+    the final score, soccer's on its 90 minutes (settle_score) - or None
+    where it cannot be told. A moneyline on a game that ends level pushes,
+    except soccer's three-way one, which loses."""
+    if not bet or event.get("state") != "post" or event.get("void"):
+        return None
+    away, home = settle_score(event, league)
+    if away is None or home is None:
+        return None
+    kind, side, number = bet.get("kind"), bet.get("side"), bet.get("line")
+    if kind == "ml":
+        if side == "draw":
+            return "won" if away == home else "lost"
+        if side not in ("away", "home"):
+            return None
+        if away == home:
+            return "lost" if league in DRAW_LEAGUES else "push"
+        return "won" if (home > away) == (side == "home") else "lost"
+    if number is None:
+        return None
+    if kind == "spread" and side in ("away", "home"):
+        mine, theirs = (home, away) if side == "home" else (away, home)
+        diff = mine + number - theirs
+    elif kind == "total" and side in ("over", "under"):
+        diff = (away + home - number) * (1 if side == "over" else -1)
+    else:
+        return None
+    if abs(diff) < 1e-9:
+        return "push"
+    return "won" if diff > 0 else "lost"
+
+
+def bet_units(bet, result):
+    """What a settled bet did to its stake, in units (1u = 1% of a
+    bankroll): the price's winnings, the stake lost, nothing for a push."""
+    stake = float((bet or {}).get("stake") or 0)
+    if result == "won":
+        dec = decimal_odds(bet.get("price"))
+        return stake * (dec - 1) if dec else 0.0
+    if result == "lost":
+        return -stake
+    return 0.0
+
+
+def grade_read(read, event, league):
+    """A finished game's kept read graded: {"result": 'won', 'lost',
+    'push' (its pick) or 'pass' (no pick: it advised no bet), "units",
+    "staked", "called": whether the side it gave the best chance won (None
+    for a tie its read did not price)} - None while the score cannot settle
+    it."""
+    if not read or event.get("state") != "post" or event.get("void"):
+        return None
+    away, home = settle_score(event, league)
+    if away is None or home is None:
+        return None
+    out = {"result": "pass", "units": 0.0, "staked": 0.0}
+    pick = read.get("pick")
+    if pick:
+        result = grade_bet(pick, event, league)
+        if result is None:
+            return None
+        out = {"result": result, "units": round(bet_units(pick, result), 3),
+               "staked": float(pick.get("stake") or 0)}
+    lean = (read.get("lean") or {}).get("side")
+    if lean == "draw":
+        out["called"] = away == home
+    elif lean in ("away", "home"):
+        out["called"] = None if away == home and league not in DRAW_LEAGUES else \
+            (home > away) == (lean == "home")
+    return out
+
+
+def bet_results(events, league, board=None, book=None):
+    """The finished games of the Betting tab's day or week, for its results
+    (8.12.0): (games, tally). A game: {"event", "line" (its closing line),
+    "ats", "covered" (the side that covered), "total", "upset" (the
+    underdog that won), "read", "graded"}. The tally counts sportst's picks
+    (won, lost, push, units, staked), its passes, its winners called (right
+    of called), the games it never read (unread), and the lines' own story:
+    favourites and underdogs against the spread, overs and unders, upsets."""
+    games = []
+    tally = {"won": 0, "lost": 0, "push": 0, "pass": 0, "units": 0.0, "staked": 0.0,
+             "right": 0, "called": 0, "unread": 0, "waiting": 0, "fav": 0, "dog": 0,
+             "ats_push": 0, "over": 0, "under": 0, "total_push": 0, "upsets": []}
     for event in events:
-        if event.get("state") != "post" or event["away"].get("score") is None \
-                or event["home"].get("score") is None:
+        if event.get("state") != "post" or event.get("void") or \
+                event["away"].get("score") is None or event["home"].get("score") is None:
             continue
         line = closing_line_for(event, board)
-        if line and (line.get("favorite") or line.get("total") is not None):
-            done.append((event, line))
-    if not done:
-        return []
-    money = league in MONEYLINE_LEAGUES
-    lines = [heading(f"How the {'week' if week else 'day'}'s lines did").add(
-        "  closing lines: the books' consensus, else ESPN's", "muted")]
-    covers = {"fav": 0, "dog": 0, "push": 0}
-    totals = {"over": 0, "under": 0, "push": 0}
-    upsets = []
-    for event, line in done:
-        away, home = event["away"], event["home"]
-        favorite = favorite_side(line)
-        # 8.0.0: soccer settles on the 90 minutes (None: not known)
-        settled = settle_score(event, league)
-        row = Line().add("  ")
-        row.add(f"{away['abbr']:<5}", THEME.style(league, away, bold=True, fallback="accent"))
-        row.add(f"{away['score']:>3}  ", "bold" if away["score"] > home["score"] or
-                away.get("winner") else "normal")
-        row.add(f"{home['abbr']:<5}", THEME.style(league, home, bold=True, fallback="accent"))
-        row.add(f"{home['score']:>3}   ", "bold" if home["score"] > away["score"] or
-                home.get("winner") else "normal")
-        spread = line.get("spread")
-        if favorite and spread is not None and not money:
-            row.add(f"{event[favorite]['abbr']} -{abs(spread):g}".ljust(12), "normal")
-        elif favorite:
-            row.add(f"{event[favorite]['abbr']} fav".ljust(12), "normal")
+        if not (line and (line.get("favorite") or line.get("total") is not None)):
+            line = None
+        entry = book.get(league, event["id"]) if book else None
+        read = (entry or {}).get("read")
+        if book is not None and read:
+            graded = book.grade(league, event)
         else:
-            row.add(" " * 12)
-        row.add(f"{line['total']:g}".ljust(8) if line.get("total") is not None else " " * 8,
-                "normal")
-        ats = ats_result(event, line, league)
-        if ats:
-            if ats.startswith("push"):
-                covers["push"] += 1
-            elif favorite and ats.startswith(event[favorite]["abbr"] + " "):
-                covers["fav"] += 1
-            else:
-                covers["dog"] += 1
-            row.add(f"{ats:<22}", "good" if not ats.startswith("push") else "muted")
-        elif not money:
-            row.add(" " * 22)
-        total = total_result(event, line, league)
+            graded = grade_read(read, event, league) if read else None
+        game = {"event": event, "line": line, "read": read, "graded": graded,
+                "ats": None, "covered": None, "total": None, "upset": None}
+        if line:
+            favorite = favorite_side(line)
+            ats = ats_result(event, line, league)
+            game["ats"] = ats
+            if ats:
+                if ats.startswith("push"):
+                    tally["ats_push"] += 1
+                    game["covered"] = "push"
+                elif favorite and ats.startswith(event[favorite]["abbr"] + " "):
+                    tally["fav"] += 1
+                    game["covered"] = favorite
+                else:
+                    tally["dog"] += 1
+                    game["covered"] = "away" if favorite == "home" else "home"
+            total = total_result(event, line, league)
+            game["total"] = total
+            if total:
+                tally[{"push": "total_push"}.get(total[1], total[1])] += 1
+            settled = settle_score(event, league)
+            if favorite and None not in settled:
+                dog = "away" if favorite == "home" else "home"
+                scores = dict(zip(("away", "home"), settled))
+                if scores[dog] > scores[favorite]:
+                    game["upset"] = dog
+                    tally["upsets"].append(event[dog]["abbr"])
+        if graded:
+            tally[graded["result"]] += 1
+            tally["units"] += float(graded.get("units") or 0)
+            tally["staked"] += float(graded.get("staked") or 0)
+            if graded.get("called") is not None:
+                tally["called"] += 1
+                tally["right"] += 1 if graded["called"] else 0
+        elif read:
+            tally["waiting"] += 1           # a soccer final its 90 minutes cannot settle yet
+        else:
+            tally["unread"] += 1
+        games.append(game)
+    return games, tally
+
+
+def record_text(won, lost, push=0):
+    """A won-lost record, its pushes third: "4-2", "4-2-1"."""
+    return f"{won}-{lost}" + (f"-{push}" if push else "")
+
+
+def units_text(units):
+    """Units won or lost, signed: "+2.35u", "-0.80u", "0.00u"."""
+    value = round(units, 2)
+    return f"{value:+.2f}u" if value else "0.00u"
+
+
+def results_scorecard(tally, league, width, record=None, compact=False):
+    """The results' headline numbers (8.12.0): sportst's picks and what they
+    did to their stakes, the winners it called, and the lines' own story; as
+    tiles, or on one line when `compact`. record: the line book's (see
+    LineBook.record) - its whole span is shown where it has more than this
+    day's or week's games."""
+    picks = tally["won"] + tally["lost"] + tally["push"]
+    money = league in MONEYLINE_LEAGUES
+    items = []
+    if picks:
+        lead = "good" if tally["won"] > tally["lost"] else (
+            "bad" if tally["lost"] > tally["won"] else "bold")
+        items.append((record_text(tally["won"], tally["lost"], tally["push"]),
+                      "sportst's picks", lead))
+        units = tally["units"]
+        items.append((units_text(units), "units",
+                      "good" if units > 0.004 else ("bad" if units < -0.004 else "dim")))
+        if tally["staked"] > 0:
+            roi = units / tally["staked"] * 100
+            items.append((f"{roi:+.0f}%", "return on stakes", "good" if roi > 0 else "bad"))
+    elif tally["pass"]:
+        items.append(("no bets", "sportst's picks", "dim"))
+    if tally["called"]:
+        right = tally["right"]
+        items.append((f"{right} of {tally['called']}", "winners called",
+                      "good" if right * 2 > tally["called"] else
+                      ("bad" if right * 2 < tally["called"] else "bold")))
+    if not money and tally["fav"] + tally["dog"]:
+        items.append((record_text(tally["fav"], tally["dog"], tally["ats_push"]),
+                      "favourites ats", "bold"))
+    if tally["over"] + tally["under"]:
+        items.append((f"{tally['over']}-{tally['under']}" + (
+            f"-{tally['total_push']}" if tally["total_push"] else ""), "over-under", "bold"))
+    if tally["fav"] + tally["dog"] + tally["over"] + tally["under"] or tally["upsets"]:
+        items.append((str(len(tally["upsets"])), "upsets", "upset" if tally["upsets"] else "dim"))
+    if record and record.get("games", 0) > picks + tally["pass"]:
+        span = record_text(record["won"], record["lost"], record["push"])
+        if record["won"] + record["lost"] + record["push"]:
+            span += f" {units_text(record['units'])}"
+        items.append((span, f"last {BETTING.history_days} days", "accent"))
+    if not items:
+        return []
+    if compact:
+        line = Line()
+        for index, (value, label, style) in enumerate(items):
+            if index:
+                line.add(" · ", "muted")
+            line.add(value, style).add(" " + label.replace(" ats", " against the spread"),
+                                       "dim")
+        return wrap_line(line, width)
+    return stat_tiles(items, width, gap=2)
+
+
+RESULT_COLUMNS = [
+    # key, header, width, drop order (higher drops first)
+    ("res", "", 6, 0),
+    ("units", "units", 7, 4),
+    ("pick", "sportst's pick", 22, 0),
+    ("stake", "stake", 5, 8),
+    ("game", "final", 19, 0),
+    ("line", "closing line", 18, 7),
+    ("ats", "vs the spread", 15, 5),
+    ("total", "total", 11, 6),
+    ("read", "picked to win", 13, 3),
+]
+
+
+def result_columns(width, league, compact=False):
+    """The results table's columns that fit `width`, least useful dropped
+    first; `compact` (a box beside the lines) puts the result and its units
+    in one column."""
+    cols = list(RESULT_COLUMNS)
+    if compact:
+        cols = [("both", "", 8, 0)] + [c for c in cols if c[0] not in ("res", "units")]
+    if league in MONEYLINE_LEAGUES:
+        cols = [(k, "favourite" if k == "ats" else t, 14 if k == "ats" else w, d)
+                for k, t, w, d in cols]
+    while sum(c[2] + 1 for c in cols) + 1 > width:
+        droppable = [c for c in cols if c[3] > 0]
+        if not droppable:
+            break
+        cols.remove(max(droppable, key=lambda c: c[3]))
+    return cols
+
+
+def result_cells(game, league):
+    """{column key: [(text, style)]} for one finished game."""
+    event, line, graded, read = game["event"], game["line"], game["graded"], game["read"]
+    away, home = event["away"], event["home"]
+    cells = {}
+    pick = (read or {}).get("pick")
+    if graded:
+        chip, style = RESULT_CHIP[graded["result"]]
+        cells["res"] = [(chip, style)]
+        cells["both"] = [(chip, style)]
+        if graded["result"] != "pass":
+            units = graded.get("units") or 0
+            cells["units"] = [(units_text(units), "good" if units > 0.004 else
+                               ("bad" if units < -0.004 else "dim"))]
+            cells["both"] = [(chip[0] + " ", style), (units_text(units), style)]
+    elif read:
+        cells["res"] = cells["both"] = [("…", "muted")]
+    if pick:
+        team = event.get(pick["side"]) if pick.get("side") in ("away", "home") else None
+        spans = list(star_spans(pick.get("stars")))
+        spans.append((" " if spans else "", "normal"))
+        spans.append((bet_label(pick, event, short=True),
+                      THEME.style(league, team, bold=True) if team else "bold"))
+        spans.append((f" {money_text(pick.get('price'))}", "dim"))
+        cells["pick"] = spans
+        cells["stake"] = [(f"{float(pick.get('stake') or 0):.1f}u", "dim")]
+    elif read:
+        cells["pick"] = [("no bet", "muted")]
+    else:
+        cells["pick"] = [("not read", "muted")]
+    a_score, h_score = away.get("score"), home.get("score")
+    a_won = a_score is not None and h_score is not None and a_score > h_score
+    h_won = a_score is not None and h_score is not None and h_score > a_score
+    cells["game"] = [(_rank_abbr(away, league), THEME.style(league, away, bold=a_won)),
+                     (f" {a_score}", "bold" if a_won else "dim"),
+                     (" v " if event.get("neutral") else " @ ", "muted"),
+                     (_rank_abbr(home, league), THEME.style(league, home, bold=h_won)),
+                     (f" {h_score}", "bold" if h_won else "dim")]
+    if line:
+        favorite = favorite_side(line)
+        spread = line.get("spread")
+        text = ""
+        if favorite and spread is not None and league not in MONEYLINE_LEAGUES:
+            text = f"{event[favorite]['abbr']} -{abs(spread):g}"
+        elif favorite:
+            price = line.get(f"{favorite}_ml")
+            text = f"{event[favorite]['abbr']} {money_text(price)}" if price is not None \
+                else f"{event[favorite]['abbr']} fav"
+        if line.get("total") is not None:
+            text += (" · " if text else "") + f"{line['total']:g}"
+        cells["line"] = [(text, "normal")]
+        covered = game.get("covered")
+        if league in MONEYLINE_LEAGUES:
+            if game.get("upset"):
+                cells["ats"] = [("▲ ", "upset"), (f"{event[game['upset']]['abbr']} upset",
+                                                  "upset")]
+            elif favorite and (a_won or h_won):
+                cells["ats"] = [(f"{event[favorite]['abbr']} won", "dim")]
+            elif favorite:
+                cells["ats"] = [("level", "dim")]
+        elif covered == "push":
+            cells["ats"] = [("push", "dim")]
+        elif covered:
+            cells["ats"] = [(f"{event[covered]['abbr']} covered",
+                             THEME.style(league, event[covered]))]
+            if game.get("upset"):
+                cells["ats"].append((" ▲", "upset"))
+        total = game.get("total")
         if total:
             points, verdict = total
-            totals[verdict] += 1
-            row.add(f"{points} {verdict}".ljust(12), "accent" if verdict == "over" else "dim")
-        elif None in settled:
-            row.add("past 90 min".ljust(12), "muted")
-        if favorite and None not in settled:
-            dog = "away" if favorite == "home" else "home"
-            scores = dict(zip(("away", "home"), settled))
-            if scores[dog] > scores[favorite]:
-                upsets.append(event[dog]["abbr"])
-                row.add("▲ upset", "upset")
-        lines.append(fit_line(row, width))
-    tally = []
-    if sum(covers.values()):
-        tally.append(f"favourites {covers['fav']}-{covers['dog']} against the spread"
-                     + (f" ({covers['push']} push{'es' if covers['push'] != 1 else ''})"
-                        if covers["push"] else ""))
-    if sum(totals.values()):
-        tally.append(f"{totals['over']} over, {totals['under']} under"
-                     + (f", {totals['push']} push" if totals["push"] else ""))
-    tally.append(f"{len(upsets)} underdog{'s' if len(upsets) != 1 else ''} won outright"
-                 + (f" ({', '.join(upsets[:6])})" if upsets else ""))
-    lines.append(blank())
-    lines.extend(wrap_spans(" · ".join(tally), width, "bold"))
-    return lines
+            cells["total"] = [(f"{points} ", "normal"), (verdict, "accent" if verdict == "over"
+                                                         else "dim")]
+        elif line.get("total") is not None and sport_of(league) == "soccer":
+            cells["total"] = [("past 90 min", "muted")]
+    lean = (read or {}).get("lean") or {}
+    if lean.get("side") in ("away", "home", "draw"):
+        side = lean["side"]
+        name = "draw" if side == "draw" else event[side]["abbr"]
+        style = "dim" if side == "draw" else THEME.style(league, event[side])
+        cells["read"] = [(name, style), (f" {pregame_pct(lean.get('p') or 0.5)}%", "dim")]
+        called = (graded or {}).get("called")
+        if called is not None:
+            cells["read"].append((" ✔" if called else " ✘", "good" if called else "bad"))
+    return cells
+
+
+def result_line(cells, cols):
+    line = Line().add(" ", "normal")
+    for key, _, size, _ in cols:
+        spans = cells.get(key) or [("", "normal")]
+        used = sum(len(t) for t, _ in spans)
+        if used > size:
+            spans = trim_at_word(spans, size)
+            used = sum(len(t) for t, _ in spans)
+        if used > size:
+            trimmed, room = [], size
+            for text, style in spans:
+                trimmed.append((text[:room], style))
+                room -= len(text[:room])
+            spans, used = trimmed, size
+        if key in ("units", "stake"):
+            line.add(" " * (size - used), "normal")
+            for text, style in spans:
+                line.add(text, style)
+            line.add(" ", "normal")
+        else:
+            for text, style in spans:
+                line.add(text, style)
+            line.add(" " * (size - used + 1), "normal")
+    return line
+
+
+def results_lines(events, league, width, board=None, week=False, book=None, compact=False):
+    """The Betting tab's results (8.12.0): (title, lines). The day's (or
+    week's) finished games graded against sportst's kept reads: a scorecard
+    of the headline numbers, then the games in three groups - sportst's
+    picks (each one won, lost or pushed, and its units), the games it
+    advised no bet on, and those it never read before they started - each
+    with the final score, the closing line and how the game went against it,
+    and the side sportst picked to win. Empty when no game is over."""
+    games, tally = bet_results(events, league, board, book)
+    if not games:
+        return None, []
+    span = "week" if week else "day"
+    picks = tally["won"] + tally["lost"] + tally["push"]
+    title = Line().add(f"How the {span}'s bets did", "title")
+    if picks:
+        title.add(f"  sportst {record_text(tally['won'], tally['lost'], tally['push'])}",
+                  "good" if tally["won"] > tally["lost"] else (
+                      "bad" if tally["lost"] > tally["won"] else "bold"))
+        title.add(f" {units_text(tally['units'])}", "dim")
+    title.add(f"  {len(games)} final", "muted")
+    record = book.record(league) if book is not None else None
+    lines = results_scorecard(tally, league, width, record, compact)
+    note = ("Graded on sportst's last read before each start, at the number, price and "
+            "stake it named (1u = 1% of a bankroll); closing lines are the books' consensus, "
+            "else ESPN's.")
+    if not compact:
+        lines += [blank()] + wrap_spans(note, width, "muted")
+    cols = result_columns(width, league, compact)
+    header = Line().add(" ", "normal")
+    for key, head, size, _ in cols:
+        header.add(f"{head[:size]:>{size}} " if key in ("units", "stake") else
+                   f"{head[:size]:<{size}} ", "header")
+
+    def when(game):
+        moment = parse_iso(game["event"].get("date"))
+        return moment.timestamp() if moment else 0.0
+    groups = [
+        ("SPORTST'S PICKS", lambda g: (g["graded"] or {}).get("result") in
+         ("won", "lost", "push"), "the bets it rated, most stars first",
+         lambda g: (-((g["read"] or {}).get("pick") or {}).get("stars", 0), when(g))),
+        ("NO BET", lambda g: (g["graded"] or {}).get("result") == "pass",
+         "sportst saw no edge before the start", when),
+        ("NOT SETTLED YET", lambda g: g["read"] and not g["graded"],
+         "the score after 90 minutes is not known yet", when),
+        ("NOT READ", lambda g: not g["read"],
+         "no read kept: its Betting tab (or sportst --bets) had not read them before the start",
+         when),
+    ]
+    first = True
+    for name, test, about, order in groups:
+        chosen = sorted((g for g in games if test(g)), key=order)
+        if not chosen:
+            continue
+        lines.append(blank())
+        head = Line().add(name, "label")
+        if name == "SPORTST'S PICKS":
+            head.add(f"  {record_text(tally['won'], tally['lost'], tally['push'])}",
+                     "good" if tally["won"] > tally["lost"] else (
+                         "bad" if tally["lost"] > tally["won"] else "bold"))
+            head.add(f" · {units_text(tally['units'])}", "dim")
+        else:
+            head.add(f"  {len(chosen)}", "dim")
+        head.add("  " + about, "muted")
+        lines.append(fit_line(head, width))
+        if first:
+            lines.append(header)
+            first = False
+        for game in chosen:
+            lines.append(fit_line(result_line(result_cells(game, league), cols), width))
+    return title, lines
+
+
+def line_report_lines(events, league, width, board=None, week=False, book=None,
+                      compact=False):
+    """The day's finished games for the Betting tab (6.5.0's report, laid out
+    again in 8.12.0): its title line, then results_lines' lines."""
+    title, lines = results_lines(events, league, width, board, week, book, compact)
+    return [title] + lines if title else []
 
 
 def render_upset_banner(event, width):
@@ -31583,8 +32942,11 @@ def bet_mode_text(league, book, top, sources=True):
     return f"{book} only"
 
 
-def cli_bets(league, events, data, args, config, width, timeout, favorites):
-    """The Betting tab as plain text: every upcoming game, then the picks."""
+def cli_bets(league, events, data, args, config, width, timeout, favorites, book=None):
+    """The Betting tab as plain text: every upcoming game, then the picks;
+    the finished games graded against sportst's kept reads (8.12.0). With a
+    line book, each upcoming game's read is kept, to be graded once it is
+    over."""
     mode = args.book or str(config.get("betting_book", "avg") or "avg")
     names = {name.lower(): name for _, name, _ in BOOKS}
     mode = names.get(mode.lower(), mode)
@@ -31645,6 +33007,12 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites):
         rows.append({"event": event, "line": shown, "model": model, "bets": bets, "pick": pick,
                      "best": bets[0] if bets else None, "public": game["public"] if game else {},
                      "move": line_move(market, books.get("Open"), event, league)})
+        if book is not None:
+            book.keep_read(league, event, read_of(rows[-1]))     # 8.12.0
+    if book is not None:
+        book.save()
+    week_based = LEAGUES[league]["week_based"] and not args.date
+    title, results = results_lines(events, league, width, board, week_based, book)
     picks = sorted((r for r in rows if r["pick"]),
                    key=lambda r: (-r["pick"]["stars"], -r["pick"]["ev"]))
     for rank, row in enumerate(picks, 1):
@@ -31654,6 +33022,8 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites):
     label = bet_mode_text(league, mode, top, sources)
     lines = [Line().add(f"{LEAGUES[league]['name']} betting — lines: {label}", "title"), blank()]
     if not rows:
+        if results:
+            lines += [title, blank()] + results + [blank()]
         lines.append(Line().add("No upcoming games.", "dim"))
         return lines
     lines.extend(render_bet_list(rows, league, width, -1, mode == "best"))
@@ -31672,6 +33042,9 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites):
         if pick["disagree"]:
             out.add("  against: " + ", ".join(dict.fromkeys(pick["disagree"])), "dim")
         lines.append(out)
+    if results:
+        lines += [blank(), title, blank()] + results
+    lines.append(blank())
     lines.append(Line().add("Estimates, not guarantees. Problem gambling help: 1-800-GAMBLER.",
                             "muted"))
     return lines
@@ -34874,7 +36247,7 @@ def info_betting(league):
         ("Public", "% of bets · % of money on each side of the spread, moneyline and "
          "total, from Action Network. Lit where the money outweighs the bets. Beside the "
          "tale of the tape where both fit (6.21.0); the margin (or score) odds and how "
-         "the day's lines did each go in whichever pane keeps the two panes shortest, "
+         "the day's bets did each go in whichever pane keeps the two panes shortest, "
          "so the detail fits a screen, the fine print last"),
     ] + INFO_BOOKS), ("Right detail: sportst's read", [
         ("BAL by 2.2", "sportst's projected winning margin, both win chances, and the "
@@ -34954,21 +36327,41 @@ def info_betting(league):
                                                "one; sportst's projection still runs.")]))
     if league not in BET_LEAGUES:
         sections = [section for section in sections if section[0] != "Ask Kim ($)"]
-    sections.insert(2, ("How the day's lines did", [
-        _p("Once games have finished, the day's finals (the week's, in football) "
-           "against their closing lines: in a box of their own under the picked game's "
-           "lines that scrolls on its own (since 7.0.0 - tab moves to it, the wheel "
-           "over it scrolls it), or on their own when nothing is left to bet. The "
-           "closing line is the books' consensus (Action Network's), or ESPN's where "
-           "that has none."),
-        ("CLE -4.5  229.5", "the favourite and the closing spread (a moneyline league "
-                            "names the favourite only), and the total"),
-        ("OKC covered +4.5", "who beat the spread; push when the margin landed on it"),
+    sections.insert(2, ("How the day's bets did", [
+        _p("Once games have finished, the day's finals (the week's, in football), each "
+           "graded against sportst's own read of it (8.12.0): in a box of their own "
+           "under the picked game's lines that scrolls on its own (tab moves to it, the "
+           "wheel over it scrolls it), or on their own when nothing is left to bet. "
+           "sportst keeps its last read of each game before the start - the bet it "
+           "rated highest, at the number, price and stake it named, and the side it "
+           "gave the better chance - and grades it as a sportsbook settles a bet: had "
+           "you placed that bet, did it win or lose. A read is never made after the "
+           "start, so a game sportst had not read by then has nothing to grade."),
+        ("4-2 +1.85u", "the scorecard: sportst's picks won-lost (and pushed), the "
+                       "units they won or lost at the stakes it advised (1u = 1% of a "
+                       "bankroll), the return on those stakes, the winners it called, "
+                       "favourites against the spread, overs and unders, the upsets, "
+                       "and its record over the line history kept (Settings, Betting, "
+                       "Keep line history)"),
+        ("SPORTST'S PICKS", "the games it advised a bet on, most stars first: ✔ WON, "
+                            "✘ LOST or ● PUSH, the units, the pick with its stars and "
+                            "price, and the stake"),
+        ("NO BET", "the games it read and saw no edge in (· PASS): nothing advised, "
+                   "nothing won or lost"),
+        ("NOT READ", "the games no Betting tab (and no sportst --bets) read before they "
+                     "started. Keep sportst open on a league's Betting tab, or run "
+                     "sportst --bets -L <league> from cron before the games, to have "
+                     "every game read"),
+        ("closing line", "the favourite and the closing spread (a moneyline league "
+                         "shows the favourite's price) and the total: the books' "
+                         "consensus (Action Network's), or ESPN's where that has none"),
+        ("OKC covered", "who beat the spread, push when the margin landed on it, ▲ "
+                        "when the underdog won outright"),
         ("229 under", "the final total against the posted one"),
-        ("▲ upset", "the underdog won outright"),
-        ("the tally", "favourites against the spread, overs and unders, and the "
-                      "underdogs who won outright"),
-    ]))
+        ("picked to win", "the side sportst gave the better chance, and that chance; "
+                          "✔ when it won, ✘ when it lost"),
+    ] + ([("NOT SETTLED YET", "a game that went past the ninety minutes, until its "
+                              "score after them is known")] if pro_soccer(league) else [])))
     if sport_of(league) in ("basketball", "football") and not is_olympic(league):
         bands = "1-3, 4-7 and 8 or more" if sport_of(league) == "football" else \
             "1-5, 6-10 and 11 or more"
@@ -35198,7 +36591,11 @@ def info_clubhouse(app):
     return ("The Clubhouse layout", [
         ("the rail", "Down the left at 120 columns and wider: the sportst. wordmark "
                      "with its racing stripes (a picture where the terminal shows them, "
-                     "else text), the screens (a click opens one, Z "
+                     "else text; another league picked turns it into the league's name, "
+                     "NFL. and the stripes, for three seconds and back, by a flip board, "
+                     "a stripe sweep, a reel roll, a channel change or a speed streak "
+                     "picked at random, and Settings, Display, League name turns stops "
+                     "it), the screens (a click opens one, Z "
                      "Game Center among them, but for F1, NASCAR, golf and tennis, which "
                      "have none), the leagues in season with how many games "
                      "each has on now (a click switches; a league with a game today and the "
@@ -36292,7 +37689,9 @@ HELP_TEXT = [
                   "lit one; the wheel scrolls the one under the pointer and lights it"),
     ("the rail", "Clubhouse layout: a click opens a screen, a league, a BottomLine "
                  "game or a wire item. Its leagues are those in season (P has them all; "
-                 "Settings, Display, Rail leagues)"),
+                 "Settings, Display, Rail leagues). Another league picked turns its "
+                 "wordmark into the league's name for three seconds, one of five turns "
+                 "at random (Settings, Display, League name turns)"),
     ("the strip", "Clubhouse layout under 120 columns: the rail folds into keys along "
                   "the top; a click opens that screen"),
     ("the bottom line", "keys that do not fit take turns, a few seconds each (›2/3)"),
@@ -36433,6 +37832,8 @@ HELP_TEXT = [
     ("s", "best bets first, ranked / start-time order"),
     ("M", "value picks only"),
     ("enter", "the scouting report for that game"),
+    ("tab", "over to how the day's bets did, once games are over: each graded on "
+            "sportst's read before its start, won or lost and the units (8.12.0)"),
     ("$", "Ask Kim: the week's three best bets, from Kim himself"),
     ("enter, R  (Kim)", "skip to the end of his picks, then close · ask him again"),
     ("o", "college football and basketball: each team's chance to win the national "
@@ -65847,6 +67248,12 @@ SETTING_GROUPS = [
                  "league with a game today and the one on screen. every league: all of "
                  "them, all year. The league picker (P) and L reach every league either "
                  "way."},
+        {"key": "logo_turns", "label": "League name turns", "kind": "bool",
+         "help": "Picking another league (P, L, the rail, a game in another league) "
+                 "turns the rail's wordmark into the league's name, NFL. and the "
+                 "stripes, for three seconds and back, by one of five turns picked at "
+                 "random: a flip board, a stripe sweep, a reel roll, a channel change "
+                 "or a speed streak. Off: the wordmark stays still."},
         {"key": "color_scheme", "label": "Colour scheme", "kind": "choice",
          "choices": lambda: [(k, SCHEMES[k]["label"]) for k in SCHEME_ORDER],
          "help": "The app's own colours: Clubhouse (cream and mint on near-black ink, "
@@ -66053,7 +67460,9 @@ SETTING_GROUPS = [
                  "line comes from."},
         {"key": "line_history_days", "label": "Keep line history", "kind": "int",
          "min": 3, "max": 120, "step": 1, "unit": " days",
-         "help": "How long opening and earlier lines are kept, for line movement."},
+         "help": "How long opening and earlier lines are kept, for line movement, "
+                 "and sportst's reads before each start, for the Betting results' "
+                 "record over these days."},
     ]),
     ("Upset watch", [
         {"key": "upset_alerts", "label": "Upset alerts", "kind": "bool",
@@ -66116,7 +67525,8 @@ SETTING_GROUPS = [
                  "They download again as needed. Your settings, favourites and line "
                  "history are kept."},
         {"key": "_clear_lines", "label": "Clear line history", "kind": "action",
-         "help": "Delete the saved opening and earlier betting lines (lines.json)."},
+         "help": "Delete the saved opening and earlier betting lines, and sportst's "
+                 "kept reads with their record (lines.json)."},
         {"key": "_reset", "label": "Reset settings to defaults", "kind": "action",
          "help": "Every setting on this screen back to its default. Favourites, team "
                  "colour overrides and Olympic sport choices are kept."},
@@ -67476,6 +68886,12 @@ class App:
         # (CRT mode types none of it in again)
         self.anim_next = None
         self.anim_frame = False
+        # 8.12.0: the wordmark's turn into a league's name (start_logo_turn),
+        # the turn played last (the next is another), and when its next frame
+        # is due (time.monotonic)
+        self.logo_turn = None
+        self.logo_turn_last = None
+        self.logo_next = None
         self.sheets = SheetMaker(on_ready=self.logo_ready)
         self.blinks = LeaderBlinks()
         self.final_glow = {"key": None, "glow": None}
@@ -67753,6 +69169,9 @@ class App:
         markets = self.load_kalshi()
         rows = [self.bet_row(event, board, markets, table, index < 80) for index, event
                 in enumerate(events)]
+        for row in rows:
+            # 8.12.0: sportst's read on each game, kept to be graded once it is over
+            self.book.keep_read(self.league, row["event"], read_of(row))
         # best bets ranked: most stars, then the biggest edge
         picks = sorted((r for r in rows if r["pick"]),
                        key=lambda r: (-r["pick"]["stars"], -r["pick"]["ev"]))
@@ -67818,22 +69237,24 @@ class App:
         picks = sum(1 for r in rows if r["pick"])
         if not rows:
             lines = []
+            week = self.week_mode and meta["week_based"]
             if self.bet_picks_only:
                 lines.append(Line().add("No game clears the value bar right now. M shows "
                                         "every game again.", "dim"))
             else:
-                lines.append(Line().add("No upcoming games " + (
-                    "this week." if self.week_mode and meta["week_based"] else "on this day.")
-                    + (f"  ({hidden} already started or finished.)" if hidden else ""), "dim"))
-                lines.append(Line().add("h / l moves the " + (
-                    "week" if self.week_mode and meta["week_based"] else "day") +
-                    "; the filters (c, F) apply here too.", "muted"))
+                # 8.12.0: with nothing left to bet on, the results take the tab -
+                # the day's (or week's) finals graded against sportst's reads
                 board = self.load_bet_board()
-                report = line_report_lines(self.events, self.league, inner,
-                                           board.data if board else None,
-                                           self.week_mode and meta["week_based"])
+                title, report = results_lines(self.events, self.league, inner,
+                                              board.data if board else None, week, self.book)
                 if report:
-                    lines += [blank()] + report
+                    lines += [title, blank()] + report + [blank()]
+                lines.append(Line().add("No upcoming games " + (
+                    "this week." if week else "on this day.")
+                    + (f"  ({hidden} already started or finished.)" if hidden and not report
+                       else ""), "dim"))
+                lines.append(Line().add("h / l moves the " + ("week" if week else "day") +
+                                        "; the filters (c, F) apply here too.", "muted"))
             if self.league in ("ahl", "milb", "csoft"):
                 lines.append(blank())
                 lines.append(Line().add(f"No sportsbook or feed posts "
@@ -67929,13 +69350,14 @@ class App:
             left = list(left) + [blank()] + packed
         report = []
         if hidden:
-            # the day's games already over, against their closing lines: in a
-            # box of their own under the lines, scrolling on its own (7.0.0),
-            # where the panes stand side by side
+            # the day's games already over, graded against sportst's reads
+            # (8.12.0): in a box of their own under the lines, scrolling on its
+            # own (7.0.0), where the panes stand side by side
             board = self.load_bet_board()
             report = line_report_lines(self.events, self.league, pane,
                                        board.data if board else None,
-                                       self.week_mode and meta["week_based"])
+                                       self.week_mode and meta["week_based"], self.book,
+                                       compact=True)
             if report and width < self.SPLIT_MIN_WIDTH:
                 blocks.append((report, False))
                 report = []
@@ -67982,7 +69404,7 @@ class App:
         lengths = [len(left), len(body), len(right)]
         views = [left_h - 2, report_h - 2, height - 2]
         focus = self.split_focus(key, lengths, views,
-                                 names=["the lines", "the week's lines", "sportst's read"])
+                                 names=["the lines", "the results", "sportst's read"])
         for index, y, h, w, head, lines in boxes:
             x = 0 if index < 2 else left_width
             view = h - 2
@@ -69394,12 +70816,13 @@ class App:
             self.draw_lines(art, 0, 1, len(art), len(art[0]), 0)
             y = len(art) - 1
         elif self.palette.enabled:
-            art = wordmark_text()
+            art = self.logo_turn_text() or wordmark_text()     # 8.12.0: mid-turn, its frame
             self.draw_lines(art, 0, 1, len(art), inner, 0)
             y = len(art) - 1
         else:
-            self.put(y, 1, APP, self.palette("wordmark"))
-            self.put(y, 1 + len(APP), ".", self.palette("wordmarkdot"))
+            name = self.logo_turn_plain() or APP
+            self.put(y, 1, name, self.palette("wordmark"))
+            self.put(y, 1 + len(name), ".", self.palette("wordmarkdot"))
         self.put(y, inner + 1 - len(version), version, self.palette("muted"))
         y += 1 if tight else 2
         # the screens
@@ -69481,11 +70904,212 @@ class App:
         writes it as text."""
         if not self.graphics.enabled or not self.palette.enabled:
             return None
+        if self.logo_turn:
+            cells = self.logo_turn_cells(self.logo_turn)
+            if cells:
+                return cells
         png, cols = wordmark_png(self.cell, WORDMARK_ROWS)
         if not png or not 0 < cols <= RAIL_WIDTH - 9:
             return None
         image_id = self.graphics.place(("wordmark", tuple(self.cell)), png, cols, WORDMARK_ROWS)
         return image_cells(image_id, cols, WORDMARK_ROWS) if image_id else None
+
+    # -- the wordmark's turn into a league's name (8.12.0) ----------------------
+
+    logo_turn = None            # the turn under way (start_logo_turn)
+    logo_turn_last = None       # the turn played last: never twice running
+    logo_next = None            # when its next frame is due (time.monotonic)
+
+    def start_logo_turn(self, league):
+        """Another league picked: the rail's wordmark turns into its name
+        for LOGO_TURN_HOLD seconds and back, by one of LOGO_TURNS picked at
+        random, never the one played last. A turn under way turns from the
+        name it shows. Off with Settings, Display, League name turns, and
+        where the rail is not on screen."""
+        if not self.config.get("logo_turns", True) or not self.rail_w:
+            self.logo_turn = None
+            return
+        label, old = logo_label(league), self.logo_turn
+        if old and old.get("start") is None:
+            # its frames still on the way: what shows is what showed before it
+            source, was, prev = old["from"], old.get("was"), old.get("prev")
+        elif old and old.get("back") is None:
+            source, was, prev = old["label"], old.get("shown"), old
+        else:
+            source, was, prev = APP, None, None
+        if label == source:
+            if old and old.get("start") is None:
+                # straight back to the name on show: that turn goes on
+                self.sheets.forget(lambda key: isinstance(key, tuple) and
+                                   key[:1] == ("logoturn",))
+                self.logo_turn = prev
+            return
+        if prev is not None:
+            prev.pop("prev", None)              # one turn kept behind, no more
+        turn = random.choice([name for name in LOGO_TURNS if name != self.logo_turn_last])
+        self.logo_turn_last = turn
+        self.logo_turn = {"turn": turn, "from": source, "label": label,
+                          "asked": time.monotonic(), "start": None, "back": None,
+                          # the name shown now, kept while the new frames are made,
+                          # and its turn, to go back to if that name is picked again
+                          "was": was if source != APP else None,
+                          "prev": prev if source != APP else None}
+        self.sheets.forget(lambda key: isinstance(key, tuple) and key[:1] == ("logoturn",))
+
+    def logo_due(self, when):
+        """The turn's next frame is due at `when` (time.monotonic)."""
+        if self.logo_next is None or when < self.logo_next:
+            self.logo_next = when
+
+    def logo_turn_step(self, turn, now, frames_in, frames_out):
+        """Where a turn is at `now`: ("in", frame) on its way to the name,
+        its last frame held LOGO_TURN_HOLD seconds; ("out", frame) on its way
+        back; or None, the wordmark itself (the turn not begun, or over and
+        dropped). frames_in, frames_out: each way's number of frames, None
+        while they are being made (the turn waits; the way back waits on the
+        name), 0 when they cannot be (the turn ends)."""
+        fps = LOGO_TURN_FPS
+        if turn["start"] is None:
+            if not frames_in and (frames_in == 0 or now - turn["asked"] > LOGO_TURN_WAIT):
+                self.logo_turn = None
+                return None
+            if frames_in is None:
+                return None                 # its frames on the way wake the loop
+            if now - turn["asked"] > LOGO_TURN_WAIT:
+                self.logo_turn = None       # asked for long ago, off screen since
+                return None
+            turn["start"] = now
+        if not frames_in:
+            self.logo_turn = None           # (its frames lost: never a crash)
+            return None
+        if turn["back"] is None:
+            elapsed = now - turn["start"]
+            if elapsed < frames_in / fps:
+                index = int(elapsed * fps)
+                self.logo_due(turn["start"] + (index + 1) / fps)
+                return "in", index
+            rest = turn["start"] + frames_in / fps + LOGO_TURN_HOLD
+            if now < rest:
+                self.logo_due(rest)
+                return "in", frames_in - 1
+            if frames_out is None and now < rest + LOGO_TURN_WAIT:
+                return "in", frames_in - 1  # the way back still being made
+            if not frames_out:
+                self.logo_turn = None
+                return None
+            turn["back"] = now
+        index = int((now - turn["back"]) * fps)
+        if not frames_out or index >= frames_out:
+            self.logo_turn = None
+            return None
+        self.logo_due(turn["back"] + (index + 1) / fps)
+        return "out", index
+
+    def logo_turn_cells(self, turn):
+        """The turn as a picture: the frame due now as placeholder cells -
+        each way a sheet of frames made off the main thread, a frame its
+        rows - or None for the wordmark itself."""
+        cell = tuple(self.cell)
+        tint = self.graphics.tint
+        ways = {}
+        for way, (old, new) in (("in", (turn["from"], turn["label"])),
+                                ("out", (turn["label"], APP))):
+            if turn.get("sheet_" + way):
+                ways[way] = turn["sheet_" + way]    # kept: never lost mid-turn
+                continue
+            if way == "out" and turn["start"] is None:
+                ways[way] = (None, None)
+                continue
+            key = ("logoturn", turn["turn"], old, new, cell, self.crt_phosphor)
+
+            def make(old=old, new=new, name=turn["turn"]):
+                sheet = logo_turn_sheet(cell, name, old, new, tint)
+                return sheet if sheet[0] else None
+            ways[way] = (key, self.sheets.get(key, make))
+            if ways[way][1]:
+                turn["sheet_" + way] = ways[way]
+
+        def frames(way):
+            key, sheet = ways[way]
+            if sheet:
+                return sheet[1]
+            return 0 if key is not None and self.sheets.ready(key) else None
+        step = self.logo_turn_step(turn, time.monotonic(), frames("in"), frames("out"))
+        if step is None and self.logo_turn is turn and turn.get("was"):
+            ways["was"] = turn["was"]
+            step = ("was", turn["was"][1][1] - 1)       # the name before, until then
+        if step is None or not ways[step[0]][1]:
+            return None
+        if step[0] == "in":
+            turn["shown"] = ways["in"]
+        key, (png, count, cols) = ways[step[0]]
+        image_id = self.graphics.place(key, png, cols, WORDMARK_ROWS * count, tinted=True,
+                                       moving=True)
+        return image_cells(image_id, cols, WORDMARK_ROWS, step[1] * WORDMARK_ROWS) \
+            if image_id else None
+
+    def logo_turn_text(self):
+        """The turn in text, where the terminal shows no pictures but colour:
+        the frame due now as two Lines, or None for the wordmark itself."""
+        turn = self.logo_turn
+        if not turn:
+            return None
+        for way, (old, new) in (("text_in", (turn["from"], turn["label"])),
+                                ("text_out", (turn["label"], APP))):
+            if way not in turn:
+                turn[way] = text_turn_frames(turn["turn"], old, new)
+        step = self.logo_turn_step(turn, time.monotonic(), len(turn["text_in"]),
+                                   len(turn["text_out"]))
+        return turn["text_" + step[0]][step[1]] if step else None
+
+    def logo_turn_plain(self):
+        """The league's name in place of the wordmark, without a turn, where
+        there is no colour: for as long as a turn would show it."""
+        turn = self.logo_turn
+        if not turn:
+            return None
+        step = self.logo_turn_step(turn, time.monotonic(), 1, 1)
+        return turn["label"] if step and step[0] == "in" else None
+
+    def logo_alone(self):
+        """Whether the turn's next frame can be drawn on its own, the rail's
+        two rows alone (draw_logo_only): the rail on screen with nothing over
+        it, CRT mode not powering on or typing, and pictures shown as
+        placeholder cells (WezTerm's laid pictures want a whole frame)."""
+        return bool(self.rail_w) and not self.graphics.placing and \
+            not (self.crt.on and (self.crt.boot is not None or self.crt.typing is not None)) \
+            and not (self.show_help or self.show_info or self.calendar or self.popup or
+                     self.kim or self.article or self.crt_card or self.settings_card or
+                     self.banner or self.roster or self.course_card)
+
+    def draw_logo_only(self):
+        """One frame of the turn without drawing the rest of the screen, as
+        the crawl steps: the wordmark's rows of the rail."""
+        self.logo_next = None
+        margin = self.stdscr.margin
+        self.stdscr.margin = self.stdscr.bezel
+        try:
+            art = self.rail_wordmark()
+            if art:
+                self.draw_lines(art, 0, 1, len(art), len(art[0]), 0)
+            elif self.palette.enabled:
+                art = self.logo_turn_text() or wordmark_text()
+                self.draw_lines(art, 0, 1, len(art), LOGO_TEXT_WIDTH, 0)
+            else:
+                self.dirty = True           # no colour: a whole frame
+                return
+        finally:
+            self.stdscr.margin = margin
+        try:
+            self.present(full=False)
+            # a sheet named for the first time goes now (draw() sends them
+            # after a whole frame)
+            graphics = self.graphics
+            if graphics.pending and graphics.write and not graphics.placing:
+                graphics.write(b"".join(graphics.pending))
+                graphics.pending = []
+        finally:
+            self.end_sync()
 
     def rail_item(self, y, x, width, key, name, chosen, index):
         """One screen on the rail: its key, its name, a bar and a tint when
@@ -69768,6 +71392,7 @@ class App:
 
     def draw(self):
         self.anim_next = None
+        self.logo_next = None          # the wordmark's turn says again when it moves
         self.card_flip_due = None      # the Overview's cards say again when they turn
         self.calm = {}
         self.graphics.moving = set()
@@ -71417,6 +73042,8 @@ class App:
             league = olympic_default(league, self.olympic_events.get(league))
         if league not in LEAGUES or LEAGUES[league].get("virtual"):
             return
+        if self.frames_drawn and family(league) != family(self.league):
+            self.start_logo_turn(league)        # 8.12.0: the wordmark spells it
         before = self.tab_name
         self.league = league
         self.week_mode = LEAGUES[league]["week_based"]
@@ -79434,6 +81061,12 @@ class App:
             kim_due = self.kim_next is not None and time.monotonic() >= self.kim_next
             anim_due = not live and self.anim_next is not None and \
                 time.monotonic() >= self.anim_next
+            # 8.12.0: the wordmark's turn steps on its own where it can (the
+            # rail's rows alone), else as a frame for what moves
+            logo_due = not live and self.logo_next is not None and \
+                time.monotonic() >= self.logo_next
+            if logo_due and not self.logo_alone():
+                anim_due, logo_due = True, False
             if self.dirty or kim_due or generation != self.last_generation or \
                     now - self.last_draw > 1.0 or anim_due:
                 # a frame fresh data drew (not a key): its changed numbers flash
@@ -79451,6 +81084,11 @@ class App:
                     pass
                 finally:
                     self.anim_frame = False
+            elif logo_due:
+                try:
+                    self.draw_logo_only()
+                except curses.error:
+                    pass
             elif not live and self.wire_moving() and time.monotonic() >= self.wire["beat"]:
                 try:
                     self.draw_wire_only()      # the crawl steps between full frames
@@ -79486,7 +81124,8 @@ class App:
                                       + 1))
             for due in (self.font_size_due, self.recolour_at[0] if self.recolour_at else None,
                         None if live else self.anim_next, self.font_family_due,
-                        None if live else self.card_flip_due):
+                        None if live else self.card_flip_due,
+                        None if live else self.logo_next):
                 if due is not None:
                     wait = max(1, min(wait, int((due - time.monotonic()) * 1000) + 1))
             if self.roster and self.roster.get("due") and not self.roster.get("asked"):
@@ -84676,7 +86315,8 @@ def run_oneshot(config, args):
         events = sort_by_favorites(favorites, league, events)
         if args.bets:
             show(cli_bets(league, events, data, args, config, max(60, term_width - 1),
-                          timeout, favorites))
+                          timeout, favorites,
+                          book if BETTING.enabled and league in BETTING_LEAGUES else None))
             return 0
         week = dig(data, "week", "number")
         when = (f"Week {week}" if (week and not args.date and LEAGUES[league]["week_based"])
@@ -84761,7 +86401,9 @@ def make_parser():
                         help="print one game's team stats and exit")
     parser.add_argument("--bets", action="store_true",
                         help="print the Betting tab: every upcoming game's line, "
-                             "sportst's projection and value picks, and exit")
+                             "sportst's projection and value picks, then how the "
+                             "finished games did against sportst's reads (kept for "
+                             "grading), and exit")
     parser.add_argument("--kim", action="store_true",
                         help="Ask Kim: the week's three best bets for the league "
                              "(the Betting tab's $), and exit")
