@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.12.1
+sportst --version               # sportst 8.12.2
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.12.1
+py sportst --version            # sportst 8.12.2
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.12.0 to 8.12.1)
+### Upgrading from an earlier version (for example 8.12.1 to 8.12.2)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.12.1
+sportst --version               # sportst 8.12.2
 ```
 
-4. Optional: clear the cache. Nothing in 8.12.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.12.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -611,7 +611,7 @@ Z puts the picked game full screen from any tab and keeps it live (every ten sec
 | Sport | The cards |
 | --- | --- |
 | Football | the **DRIVE CHART**: every drive a bar in the offense's colours from where it began to where it ended, its result on a chip (TD, FG, PUNT, INT, FUMBLE, DOWNS ...) with its plays, yards and time, the drive under way running to the ball ● and the line to gain ┃ (THE FIELD instead under about 34 rows); BY QUARTER; DOWN & DISTANCE with RED ZONE; THE LINE (who is covering); BIGGEST PLAY; a football beside the team that has it (in Kitty and Ghostty a photo of a real ball: the NFL's in the NFL; in college the home team's conference's, the NCAA's for the rest) and each team's timeouts; **LEADERS**, the top three by fantasy points with photo and line; after the final, the SCORING SUMMARY |
-| Basketball | a TV-style scorebug under each score (possession, fouls this period, BONUS, timeouts); the **SHOT CHART** on two half courts; BY QUARTER over THE GAME (runs, lead changes and ties, biggest leads, team fouls, paint and fast-break points, turnovers); **TOP PERFORMERS**, each side's best four by game score, foul trouble in amber and red; before tip-off, THE MATCHUP and SEASON LEADERS |
+| Basketball | a TV-style scorebug under each score (possession, fouls this period, BONUS, timeouts); the **SHOT CHART** on two half courts, as big as the top row has room for (TOP PERFORMERS gives up the columns its lines do not need, keeping its photos); BY QUARTER over THE GAME (runs, lead changes and ties, biggest leads, team fouls, paint and fast-break points, turnovers); **TOP PERFORMERS**, each side's best four by game score, foul trouble in amber and red; before tip-off, THE MATCHUP and SEASON LEADERS |
 | Hockey | a scorebug under each logo (shots on goal, POWER PLAY or SHORT-HANDED with the time left, EMPTY NET, the timeout); **SHOTS ON GOAL** on the rink with every goal; BY PERIOD over THE GAME (shots, power plays, faceoffs, hits); **GOALS** over **GOALIES**; college hockey: the rink from College Hockey News's shot chart after the final, xG in THE GAME, the goalies under it and **TOP PERFORMERS** by game score over the goals, each side's best in his photo; the Olympics and a college game being played have no shot locations, so their goals run on a timeline |
 | Baseball | **THE DIAMOND** (the runners, the count and outs, the pitcher's and batter's day, the last pitch; SCORING PLAYS after the final); BY INNING; **PITCHING**, each team's pitchers in order with W, L and S |
 | Soccer | the **SHOT MAP** (MLS): the pitch with every shot, ∘ off target or blocked, • on target, ● a goal, each side's shots and xG over it (in Kitty, Ghostty and WezTerm a real pitch, each shot sized by its expected goals); **THE MATCH**, a timeline with goals ● and cards ▮ (in Kitty and Ghostty a drawn track, each goal a ball in its scorer's colours and each card a card), then possession (a bar in the two sides' colours), shots, on target, xG, corners, fouls, saves and offsides; **TOP PERFORMERS** by fantasy points, each side's best in his photo; **GOALS** and **CARDS**; the minute in big digits |
