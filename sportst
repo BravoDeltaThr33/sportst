@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.13.0"
+VERSION = "8.14.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -786,6 +786,9 @@ DEFAULT_CONFIG = {
     # 8.12.0: another league picked turns the rail's wordmark into its name
     # for three seconds and back (one of five turns at random)
     "logo_turns": True,
+    # 8.14.0: faint bands behind the Overview's Today list, the colour
+    # scheme's two colours taking turns wherever the league changes
+    "today_bands": True,
     "color_scheme": "clubhouse",
     "refresh_seconds": 30,
     "auto_refresh": True,
@@ -10311,6 +10314,17 @@ def underlay_lines(lines, number):
     return out
 
 
+def under_own_colours(key):
+    """Whether a picture under the text comes in the colours the screen shows,
+    CRT mode's included, so the phosphor's tint passes it by - the Today
+    list's bands (8.14.0), made in the phosphor's own shades and new as the
+    picked game moves, which the tint, a pixel at a time, would hold up.
+    `key`: (its key, the cell's width, its height), as Graphics.underlay
+    has it."""
+    inner = key[0] if isinstance(key, tuple) and key else None
+    return isinstance(inner, tuple) and inner[:1] == ("todaybands",)
+
+
 def image_cells(image_id, cols, rows, first=0):
     """Lines of placeholder cells for picture `image_id`: one span a cell, its
     style naming the picture, the row and the column (cell_text spells the
@@ -10560,7 +10574,7 @@ class Graphics:
                 png = b""
             if not png:
                 return
-            if self.tint:
+            if self.tint and not under_own_colours(key):
                 png = self.tint(png)
             taken = set(self.under.values())
             free = [UNDER_BASE + n for n in range(UNDER_SLOTS) if UNDER_BASE + n not in taken]
@@ -40528,8 +40542,9 @@ def info_clubhouse(app):
                      "each has on now (a click switches; a league with a game today and the "
                      "one on screen show too, the picker, P, lists every league, and "
                      "Settings, Display, Rail leagues can show them all), then the "
-                     "BottomLine's pages, a league to a "
-                     "page with your teams' games starred at the top of theirs, or the "
+                     "day's games under AROUND THE LEAGUES, a league to a "
+                     "page, each under its league's name on a square bar as wide as the "
+                     "rail, with your teams' games starred at the top of theirs, or the "
                      "live wire while the league on screen has a game on (and five "
                      "minutes after). Your teams themselves are "
                      "the Overview's cards."),
@@ -41391,6 +41406,14 @@ class Palette:
             return self.attrs.get("normal", curses.A_NORMAL)
         if style[0] == "(":
             return self(style[1:])
+        if style[0] == "&":
+            # 8.14.0: '&RRGGBB|STYLE' - STYLE on a band of RRGGBB (the Today
+            # list's league bands where the terminal shows no pictures)
+            cached = self._tokens.get(style)
+            if cached is None:
+                cached = self._resolve_band(style)
+                self._tokens[style] = cached
+            return cached
         if style.startswith("!u:"):
             return self(style.partition("|")[2])
         if style[0] == "!":
@@ -41653,6 +41676,38 @@ class Palette:
             bg = self.upset_bg
         return self._attr_rgb(rgb, bg, extra)
 
+    def _resolve_band(self, token):
+        """'&RRGGBB|STYLE' (8.14.0): STYLE's colour on a band of RRGGBB - the
+        Today list's league bands where the terminal shows no pictures. The
+        band is the colour the screen shows (CRT mode's already: App.
+        today_band_colours); a style with a background of its own keeps it."""
+        band = hex_to_rgb(token[1:7])
+        inner = token[8:]
+        if not self.enabled or band is None:
+            return self(inner)
+        if inner.startswith("#"):
+            hex_part, _, mods = inner.partition("~")
+            fg = hex_to_rgb(hex_part)
+            if fg is None or "s" in mods or "u" in mods:
+                return self(inner)
+            fg = lift(fg, self.floor)
+            extra = (curses.A_BOLD if "b" in mods else 0) | \
+                (curses.A_DIM if "d" in mods else 0)
+        else:
+            entry = base_styles().get(inner)
+            if not entry or entry[1]:
+                return self(inner)
+            fg = hex_to_rgb(entry[0]) if entry[0] else None
+            extra = entry[2]
+        phosphor = self.crt
+        if phosphor and fg:
+            fg = crt_tint(fg, phosphor, "text")
+        self.crt = None                  # both colours are the phosphor's already
+        try:
+            return self._attr_rgb(fg, band, extra)
+        finally:
+            self.crt = phosphor
+
 
 # --------------------------------------------------------------------------
 # the application
@@ -41693,8 +41748,8 @@ HELP_TEXT = [
                         "(6.22.0)"),
     ("two panes", "each scrolls on its own: j / k, J / K, PgDn, home / end scroll the "
                   "lit one; the wheel scrolls the one under the pointer and lights it"),
-    ("the rail", "Clubhouse layout: a click opens a screen, a league, a BottomLine "
-                 "game or a wire item. Its leagues are those in season (P has them all; "
+    ("the rail", "Clubhouse layout: a click opens a screen, a league, a game under "
+                 "AROUND THE LEAGUES or a wire item. Its leagues are those in season (P has them all; "
                  "Settings, Display, Rail leagues). Another league picked turns its "
                  "wordmark into the league's name for three seconds, one of five turns "
                  "at random (Settings, Display, League name turns)"),
@@ -41866,6 +41921,13 @@ HELP_TEXT = [
                           "every 8 s (Settings, Game day: Cycle your teams); moving "
                           "among them holds the page 30 s; a click on a dot under "
                           "them brings its page"),
+    ("bands (Today)", "a faint band behind each game, the colour scheme's two colours "
+                      "by turns, changing wherever the league does (Settings, Display, "
+                      "League bands on Today)"),
+    ("cards (Today)", "Clubhouse: the picked game beside the list on square cards - on "
+                      "now: score, by period, win probability, team stats, last plays, "
+                      "leaders; to come: countdown, the line, sportst's read, form, "
+                      "season numbers, leaders, injuries; a click opens it"),
     ("", ""),
     ("Game day", ""),
     ("Z", "Game Center: big score; the field, diamond, court, rink or timeline and "
@@ -41873,7 +41935,10 @@ HELP_TEXT = [
     ("Z (Olympics)", "Event Center for the events Wikipedia covers: the podium, the final"),
     ("j / k  h / l  (Z)", "the day's next / previous game (event); enter opens it"),
     ("R, esc  (Z)", "refresh now · close (Q or Z close it too)"),
-    ("BottomLine", "the ticker over the bottom line: every league today, ★ yours first"),
+    ("Around the Leagues", "the Clubhouse rail's: every league's games today, a "
+                           "league to a page under its name, ★ yours first"),
+    ("BottomLine", "the same as a ticker over the bottom line (Classic layout, or the "
+                   "rail folded)"),
     ("Live wire", "every league while games are on: a crawl over the BottomLine - "
                   "goals and power plays, runs and big nights, touchdowns, runs "
                   "scored, upsets, finals; click one to open its game. It moves one "
@@ -41884,8 +41949,8 @@ HELP_TEXT = [
                   "round the photo with them"),
     ("★ alerts", "your teams' starts, scores and finals flash on the bottom line; a "
                  "score flashes TOUCHDOWN ARKANSAS over the BottomLine for three seconds"),
-    ("Settings O", "Game day: the ticker on / off / auto, the live wire, alerts, the "
-                   "bell, the mouse"),
+    ("Settings O", "Game day: Around the Leagues on / off / auto, the live wire, "
+                   "alerts, the bell, the mouse"),
     ("", ""),
     ("Mouse", ""),
     ("click", "a tab opens; a game, team, title or setting is picked"),
@@ -47958,9 +48023,11 @@ def render_winbar(summary, event, league, width, rows=3):
     return out
 
 
-def recent_plays(summary, event, league, width, count=8):
+def recent_plays(summary, event, league, width, count=8, fit=False):
     """The last plays, newest first: football's current drive, every other
-    sport's play-by-play."""
+    sport's play-by-play. `fit` (8.14.0, the Today list's cards): each play's
+    lines within `width`, three at most (else wrapped at no fewer than 20
+    columns, two lines)."""
     out = []
     if sport_of(league) == "football":
         drives = dig(summary, "drives", default={}) or {}
@@ -47981,7 +48048,8 @@ def recent_plays(summary, event, league, width, count=8):
                 if not text:
                     continue
                 style = "live" if play.get("scoringPlay") else "normal"
-                out.extend(wrap_spans(text, max(20, width - 2), style)[:2])
+                out.extend(wrap_spans(text, width if fit else max(20, width - 2),
+                                      style)[:3 if fit else 2])
         return out
     plays = dig(summary, "plays", default=[]) or []
     if sport_of(league) == "soccer" and not plays:
@@ -47994,10 +48062,10 @@ def recent_plays(summary, event, league, width, count=8):
             line = Line().add(f"{minute:>7}  ", "muted")
             text = clean(note.get("text") or "")
             style = "live" if text.lower().startswith("goal") else "normal"
-            chunks = wrap_spans(text, max(20, width - 9), style)
+            chunks = wrap_spans(text, width - 9 if fit else max(20, width - 9), style)
             line.extend(chunks[0])
             out.append(line)
-            for chunk in chunks[1:2]:
+            for chunk in chunks[1:3 if fit else 2]:
                 out.append(Line().add(" " * 9, "normal").extend_spans(chunk))
         return out
     if sport_of(league) == "hockey":
@@ -48034,11 +48102,11 @@ def recent_plays(summary, event, league, width, count=8):
         tag = f"{period} {clock}".strip()
         line = Line().add(f"{tag:<9} ", "muted")
         style = "live" if play.get("scoringPlay") else "normal"
-        chunks = wrap_spans(text, max(20, width - 11), style)
+        chunks = wrap_spans(text, width - 10 if fit else max(20, width - 11), style)
         if chunks:
             line.extend(chunks[0])
             out.append(line)
-            for chunk in chunks[1:2]:
+            for chunk in chunks[1:3 if fit else 2]:
                 out.append(Line().add(" " * 10, "normal").extend_spans(chunk))
     return out
 
@@ -60638,6 +60706,959 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
     return canvas.rows()
 
 
+# The Today list's league bands (8.14.0): a faint band behind each game, so a
+# glance tells one league's games from the next - the colour scheme's two
+# colours, each barely off the background, taking turns wherever the list moves
+# on to another league (each section starting on the first). Where the
+# terminal shows pictures they are one picture laid under the text (the text
+# keeps its own colours and no colour pairs are spent: the Overview takes
+# nearly all of them); elsewhere colour pairs of their own ("&" styles).
+TODAY_BANDS = {
+    "clubhouse": ("#62D3B4", "#F4B740"),    # mint, gold
+    "espn": ("#FFB81C", "#E82A2A"),         # gold, red
+    "abc": ("#FFD100", "#2B5FD9"),          # yellow, blue
+    "cbs": ("#4D9BFF", "#D7DEE8"),          # royal blue, silver
+    "nbc": ("#FDB913", "#00A3C4"),          # gold, peacock teal
+}
+TODAY_BAND_PART = 0.06              # each band this far from the background to its colour
+TODAY_BAND_SHADES = (0.035, 0.07)   # a one-colour tube's: its phosphor this bright
+
+
+def today_band_colours(background, phosphor=None, scheme=None):
+    """The Today list's two bands as the screen shows them, ((r, g, b), (r, g,
+    b)): the scheme's two colours TODAY_BAND_PART of the way from the
+    background - on a one-colour tube (CRT mode's green, amber or white
+    `phosphor`), which shows no hue, two faint levels of the phosphor."""
+    spec = CRT_PHOSPHORS.get(phosphor) if phosphor else None
+    if spec and spec[2] is not None:
+        return tuple(crt_tint((round(level * 255),) * 3, phosphor)
+                     for level in TODAY_BAND_SHADES)
+    base = tuple(background or (0, 0, 0))
+    pair = TODAY_BANDS.get(scheme or CURRENT_SCHEME["name"]) or TODAY_BANDS["clubhouse"]
+    return tuple(tuple(round(b + (c - b) * TODAY_BAND_PART)
+                       for b, c in zip(base, hex_to_rgb(colour)))
+                 for colour in pair)
+
+
+def today_band_runs(cells, items):
+    """{game: 0 or 1} - the band each game of the Today list sits on: a
+    section's first league on the first, turning over wherever the league
+    changes. `cells`: draw_today's ("head", ...) and ("game", index into
+    `items`, its (league, event) pairs)."""
+    runs, band, before = {}, 0, None
+    for cell in cells:
+        if cell[0] == "head":
+            band, before = 0, None
+            continue
+        league = items[cell[1]][0]
+        if before is not None and league != before:
+            band ^= 1
+        before = league
+        runs[cell[1]] = band
+    return runs
+
+
+def today_band_rows(shown, view, cols, col_w, runs, colours, picked=None):
+    """The bands under a page of the Today list a screen row at a time, for
+    today_band_picture: each row the first column has, ((first cell, cells,
+    (r, g, b)), ...) - a game's band across its column; a heading, the picked
+    game and the gaps between columns clear. `shown`: the page's cells,
+    `view` rows to a column."""
+    rows = []
+    for row in range(min(view, len(shown))):
+        segments = []
+        for col in range(cols):
+            n = col * view + row
+            if n >= len(shown) or shown[n][0] != "game" or shown[n][1] == picked:
+                continue
+            segments.append((col * (col_w + 2), col_w, tuple(colours[runs.get(shown[n][1], 0)])))
+        rows.append(tuple(segments))
+    return tuple(rows)
+
+
+def today_band_picture(width, rows):
+    """The bands as one picture to lay under the list, `width` cells wide and
+    a row of it a screen row (`rows`: today_band_rows): its number
+    (underlay_number), None for no rows. Its colours are the screen's own
+    already (under_own_colours)."""
+    rows = tuple(rows)
+    if not rows or width <= 0:
+        return None
+
+    def maker(cw, ch):
+        clear = bytes(4 * width * cw)
+        out = []
+        for segments in rows:
+            row = bytearray(clear)
+            for first, count, rgb in segments:
+                row[first * cw * 4:(first + count) * cw * 4] = bytes((*rgb, 255)) * (count * cw)
+            out.append(bytes(row) * ch)
+        return png_encode(width * cw, len(rows) * ch, b"".join(out))
+    return underlay_number(("todaybands", width, rows), maker, width, len(rows))
+
+
+def today_band_mark(line, mark):
+    """A Today line with its first cell starting a row of the bands' picture
+    (`mark`: "!u:<number>:<row>|")."""
+    spans = list(line)
+    if not spans or not spans[0][0]:
+        return line
+    text, style = spans[0]
+    marked = [(text[:1], mark + style)]
+    if len(text) > 1:
+        marked.append((text[1:], style))
+    return Line(marked + spans[1:])
+
+
+def today_band_line(line, rgb, width):
+    """A Today line on its band in colour pairs of its own (where the terminal
+    shows no pictures): each span's style on the band ("&" style), the line
+    filled out to `width`."""
+    band = "%02X%02X%02X" % tuple(rgb)
+    spans = list(line)
+    used = sum(len(text) for text, _ in spans)
+    if used < width:
+        spans.append((" " * (width - used), "normal"))
+    return Line([(text, f"&{band}|{style}") for text, style in spans])
+
+
+# ---- 8.14.0: the game picked in the Today list, on square cards ---------------
+# Beside the Clubhouse Overview's Today list the picked game is drawn on
+# square cards, as many as the pane holds and never a scroll. A game on now
+# (or over): its score card - each team's name on its colours, its logo, its
+# score in bulbs, the clock between - then by period beside the win
+# probability (or the game at a glance), the teams' numbers beside the last
+# plays (a final's recap), each side's leaders. A game to come: its start
+# card - the countdown in bulbs, when and where - then the line beside
+# sportst's read, each side's form, the goalies or pitchers, the season
+# numbers side by side, the leaders, injuries, the season series and the
+# preview. Cards go two to a row where the pane is PANE_TWO_ACROSS columns
+# wide or more; where they don't all fit, the least needed shrink, then go
+# (pane_heights). compose_today_pane makes it; App.draw_today_club_inspector
+# draws it.
+PANE_TWO_ACROSS = 56
+PANE_TAGS = {
+    "basketball": {"points": "PTS", "rebounds": "REB", "assists": "AST", "steals": "STL",
+                   "blocks": "BLK"},
+    "hockey": {"goals": "G", "assists": "A", "points": "PTS", "saves": "SV"},
+    "football": {"passingyards": "PASS", "rushingyards": "RUSH", "receivingyards": "REC",
+                 "passing": "PASS", "rushing": "RUSH", "receiving": "REC"},
+    "soccer": {"goals": "G", "assists": "A", "totalshots": "SHOT", "shotsontarget": "SOT",
+               "accuratepasses": "PASS", "defensiveinterventions": "DEF", "saves": "SV"},
+}
+# numbers where the smaller is the better (goals against, turnovers ...)
+PANE_LOWER = ("against", "turnover", "penalty minutes", "allowed", "fouls", "giveaway",
+              "pim", "ga/", "sa/", "opp ", "penalt", "error", "left on base", "card",
+              "offside")
+# ESPN's names for a team's numbers, said shorter (the season's first)
+PANE_SHORT = {
+    "goals against average": "Goals against", "shots against per game": "Shots against",
+    "penalty kill percentage": "Penalty kill %", "power play goals against": "PP goals against",
+    "short handed goals against": "SH goals against", "goals for per game": "Goals a game",
+    "shots per game": "Shots a game", "power play goals": "Power play goals",
+    "power play percentage": "Power play %", "short handed goals": "Shorthanded goals",
+    "penalty minutes": "Penalty minutes", "points per game": "Points a game",
+    "points against": "Points against", "field goal %": "Field goal %",
+    "three point %": "3-point %", "rebounds per game": "Rebounds", "assists per game": "Assists",
+    "blocks per game": "Blocks", "steals per game": "Steals",
+    "total turnovers per game": "Turnovers", "team turnovers per game": "Team turnovers",
+    "offensive rebounds": "Off. rebounds", "defensive rebounds": "Def. rebounds",
+    "largest lead": "Largest lead", "points in paint": "In the paint",
+    "fast break points": "Fast break pts", "turnover points": "Pts off TOs",
+}
+# and shorter again, where a card is narrow
+PANE_TINY = {
+    "field goal %": "FG %", "3-point %": "3PT %", "free throw %": "FT %",
+    "three point %": "3PT %", "off. rebounds": "Off reb", "def. rebounds": "Def reb",
+    "team turnovers": "Team TO", "total turnovers": "Turnovers", "largest lead": "Big lead",
+    "in the paint": "Paint pts", "fast break pts": "Fast break", "pts off tos": "Pts off TO",
+    "blocked shots": "Blocks", "power play goals": "PP goals",
+    "power play opportunities": "PP chances", "power play %": "PP %",
+    "power play percentage": "PP %", "faceoff win percentage": "Faceoff %",
+    "faceoffs won": "Faceoffs", "total penalties": "Penalties", "penalty minutes": "PIM",
+    "shorthanded goals": "SH goals", "short handed goals": "SH goals",
+    "shootout goals": "SO goals", "goals against": "GA/game", "shots against": "SA/game",
+    "penalty kill %": "PK %", "pp goals against": "PP GA", "sh goals against": "SH GA",
+    "goals a game": "Goals/gm", "shots a game": "Shots/gm", "points a game": "Pts/gm",
+    "points against": "Opp pts", "technical fouls": "Techs", "flagrant fouls": "Flagrants",
+    "faceoff win percent": "Faceoff %", "yellow cards": "Yellows", "red cards": "Reds",
+    "corner kicks": "Corners", "on target %": "On target", "penalty goals": "Pen goals",
+    "penalty kicks taken": "Pens taken", "accurate passes": "Good pass",
+    "pass completion %": "Pass %", "accurate crosses": "Good cross", "long balls %": "Long %",
+    "accurate long balls": "Good long", "effective tackles": "Tackles won",
+    "effective clearances": "Clearances", "interceptions": "Intercepts",
+}
+# what a game at a glance leads with, where there is no win probability: ESPN's
+# names for the numbers, the first a sport has first
+PANE_GLANCE = ("possessionPct", "shotsTotal", "totalShots", "shotsOnTarget",
+               "powerPlayGoals", "faceoffPercent", "wonCorners", "hits", "fieldGoalPct",
+               "threePointFieldGoalPct", "totalRebounds", "totalYards", "turnovers",
+               "possessionTime", "errors")
+# what each sport's start card is called
+PANE_START = {"football": "KICKOFF", "basketball": "TIP-OFF", "hockey": "PUCK DROP",
+              "baseball": "FIRST PITCH", "soccer": "KICKOFF"}
+
+
+def pane_card(canvas, y, x, height, width, title, lines, note=""):
+    """A square card at (y, x): a hairline outline, its title (and a muted
+    note) in its top edge, `lines` inside, a column in from each side."""
+    if height < 3 or width < 8:
+        return
+    canvas.put(y, x, "┌" + "─" * (width - 2) + "┐", "border")
+    canvas.put(y + height - 1, x, "└" + "─" * (width - 2) + "┘", "border")
+    for row in range(y + 1, y + height - 1):
+        canvas.put(row, x, "│", "border")
+        canvas.put(row, x + 1, " " * (width - 2), "normal")
+        canvas.put(row, x + width - 1, "│", "border")
+    if title:
+        head = Line().add(f" {title} ", "label")
+        if note:
+            head.add(f"{note} ", "muted")
+        canvas.line(y, x + 2, head, width - 4)
+    canvas.lines(y + 1, x + 2, lines, width - 4, height - 2)
+
+
+def pane_name(team, room):
+    """A team's short name (Penguins, Oklahoma St), else its place, else its
+    abbreviation - the first that fits `room` columns."""
+    for name in (team.get("short"), team.get("location"), team.get("abbr")):
+        if name and len(name) <= room:
+            return name
+    return (team.get("abbr") or "?")[: max(1, room)]
+
+
+def pane_style(league, team, lit=True):
+    return THEME.style(league, team, bold=True) if lit else "dim"
+
+
+def pane_tag(category, league):
+    """A leader category in four letters at most: PTS, REB, G, PASS."""
+    name = str(category.get("name") or "").lower()
+    tag = PANE_TAGS.get(sport_of(league), {}).get(name) or category.get("abbreviation")
+    if not tag:
+        words = clean(category.get("shortDisplayName") or category.get("displayName") or
+                      "").split()
+        tag = "".join(word[0] for word in words) if len(words) > 1 else \
+            (words[0][:4] if words else "")
+    return str(tag).upper()[:4]
+
+
+def pane_leader_row(tag, who, value, width):
+    row = Line().add(f"{tag:<5}", "muted")
+    row.add(f"{who} "[: max(4, width - 5 - len(value))], "normal").add(value, "bold")
+    return fit_line(row, width)
+
+
+def pane_game_leaders(summary, team, league, width, count=3):
+    """A team's leaders in this game, from its summary: 'PTS  B. Benjamin 19'."""
+    out = []
+    for block in dig(summary, "leaders", default=[]) or []:
+        if str(dig(block, "team", "id", default="")) != str(team.get("id")):
+            continue
+        for category in (block.get("leaders") or [])[:count]:
+            entries = category.get("leaders") or []
+            if not entries:
+                continue
+            top = entries[0]
+            who = clean(dig(top, "athlete", "shortName", default="") or
+                        dig(top, "athlete", "displayName", default="") or "")
+            out.append(pane_leader_row(pane_tag(category, league), who,
+                                       clean(top.get("displayValue") or ""), width))
+    return out
+
+
+def pane_season_leaders(league, team, width, count=4):
+    """A team's season leaders, from the scoreboard: 'G    J. Eichel 13'."""
+    out = []
+    for category in team.get("leaders") or []:
+        entries = category.get("leaders") or []
+        label = clean(category.get("shortDisplayName") or category.get("displayName") or "")
+        if not entries or label.upper() in SKIP_LEADER_CATEGORIES:
+            continue
+        top = entries[0]
+        who = clean(dig(top, "athlete", "shortName", default="") or
+                    dig(top, "athlete", "displayName", default="") or "")
+        out.append(pane_leader_row(pane_tag(category, league), who,
+                                   clean(top.get("displayValue") or ""), width))
+        if len(out) >= count:
+            break
+    return out
+
+
+def pane_plays(summary, event, league, width, count=12):
+    """The last plays, newest first, as the Game Center lists them."""
+    try:
+        plays = recent_plays(summary, event, league, width, count=count, fit=True) \
+            if summary else []
+    except Exception:  # noqa: BLE001 - a card left empty, never a crash
+        plays = []
+    if plays and plays[0].text.strip() in ("LAST PLAYS", "COMMENTARY"):
+        plays = plays[1:]
+    if not plays and event.get("state") == "in":
+        last = clean(dig(event.get("situation") or {}, "lastPlay", "text", default="") or "")
+        plays = wrap_spans(last, width, "normal") if last else []
+    return plays
+
+
+def pane_win(summary, event, league, width):
+    """The win probability, two rows, without its heading; [] for none."""
+    if not summary:
+        return []
+    try:
+        return render_winbar(summary, event, league, width, rows=2)[1:]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def pane_recap(summary, width, rows=8):
+    """A final's story: its headline and the first of it; [] for none yet."""
+    article = dig(summary, "article", default={}) or {}
+    if "recap" not in str(article.get("type") or "").lower():
+        return []
+    head = clean(article.get("headline") or "")
+    if not head:
+        return []
+    out = wrap_spans(head, width, "bold")[:3]
+    out += wrap_spans(clean(article.get("description") or ""), width, "normal")
+    return out[:rows]
+
+
+def pane_preview(summary, width, rows=6):
+    """The preview's headline and the first of it; [] for none."""
+    article = dig(summary, "article", default={}) or {}
+    head = clean(article.get("headline") or "")
+    if not head or "recap" in str(article.get("type") or "").lower():
+        return []
+    out = wrap_spans(head, width, "bold")[:2]
+    out += wrap_spans(clean(article.get("description") or ""), width, "dim")
+    return out[:rows]
+
+
+def pane_line(event, league, width):
+    """The line: the spread (puck line, run line, goal line), the total, the
+    moneyline (and a draw), where it opened, the book - or that none is
+    posted yet. Prices where the card is wide enough."""
+    line = event.get("line") or {}
+    away, home = event["away"], event["home"]
+    if not any(line.get(key) is not None for key in ("spread", "total", "away_ml", "home_ml")):
+        return [Line().add("No line posted yet.", "dim")]
+    prices = line.get("prices") or {}
+    wide = width >= 30
+    out = []
+    word = {"hockey": "Puckline", "baseball": "Runline",
+            "soccer": "Goal line"}.get(sport_of(league), "Spread")
+    spread = line.get("spread")
+    if spread is not None:
+        row = Line().add(f"{word:<9}", "muted")
+        if spread:
+            fav = "home" if spread < 0 else "away"
+            row.add(f"{event[fav]['abbr']} -{abs(spread):g}", "bold")
+            price = prices.get(f"spread_{fav}_price")
+            if wide and price is not None:
+                row.add(f"  {money_text(price)}", "dim")
+        else:
+            row.add("PK", "bold")
+        out.append(row)
+    if line.get("total") is not None:
+        row = Line().add(f"{'Total':<9}", "muted").add(f"o/u {line['total']:g}", "bold")
+        if wide and prices.get("over_price") is not None:
+            row.add(f"  o{money_text(prices['over_price'])}"
+                    f" u{money_text(prices.get('under_price'))}", "dim")
+        out.append(row)
+    if line.get("away_ml") is not None or line.get("home_ml") is not None:
+        out.append(Line().add(f"{'Money':<9}", "muted")
+                   .add(f"{away['abbr']} {money_text(line.get('away_ml'))}", "normal")
+                   .add("  ", "normal")
+                   .add(f"{home['abbr']} {money_text(line.get('home_ml'))}", "normal"))
+    if line.get("draw_ml") is not None:
+        out.append(Line().add(f"{'Draw':<9}", "muted").add(money_text(line["draw_ml"]),
+                                                           "normal"))
+    opened = line.get("open") or {}
+    if league in MONEYLINE_LEAGUES:
+        if opened.get("away_ml") is not None and (opened.get("away_ml"), opened.get(
+                "home_ml")) != (line.get("away_ml"), line.get("home_ml")):
+            out.append(Line().add(f"{'Opened':<9}", "muted").add(
+                f"{away['abbr']} {money_text(opened.get('away_ml'))}  "
+                f"{home['abbr']} {money_text(opened.get('home_ml'))}", "dim"))
+    elif opened.get("spread") is not None and opened.get("spread") != spread:
+        fav = "home" if opened["spread"] < 0 else "away"
+        out.append(Line().add(f"{'Opened':<9}", "muted").add(
+            f"{event[fav]['abbr']} -{abs(opened['spread']):g}" if opened["spread"] else "PK",
+            "dim"))
+    if line.get("provider"):
+        out.append(Line().add(f"{'Book':<9}", "muted").add(str(line["provider"]), "dim"))
+    return [fit_line(row, width) for row in out]
+
+
+def pane_read(read, event, league, width, reads=True):
+    """sportst's read of the game (the line book's): the side it gives the
+    better chance and how likely, its projected score, the bet it rates
+    highest with its stars - or why there is none yet."""
+    if not read:
+        why = "sportst reads every game still to start while it runs." if reads else \
+            "Read every game is off (Settings, Betting)."
+        return wrap_spans("Not read yet: " + why, width, "dim")
+    out = []
+    lean = read.get("lean") or {}
+    side, chance = lean.get("side"), lean.get("p")
+    if side in ("home", "away", "draw") and isinstance(chance, (int, float)):
+        row = Line().add(f"{'Winner':<9}", "muted")
+        if side == "draw":
+            row.add("Draw", "bold")
+        else:
+            row.add(event[side]["abbr"], pane_style(league, event[side]))
+        out.append(row.add(f"  {chance * 100:.0f}% to win" if side != "draw" else
+                           f"  {chance * 100:.0f}%", "bold"))
+    proj = read.get("proj")
+    if isinstance(proj, (list, tuple)) and len(proj) == 2 and \
+            all(isinstance(value, (int, float)) for value in proj):
+        digits = 0 if sport_of(league) in ("basketball", "football") else 1
+        out.append(Line().add(f"{'Score':<9}", "muted").add(
+            f"{event['away']['abbr']} {proj[0]:.{digits}f} - "
+            f"{event['home']['abbr']} {proj[1]:.{digits}f}", "normal"))
+    pick = read.get("pick")
+    row = Line().add(f"{'Bet':<9}", "muted")
+    if pick and pick.get("kind"):
+        try:
+            row.add(bet_label(pick, event), "accent")
+        except (KeyError, TypeError, ValueError):
+            row.add("?", "accent")
+        if isinstance(pick.get("price"), (int, float)):
+            row.add(f" {money_text(int(pick['price']))}", "dim")
+        stars = int(pick.get("stars") or 0)
+        if stars:
+            row.add("  " + STAR * stars, "star")
+    else:
+        row.add("none: no edge", "dim")
+    out.append(row)
+    return [fit_line(line, width) for line in out]
+
+
+def pane_predictor(summary, event, width):
+    """ESPN's own chance for the game (its matchup predictor), where it has one."""
+    value = _num(dig(summary, "predictor", "homeTeam", "gameProjection", default=None))
+    if value is None or not 0 <= value <= 100:
+        return []
+    side, chance = ("home", value) if value >= 50 else ("away", 100 - value)
+    return [fit_line(Line().add(f"{'ESPN':<9}", "muted").add(
+        f"{event[side]['abbr']} {chance:.0f}% to win", "normal"), width)]
+
+
+def pane_form(summary, team, width):
+    """A team's last five games, the latest first: 'W 5-3   @ MTL'."""
+    out = []
+    for game in reversed(_last_games(summary, team.get("id"))[-5:]):
+        result = clean(game.get("gameResult") or "")[:1]
+        opp = dig(game, "opponent", "abbreviation", default="?")
+        row = Line().add(f"{result or '-'} ", "good" if result == "W" else
+                         "bad" if result == "L" else "dim")
+        row.add(f"{clean(game.get('score') or ''):<9}", "normal")
+        row.add(f"{game.get('atVs') or 'vs'} {opp}", "dim")
+        out.append(fit_line(row, width))
+    return out
+
+
+def pane_form_note(summary, team):
+    """'VGK 3-2': a team and how its last five went."""
+    games = _last_games(summary, team.get("id"))[-5:]
+    wins = sum(1 for game in games if clean(game.get("gameResult") or "")[:1] == "W")
+    losses = sum(1 for game in games if clean(game.get("gameResult") or "")[:1] == "L")
+    return f"{team['abbr']} · {wins}-{losses}" if games else team["abbr"]
+
+
+def pane_goalies(summary, team, side, width, count=2):
+    """A hockey team's goalies before the game: who, the record, save %
+    (ESPN's list for the team whose id it carries, else for its side)."""
+    blocks = dig(summary, "goalies", default={}) or {}
+    block = {}
+    if isinstance(blocks, dict):
+        block = next((b for b in blocks.values() if isinstance(b, dict) and
+                      str(b.get("teamId")) == str(team.get("id"))), None) or \
+            blocks.get("awayTeam" if side == "away" else "homeTeam") or {}
+    out = []
+    for athlete in (block.get("athletes") or [])[:count]:
+        stats = {}
+        for stat in athlete.get("statistics") or []:
+            stats.setdefault(stat.get("abbreviation"), clean(stat.get("displayValue") or ""))
+        who = clean(athlete.get("shortName") or athlete.get("displayName") or "")
+        record = "-".join(stats.get(key) or "0" for key in ("WINS", "L", "OTL")) \
+            if stats.get("WINS") else ""
+        room = max(5, width - 13)
+        row = Line().add(f"{who[: room - 1]:<{room}}", "normal")
+        row.add(f"{record:<8}", "dim").add(stats.get("SV%") or "", "bold")
+        out.append(fit_line(row, width))
+    return out
+
+
+def pane_pitchers(event, league, width):
+    """Baseball's probable pitchers, a row a team: who, and his record."""
+    out = []
+    for side in ("away", "home"):
+        team = event[side]
+        who = team.get("probable")
+        if isinstance(who, dict):
+            who = who.get("shortName") or who.get("displayName") or ""
+        if not who:
+            continue
+        row = Line().add(f"{team['abbr']:<5}", pane_style(league, team))
+        row.add(f"{clean(str(who))}  ", "normal")
+        row.add(clean(str(team.get("probable_record") or "")), "dim")
+        out.append(fit_line(row, width))
+    return out
+
+
+def pane_numbers(summary, event, limit=16):
+    """[(label, away text, home text, away value, home value, lower is
+    better, ESPN's name for it)] from the summary's team numbers: the game's
+    while it is on, the season's before it."""
+    teams = dig(summary, "boxscore", "teams", default=[]) or []
+    by_id = {str(dig(team, "team", "id", default="")): team for team in teams}
+    away = by_id.get(str(event["away"].get("id")))
+    home = by_id.get(str(event["home"].get("id")))
+    if not away or not home:
+        return []
+    theirs = {stat.get("name"): stat for stat in home.get("statistics") or []}
+    out, seen = [], set()
+    for stat in away.get("statistics") or []:
+        name = stat.get("name")
+        other = theirs.get(name)
+        label = clean(stat.get("label") or stat.get("displayName") or name or "")
+        if label.isupper() and len(label) > 3:
+            label = label.capitalize()          # soccer's SHOTS, ON GOAL
+        label = PANE_SHORT.get(label.lower(), label)
+        if not other or not label or name in seen or label in seen or \
+                label.lower() == "streak":
+            continue
+        seen.update((name, label))
+        lower = any(word in label.lower() for word in PANE_LOWER)
+        out.append((label, clean(stat.get("displayValue") or ""),
+                    clean(other.get("displayValue") or ""), _num(stat.get("displayValue")),
+                    _num(other.get("displayValue")), lower, name))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def pane_glance(numbers, count):
+    """(what a game at a glance shows - PANE_GLANCE's numbers first, in its
+    order - and the rest, in their own)."""
+    rank = {name: index for index, name in enumerate(PANE_GLANCE)}
+    first = sorted((row for row in numbers if row[6] in rank), key=lambda row: rank[row[6]])
+    picked = (first + [row for row in numbers if row not in first])[:count]
+    return picked, [row for row in numbers if row not in picked]
+
+
+def pane_compare(numbers, event, league, width):
+    """The two teams' numbers side by side - away's, what it is, home's -
+    the better one in its team's colour; centred where the card is wide."""
+    out, said = [], set()
+    number_w = 6 if width < 34 else 7
+    label_w = clamp(width - 2 * number_w - 4, 8, 24)
+    pad = " " * max(0, (width - label_w - 2 * number_w - 4) // 2)
+    for label, away_text, home_text, away_value, home_value, lower, _ in numbers:
+        if len(label) > label_w:
+            label = PANE_TINY.get(label.lower(), label)
+        if label.lower() in said:
+            continue                    # Turnovers and Total turnovers, said short
+        said.add(label.lower())
+        better = None
+        if away_value is not None and home_value is not None and away_value != home_value:
+            better = "away" if (away_value < home_value) == lower else "home"
+        row = Line().add(pad, "normal")
+        row.add(f"{away_text:>{number_w}}", pane_style(league, event["away"])
+                if better == "away" else "normal")
+        row.add(f"  {label[:label_w]:^{label_w}}  ", "muted")
+        row.add(f"{home_text:<{number_w}}", pane_style(league, event["home"])
+                if better == "home" else "normal")
+        out.append(fit_line(row, width))
+    return out
+
+
+def pane_injuries(summary, team, width, count=3):
+    """A team's injuries from its summary: who and how they are listed."""
+    out = []
+    for block in dig(summary, "injuries", default=[]) or []:
+        if str(dig(block, "team", "id", default="")) != str(team.get("id")):
+            continue
+        for item in (block.get("injuries") or [])[:count]:
+            who = clean(dig(item, "athlete", "shortName", default="") or
+                        dig(item, "athlete", "displayName", default="") or "")
+            status = clean(item.get("status") or "")
+            row = Line().add(f"{who:<16}"[: max(6, width - 11)], "normal")
+            row.add(status, "bad" if status.lower().startswith("out") else "dim")
+            out.append(fit_line(row, width))
+    return out
+
+
+def pane_series(summary, width):
+    """The season series so far (hockey): how it stands, then its games."""
+    block = (dig(summary, "seasonseries", default=[]) or [None])[0]
+    if not isinstance(block, dict):
+        return []
+    out = wrap_spans(clean(block.get("summary") or block.get("seriesScore") or
+                           "First meeting"), width, "normal")[:2]
+    for game in (block.get("events") or [])[:4]:
+        when = _local(game.get("date"))
+        day = strf(when, "%b %-d") if when else ""
+        comps = game.get("competitors") or []
+        if dig(game, "statusType", "state", default="") == "post":
+            text = "  ".join(f"{dig(c, 'team', 'abbreviation', default='')} {c.get('score', '')}"
+                             for c in comps)
+        else:
+            text = "to come"
+        out.append(fit_line(Line().add(f"{day:<8}", "muted").add(text, "dim"), width))
+    return out
+
+
+def pane_when(event, summary, width):
+    """When the game starts, then where (and the weather outdoors), as much
+    as fits."""
+    text = event_when(event, with_zone=True)
+    extras = []
+    venue = clean(event.get("venue") or "")
+    if venue:
+        city = clean(event.get("venue_city") or "")
+        extras.append([venue + (f", {city}" if city else ""), venue])
+    if not event.get("indoor"):
+        weather = clean(dig(summary or {}, "gameInfo", "weather", "displayValue",
+                            default="") or "")
+        degrees = dig(summary or {}, "gameInfo", "weather", "temperature", default=None)
+        said = " ".join(part for part in (f"{degrees}°" if degrees is not None else "",
+                                          weather) if part)
+        if said:
+            extras.append([said])
+    for choices in extras:
+        for choice in choices:
+            if len(text) + 3 + len(choice) <= width:
+                text += " · " + choice
+                break
+    return text
+
+
+def pane_middle(event, league, width, bulb_art=None):
+    """The band's middle: the countdown in bulbs before the start, the clock
+    in bulbs and the period during, FINAL after - [(Line, centred)]."""
+    state = event.get("state")
+    rows = []
+
+    def fits(text):
+        shown = "~" + text if re.fullmatch(r"\d:\d\d", text) else text
+        return shown if bulb_layout(shown, "small")[1] <= width else None
+
+    if state == "pre":
+        value, unit = countdown_text(event, None, league)
+        shown = fits(value) if value else None
+        if shown:
+            rows += band_number(shown, "small", "lit", "accent", bulb_art)
+            rows.append(Line().add(unit.replace("  ", " ")[:width], "muted"))
+        elif value and ":" in value:
+            # too narrow for bulbs: 4h 16m, 28m 54s, and what it counts to
+            big, small = value.split(":", 1)
+            marks = ("h", "m") if unit.startswith("HRS") else ("m", "s")
+            rows.append(Line().add(f"{big}{marks[0]} {small}{marks[1]}", "accent"))
+            rest = unit.split(" TO ", 1)
+            words = "TO " + rest[1] if len(rest) > 1 else unit
+            if len(words) > width and len(rest) > 1:
+                words = rest[1]                 # PUCK DROP, not TO PUCK DR
+            rows.append(Line().add(words[:width], "muted"))
+        elif value:
+            rows.append(Line().add(unit[:width] or value, "muted"))
+        else:
+            rows.append(Line().add(short_clock(event).upper()[:width], "bold"))
+    elif state == "in":
+        clock = (event.get("clock") or "").strip()
+        timed = bool(clock) and re.fullmatch(r"\d{1,2}(:\d{2})?(\.\d)?", clock) is not None
+        if timed:
+            shown = fits(clock)
+            rows += band_number(shown, "small", "lit", "live", bulb_art) if shown else \
+                [Line().add(clock, "live")]
+        period = short_clock(event)
+        if timed:
+            period = period.replace(clock, "").strip() or (event.get("detail") or "")
+        rows.append(Line().add(period.upper()[:width], "bold"))
+    else:
+        rows.append(Line().add((event.get("detail") or "Final").upper()[:width], "bold"))
+    return rows
+
+
+def pane_band(canvas, y, league, event, width, art=None, bulb_art=None):
+    """The score card's band, six rows: each team's name on its colours, its
+    logo (where it fits), its score in bulbs - before the start its record -
+    with the clock between (pane_middle), and the records under the scores."""
+    third = width // 3
+    state = event.get("state")
+    decided = any(event[side].get("winner") for side in ("away", "home"))
+    for side in ("away", "home"):
+        team = event[side]
+        x0 = 0 if side == "away" else width - third
+        colour = team_hex(league, team)
+        bar = f"@{_ink_on(colour)}:{colour}"
+        rank = f"#{team['rank']} " if league in RANKED_LEAGUES and team.get("rank") else ""
+        name = f" {rank}{pane_name(team, third - 2 - len(rank))} ".upper()[:third]
+        canvas.fill(y, x0, third, 1, " ", bar)
+        canvas.put(y, x0 + max(0, (third - len(name)) // 2), name, bar + "~b")
+        lost = state == "post" and decided and not team.get("winner")    # a draw: both lit
+        style = "dim" if lost else pane_style(league, team)
+        number = "" if state == "pre" or team.get("score") is None else str(team["score"])
+        digits = []
+        if number:
+            if bulb_layout(number, "small")[1] <= third - 2:
+                digits = band_number(number, "small", "low" if lost else "lit", style,
+                                     bulb_art)
+            else:
+                digits = [Line(), Line().add(number, style)]
+        dw = max((len(line.text) for line in digits), default=0)
+        record = (team.get("record") or "").split(",")[0].strip()
+        # the logo as wide as the room the score (or the record) leaves, 7 at most
+        cols = min(7, third - (dw or max(len(record), 6)) - 3)
+        logo = (art(team, cols, 3) or []) if art and cols >= 5 else []
+        lw = max((len(line.text) for line in logo), default=0)
+        if side == "away":
+            lx, dx = x0 + 1, x0 + third - dw - 1
+        else:
+            lx, dx = x0 + third - lw - 1, x0 + 1
+        if logo:
+            canvas.lines(y + 2, lx, logo, lw)
+        if digits:
+            canvas.lines(y + 2, dx, digits, dw)
+            canvas.put(y + 5, x0 + max(0, (third - len(record)) // 2), record[:third], "dim")
+        elif record:
+            word = "record"
+            if side == "away":
+                rx = x0 + third - max(len(record), len(word)) - 1
+            else:
+                rx = x0 + 1
+            if not logo:
+                rx = x0 + max(0, (third - max(len(record), len(word))) // 2)
+            canvas.put(y + 2, max(x0, rx), record[:third], "bold")
+            canvas.put(y + 3, max(x0, rx), word, "muted")
+    middle = pane_middle(event, league, width - 2 * third, bulb_art)[:4]
+    # level with the scores: bulbs and a line under them from the second row,
+    # a line or two of text about the scores' middle
+    start = y + 1 if len(middle) >= 4 else y + 2 + (3 - len(middle)) // 2
+    for index, row in enumerate(middle):
+        canvas.line(start + index, third + max(0, (width - 2 * third - len(row.text)) // 2),
+                    row, width - 2 * third)
+
+
+def pane_brief(event, league, width):
+    """The game in three lines, for a pane too small for cards."""
+    out = []
+    for side in ("away", "home"):
+        team = event[side]
+        score = "" if event.get("state") == "pre" or team.get("score") is None \
+            else str(team["score"])
+        row = Line().add(f"{team['abbr']:<6}", pane_style(league, team))
+        row.add(score or (team.get("record") or "").split(",")[0], "bold" if score else "dim")
+        out.append(fit_line(row, width))
+    out.append(fit_line(Line().add(event_when(event) if event.get("state") == "pre"
+                                   else short_clock(event), "muted"), width))
+    return out
+
+
+def pane_pair(title, away_lines, home_lines, event, keep, least, empty="None listed",
+              notes=None):
+    """A row of two cards, one a team (away's left): None if both are empty,
+    the empty one saying `empty` otherwise."""
+    if not away_lines and not home_lines:
+        return None
+    filler = [Line().add(empty, "dim")]
+    notes = notes or (event["away"]["abbr"], event["home"]["abbr"])
+    return {"cards": [(title, away_lines or filler, notes[0]),
+                      (title, home_lines or filler, notes[1])],
+            "keep": keep, "least": least}
+
+
+def pane_live_rows(event, summary, league, inner, full):
+    """The rows of cards under a game's score card while it is on or once it
+    is over (each {"cards": [(title, lines, note)], "keep", "least"})."""
+    away, home = event["away"], event["home"]
+    sport = sport_of(league)
+    rows = []
+    by = render_linescore(event, league)
+    word = {"basketball": "BY QUARTER" if quarters(league) else "BY HALF",
+            "football": "BY QUARTER", "baseball": "BY INNING",
+            "soccer": "BY HALF"}.get(sport, "BY PERIOD")
+    numbers = pane_numbers(summary, event)
+    # beside the line score where both fit, else across the pane on its own
+    wide = by and max(len(line.text) for line in by) > inner
+    if wide:
+        # a line score too wide for half the pane (baseball's innings): its own row
+        rows.append({"cards": [(word, by, "")], "keep": 8, "least": 4})
+    room = inner if by and not wide else full
+    # a soccer match over has no use for its chances (a draw's read 0% and 0%)
+    win = [] if sport == "soccer" and event.get("state") == "post" else \
+        pane_win(summary, event, league, room)
+    right = None
+    if win:
+        right = ("WIN PROBABILITY", win, "")
+    elif numbers:
+        glance, numbers = pane_glance(numbers, max(2, len(by) or 3))
+        right = ("AT A GLANCE", pane_compare(glance, event, league, room), "")
+    cards = [(word, by, "")] if by and not wide else []
+    if right:
+        cards.append(right)
+    if cards:
+        rows.append({"cards": cards, "keep": 8, "least": 4})
+    story = pane_recap(summary, inner) if event.get("state") == "post" else []
+    plays = [] if story else pane_plays(summary, event, league, inner)
+    alone = not numbers or not (story or plays)
+    cards = []
+    if numbers:
+        cards.append(("TEAM STATS", pane_compare(numbers, event, league,
+                                                 full if alone else inner),
+                      f"{away['abbr']} · {home['abbr']}"))
+    if story:
+        cards.append(("RECAP", pane_recap(summary, full) if alone else story, ""))
+    elif plays:
+        cards.append(("LAST PLAYS", pane_plays(summary, event, league, full) if alone
+                      else plays, ""))
+    if cards:
+        rows.append({"cards": cards, "keep": 6, "least": 5})
+    leaders = pane_pair("LEADERS", pane_game_leaders(summary, away, league, inner),
+                        pane_game_leaders(summary, home, league, inner), event, 7, 4,
+                        empty="None yet")
+    if leaders:
+        rows.append(leaders)
+    return rows
+
+
+def pane_pre_rows(event, summary, league, inner, full, read=None, betting=True,
+                  reads=True):
+    """The rows of cards under a game's start card before it starts."""
+    away, home = event["away"], event["home"]
+    rows = []
+    guess = pane_predictor(summary, event, inner)
+    if betting and league in BETTING_LEAGUES:
+        rows.append({"cards": [("THE LINE", pane_line(event, league, inner), ""),
+                               ("SPORTST'S READ", pane_read(read, event, league, inner, reads)
+                                + guess, "")], "keep": 9, "least": 6})
+    elif guess:
+        rows.append({"cards": [("MATCHUP PREDICTOR", guess, "ESPN")], "keep": 9, "least": 3})
+    form = pane_pair("FORM", pane_form(summary, away, inner), pane_form(summary, home, inner),
+                     event, 6, 5, empty="No games yet",
+                     notes=(pane_form_note(summary, away), pane_form_note(summary, home)))
+    if form:
+        rows.append(form)
+    if sport_of(league) == "hockey":
+        goalies = pane_pair("GOALIES", pane_goalies(summary, away, "away", inner),
+                            pane_goalies(summary, home, "home", inner), event, 4, 3)
+        if goalies:
+            rows.append(goalies)
+    elif is_baseball(league):
+        pitchers = pane_pitchers(event, league, full)
+        if pitchers:
+            rows.append({"cards": [("PROBABLE PITCHERS", pitchers, "")], "keep": 8,
+                         "least": 3})
+    numbers = pane_numbers(summary, event, 14)
+    if numbers:
+        rows.append({"cards": [("SEASON NUMBERS", pane_compare(numbers, event, league, full),
+                                f"{away['abbr']} · {home['abbr']}")], "keep": 5, "least": 6})
+    leaders = pane_pair("LEADERS", pane_season_leaders(league, away, inner),
+                        pane_season_leaders(league, home, inner), event, 7, 5)
+    if leaders:
+        rows.append(leaders)
+    hurt = pane_pair("INJURIES", pane_injuries(summary, away, inner),
+                     pane_injuries(summary, home, inner), event, 3, 3)
+    if hurt:
+        rows.append(hurt)
+    series = pane_series(summary, inner)
+    preview = pane_preview(summary, inner if series else full)
+    cards = ([("SEASON SERIES", series, "")] if series else []) + \
+        ([("PREVIEW", preview, "")] if preview else [])
+    if cards:
+        rows.append({"cards": cards, "keep": 2, "least": 4})
+    return rows
+
+
+def pane_single(rows):
+    """Each card a row of its own, where the pane is too narrow for two."""
+    out = []
+    for row in rows:
+        for card in row["cards"]:
+            out.append({"cards": [card], "keep": row["keep"], "least": row["least"]})
+    return out
+
+
+def pane_heights(rows, height):
+    """How many screen rows each row of cards gets of `height` (0: it is left
+    out): each as tall as its cards want; where they don't all fit, the least
+    kept (row["keep"]) shrink first, to no fewer than row["least"], then go,
+    least kept first - and the room that leaves goes back to the most kept,
+    up to what they want."""
+    wants = [max(len(card[1]) for card in row["cards"]) + 2 for row in rows]
+    sizes = list(wants)
+    order = sorted(range(len(rows)), key=lambda i: (rows[i]["keep"], -i))
+    for i in order:
+        over = sum(sizes) - height
+        if over <= 0:
+            break
+        sizes[i] = max(min(rows[i]["least"], wants[i]), sizes[i] - over)
+    for i in order:
+        if sum(sizes) <= height:
+            break
+        sizes[i] = 0
+    for i in reversed(order):
+        spare = height - sum(sizes)
+        if spare <= 0:
+            break
+        if sizes[i]:
+            sizes[i] = min(wants[i], sizes[i] + spare)
+        elif min(rows[i]["least"], wants[i]) <= spare:
+            sizes[i] = min(wants[i], spare)
+    return sizes
+
+
+def compose_today_pane(event, summary, league, width, height, read=None, art=None,
+                       bulb_art=None, betting=True, reads=True, loading=False):
+    """The picked game's cards for a pane `width` x `height` (8.14.0): [Line],
+    `height` of them. `summary` is its game file (None while it comes: the
+    top card alone, and a note), `read` sportst's read of it (the line
+    book's), `art(team, cols, rows)` a team's logo and `bulb_art` the band's
+    bulbs (App.center_bulbs) - without them, text. `betting`: lines shown
+    (Settings, Betting); `reads`: Read every game on."""
+    canvas = Canvas(width, height)
+    pre = event.get("state") == "pre"
+    band_h = 7 if pre else 6
+    if width < 30 or height < band_h + 2:
+        canvas.lines(0, 0, pane_brief(event, league, width), width, height)
+        return canvas.rows()
+    top = band_h + 2
+    title = PANE_START.get(sport_of(league), "THE START") if pre else "SCORE"
+    pane_card(canvas, 0, 0, top, width, title, [], clean(event.get("broadcast") or ""))
+    band = Canvas(width - 4, band_h)
+    pane_band(band, 0, league, event, width - 4, art, bulb_art)
+    if pre:
+        when = pane_when(event, summary, width - 4)
+        band.put(6, max(0, (width - 4 - len(when)) // 2), when[: width - 4], "bold")
+    canvas.lines(1, 2, band.rows(), width - 4)
+    if not summary:
+        note = "Loading the game file…" if loading else "No game file for this one yet."
+        canvas.put(top + 1, 2, note[: width - 4], "dim")
+        return canvas.rows()
+    two = width >= PANE_TWO_ACROSS
+    full = width - 4
+    inner = (width - 1) // 2 - 4 if two else full
+    rows = pane_pre_rows(event, summary, league, inner, full, read, betting, reads) if pre \
+        else pane_live_rows(event, summary, league, inner, full)
+    if not two:
+        rows = pane_single(rows)
+    rows = [row for row in rows if row["cards"]]
+    half = (width - 1) // 2
+    y = top
+    for row, size in zip(rows, pane_heights(rows, height - top)):
+        if size < 3:
+            continue
+        cards = row["cards"]
+        if len(cards) == 1:
+            pane_card(canvas, y, 0, size, width, *cards[0])
+        else:
+            pane_card(canvas, y, 0, size, half, *cards[0])
+            pane_card(canvas, y, half + 1, size, width - half - 1, *cards[1])
+        y += size
+    return canvas.rows()
+
+
 def today_sections(slate, favorites):
     """[(heading, [(league, event)])] for the Overview's Today list: live now,
     coming up, final - your teams first in each, then the leagues in order."""
@@ -60982,9 +62003,16 @@ def render_overview_rows(app, entries, glances, width, which, logo_gap=0, spots=
 
 
 INFO_GAME_DAY = [
-    ("BottomLine", "the ticker over the bottom line: every league's games today, a page "
-                   "every few seconds, your teams (★) first; 4/14 is the page. Settings → "
-                   "Game day: auto shows it on screens 30 rows or taller"),
+    ("AROUND THE LEAGUES", "the Clubhouse rail's: every league's games today, a league "
+                           "to a page under its name on a square bar as wide as the "
+                           "rail, the pages one under another and a new one on top "
+                           "every few seconds, your teams' games (★) at the top of "
+                           "theirs; click one to open it. Settings → Game day → Around "
+                           "the Leagues → off hides it"),
+    ("BottomLine", "the same as a ticker over the bottom line, in the Classic layout and "
+                   "when the rail folds: a page every few seconds, your teams (★) first; "
+                   "4/14 is the page. Settings → Game day → Around the Leagues: auto "
+                   "shows it on screens 30 rows or taller"),
     ("NHL LIVE", "the live wire, in every league: while the league has a game on, a "
                  "crawl runs right to left above the BottomLine (college: the ranked "
                  "games and your teams'). First the news, newest first, then every game "
@@ -61266,6 +62294,10 @@ def info_overview(club=False):
         ("2:13 4th", "live: the clock and the period (Top 3rd, End 1st …)"),
         ("F, F/OT", "final, final in overtime (F/10: ten innings)"),
         ("ESPN+", "where to watch, when ESPN lists it"),
+        ("bands", "a faint band behind each game, in the colour scheme's two colours "
+                  "by turns (Clubhouse: mint, then gold), changing wherever the list "
+                  "moves on to another league; each section starts on the first. "
+                  "Settings → Display → League bands on Today"),
         ("┊ the game", "when the day's list leaves columns empty, the picked game "
                        "(the first one, until you pick) as the Scoreboard shows it: "
                        "the score, the last play, the line score, the line and, once "
@@ -61332,15 +62364,35 @@ def info_overview_club():
     ]), ("Today across every sport", [
         _p("Under the cards: every league's games today in one list - LIVE NOW, "
            "COMING UP, FINAL - your teams first in each. College games are the ranked "
-           "ones and your teams'. Beside it the picked game as the Scoreboard shows it: "
-           "the score, the last play, the line score, the line and, once it has "
-           "started, the recap and the leaders. j / k move through it, enter opens the "
-           "game: a live one in the Game Center, one to come in its Scouting report, a "
-           "final in its Game Stats."),
+           "ones and your teams'. Beside it the picked game on square cards, as many as "
+           "fit and never a scroll, two to a row where the pane is wide enough. A game "
+           "on now (ON NOW) or over (FINAL): its score card - each team's name on its "
+           "colours, its logo, the score in bulbs, the clock between - then by period "
+           "beside the win probability (or the game at a glance), both teams' numbers "
+           "beside the last plays (a final's recap) and each side's leaders. A game to "
+           "come (COMING UP): its start card - the countdown in bulbs, when and where - "
+           "then the line beside sportst's read, each side's last five games, the "
+           "goalies or probable pitchers, the season numbers side by side, the leaders, "
+           "injuries, the season series and the preview. Where they don't all fit, the "
+           "least needed shrink, then go. j / k move through the list, enter (or a "
+           "click on the cards) opens the game: a live one in the Game Center, one to "
+           "come in its Scouting report, a final in its Game Stats."),
         ("7:10p", "the start time, in your time zone"),
         ("2:13 4th", "live: the clock and the period (Top 3rd, End 1st …)"),
         ("F, F/OT", "final, final in overtime (F/10: ten innings)"),
         ("ESPN+", "where to watch, when ESPN lists it"),
+        ("bands", "a faint band behind each game, in the colour scheme's two colours "
+                  "by turns (Clubhouse: mint, then gold), changing wherever the list "
+                  "moves on to another league; each section starts on the first. "
+                  "Settings → Display → League bands on Today"),
+        ("SCORE", "the picked game's score card: names on the teams' colours, logos, "
+                  "the score in bulbs, the clock and period (FINAL once over)"),
+        ("PUCK DROP", "a game to come: its start card (TIP-OFF, KICKOFF, FIRST PITCH), "
+                      "the countdown to it, then when and where"),
+        ("SPORTST'S READ", "sportst's winner and how likely, its projected score and the "
+                           "bet it rates highest, ★ its edge rating (Betting)"),
+        ("TEAM STATS", "both teams' numbers, away's left, the better one in its colour "
+                       "(SEASON NUMBERS before the game)"),
     ]), ("Game day", INFO_GAME_DAY)]
 
 
@@ -71301,8 +72353,9 @@ SETTING_GROUPS = [
          "choices": lambda: [(k, LAYOUTS[k]) for k in LAYOUT_ORDER],
          "help": "How the screen is laid out. Clubhouse: a rail down the left with the "
                  "screens, the leagues in season (how many games are on in each; Rail "
-                 "leagues) and the "
-                 "BottomLine's pages or the live wire; a "
+                 "leagues) and "
+                 "AROUND THE LEAGUES (the day's games, a league to a page) or the live "
+                 "wire; a "
                  "header across the top; each panel's title as a label in capitals "
                  "instead of a box; a hairline between a list and what is picked in it. "
                  "Narrower than 120 columns the rail folds into a strip of keys along "
@@ -71322,6 +72375,13 @@ SETTING_GROUPS = [
                  "stripes, for three seconds and back, by one of five turns picked at "
                  "random: a flip board, a stripe sweep, a reel roll, a channel change "
                  "or a speed streak. Off: the wordmark stays still."},
+        {"key": "today_bands", "label": "League bands on Today", "kind": "bool",
+         "help": "The Overview's Today list (Today across every sport): a faint band "
+                 "behind each game, in the colour scheme's two colours by turns "
+                 "(Clubhouse: mint, then gold), changing wherever the list moves on to "
+                 "another league, so one league's games read as a group at a glance. "
+                 "Barely off the background; the picked game keeps its bar. Off: no "
+                 "bands."},
         {"key": "color_scheme", "label": "Colour scheme", "kind": "choice",
          "choices": lambda: [(k, SCHEMES[k]["label"]) for k in SCHEME_ORDER],
          "help": "The app's own colours: Clubhouse (cream and mint on near-black ink, "
@@ -71438,13 +72498,16 @@ SETTING_GROUPS = [
                  "without braille."},
     ]),
     ("Game day", [
-        {"key": "ticker", "label": "BottomLine ticker", "kind": "choice",
+        {"key": "ticker", "label": "Around the Leagues", "kind": "choice",
          "choices": [("auto", "auto"), ("on", "on"), ("off", "off")],
-         "help": "The strip above the bottom line that flips through today's scores "
-                 "in every league, your teams first, a new page every few seconds (in "
-                 "the Clubhouse layout it is on the rail: a league to a page, your "
-                 "teams' games starred). auto shows it when the terminal is 30 rows or "
-                 "taller; click a game on it to open it."},
+         "help": "Today's games in every league, a league to a page, your teams "
+                 "first. In the Clubhouse layout it is AROUND THE LEAGUES on the rail: "
+                 "the pages one under another, each under its league's name on a bar "
+                 "as wide as the rail, your teams' games starred. In the Classic "
+                 "layout, and when the rail folds, it is the BottomLine: the strip "
+                 "above the bottom line that flips through them, a new page every few "
+                 "seconds, which auto shows when the terminal is 30 rows or taller. "
+                 "Click a game on either to open it."},
         {"key": "card_cycle_seconds", "label": "Cycle your teams", "kind": "choice",
          "choices": lambda: [(n, f"every {n} s" if n else "off")
                              for n in CARD_CYCLE_CHOICES],
@@ -75408,9 +76471,11 @@ class App:
     def rail_news(self, top, height, width):
         """The rail's lower part: the live wire while the league on screen
         has a game on (and for five minutes after), each item wrapped to the
-        rail; otherwise the BottomLine's pages one under another, turning
-        every few seconds: a league to a page, your teams' games starred at
-        the top of theirs (no YOUR TEAMS page, 8.0.0)."""
+        rail; otherwise AROUND THE LEAGUES (BOTTOMLINE before 8.14.0): the
+        ticker's pages one under another, turning every few seconds, a league
+        to a page under its name on a square bar as wide as the rail, your
+        teams' games starred at the top of theirs (no YOUR TEAMS page,
+        8.0.0)."""
         _, full_width = self.term.getmaxyx()
         if self.wire_shown(height, full_width):
             league = self.wire.get("league")
@@ -75436,14 +76501,14 @@ class App:
                 if y < height:
                     y += 1
             return
-        self.put(top, 1, "BOTTOMLINE", self.palette("raillabel"))
-        if str(self.config.get("ticker", "auto") or "auto") == "off":
-            self.put(top + 1, 1, "off (Settings, BottomLine ticker)"[:width],
-                     self.palette("muted"))
-            return
-        note = "every league"
-        self.put(top, width + 1 - len(note), note, self.palette("muted"))
+        self.put(top, 1, "AROUND THE LEAGUES"[:width], self.palette("raillabel"))
         y = top + 1
+        if str(self.config.get("ticker", "auto") or "auto") == "off":
+            for line in wrap_spans("Off: Settings, Game day, Around the Leagues.", width,
+                                   "muted")[: max(0, height - y)]:
+                self.draw_lines([line], y, 1, 1, width, 0)
+                y += 1
+            return
         try:
             pages = ticker_pages(self.today_slate(), self.favorites, 10 ** 6,
                                  mine_first=False)
@@ -75461,7 +76526,8 @@ class App:
         for bug, items in order:
             if y + 2 > height:
                 break
-            self.put_pill(y, 1, f" {bug} ", "tabsel")
+            # 8.14.0: the league's name on a square bar as wide as its games
+            self.put(y, 1, f" {bug}".ljust(width)[:width], self.palette("tabsel"))
             y += 1
             for chip, league, event in items:
                 if y >= height:
@@ -81919,6 +82985,15 @@ class App:
         list, with the picked game in an inspector beside it."""
         entries, hidden = self.overview_teams()
         self.overview_cursor = clamp(self.overview_cursor, 0, max(0, len(entries) - 1))
+        # 8.14.0: the picked Today game's cards take their teams' colours from
+        # the logo block, which starts afresh with each game picked - here,
+        # before your teams' cards draw theirs, so no colour already on the
+        # screen changes under it
+        items = getattr(self, "_today_items", None) or []
+        if items:
+            pick = items[clamp(self.today_cursor, 0, len(items) - 1)] \
+                if self.overview_side == "today" else items[0]
+            self.palette.logo_begin(("today", pick[0], pick[1].get("id")))
         if not entries:
             self.overview_side = "today"
         elif self.overview_side not in ("last", "next", "today"):
@@ -82081,20 +83156,63 @@ class App:
         return pages
 
     def draw_today_club_inspector(self, top, x, height, width, item, focus):
-        """The picked game beside the Today list: as draw_today_game, under
-        a label saying whose game it is."""
+        """The picked game beside the Today list, under a label saying whose
+        game it is: on square cards (8.14.0: compose_today_pane), or as
+        draw_today_game where they could not be made. A click on them opens
+        the game, as enter does."""
         league, event = item
         mine = slate_is_fav(event, league, self.favorites)
         state = event.get("state")
         head = "ON NOW" if state == "in" else "FINAL" if state == "post" else "COMING UP"
-        note = "your team" if mine else LEAGUES[league]["name"]
+        note = LEAGUES[league]["name"] + (" · your team" if mine else "")
         label = Line().add(head, "label").add("   " + note, "muted")
-        hint = "enter opens the Game Center" if state == "in" else \
-            "enter opens its scouting report" if state == "pre" else "enter opens its game stats"
-        if focus and width > len(label.text) + len(hint) + 4:
-            label.add(" " * (width - len(label.text) - len(hint)), "normal").add(hint, "accent")
-        self.draw_lines([label], top, x, 1, width, 0)
-        self.draw_today_game(top + 2, x, height - 2, width, item, focus, divider=False)
+        for hint in (("enter opens the Game Center", "enter: Game Center") if state == "in"
+                     else ("enter opens its scouting report", "enter: scouting report")
+                     if state == "pre" else ("enter opens its game stats", "enter: game stats")):
+            if focus and width > len(label.text) + len(hint) + 4:
+                label.add(" " * (width - len(label.text) - len(hint)), "normal").add(
+                    hint, "accent")
+                break
+        # the whole row, over the list's caption drawn across it before
+        self.draw_lines([fit_line(label, width)], top, x, 1, width, 0)
+        try:
+            rows = self.today_pane_rows(league, event, width, height - 2)
+        except Exception:  # noqa: BLE001 - one game's cards never break the list
+            rows = None
+        if not rows:
+            self.draw_today_game(top + 2, x, height - 2, width, item, focus, divider=False)
+            return
+        self.draw_lines(rows, top + 2, x, height - 2, width, 0)
+        for row in range(height - 2):
+            self.hot(top + 2 + row, x, x + width,
+                     lambda game=item: self.open_game_best(*game) or True)
+
+    def today_pane_rows(self, league, event, width, height):
+        """The picked game's cards (compose_today_pane), with its game file -
+        asked for as the Game Center asks for it, every ten seconds while it
+        is on - sportst's read of it, its logos and the band's bulbs; a frame
+        each second while its countdown counts seconds."""
+        live = event.get("state") == "in"
+        url, spare = self.api.summary(league, event["id"])
+        result = self.fetcher.get(("sum", league, event["id"]), url,
+                                  ttl=10 if live else 300, fallbacks=spare)
+        summary = result.data if isinstance(result.data, dict) else None
+        if summary:
+            prepare_summary(summary, league)
+            if league == "chky":
+                event = chky_with_summary(event, summary)
+        entry = self.book.get(league, event["id"]) if BETTING.enabled else None
+        rows = compose_today_pane(
+            event, summary, league, width, height, read=(entry or {}).get("read"),
+            art=lambda team, cols, rows_: self.team_art(league, team, cols, rows_) or
+            tile_badge(league, team, cols, rows_),
+            bulb_art=self.center_bulbs, betting=BETTING.enabled,
+            reads=bool(self.config.get("betting_reads", True)),
+            loading=result.loading and summary is None)
+        if event.get("state") == "pre" and countdown_text(event)[1].startswith("MIN"):
+            now = time.time()
+            self.animate(time.monotonic() + max(0.0, math.floor(now) + 1 - now))
+        return rows
 
     def overview_logos(self, spots, top, x, view, offset, chosen):
         """The favourites' logos down one Overview pane: `spots` maps a line
@@ -82129,6 +83247,22 @@ class App:
                for cells in image_cells(image_id, cols, rows)]
         return art + lines[-1:]
 
+    def today_band_colours(self):
+        """The Today list's two bands as the screen shows them (8.14.0:
+        today_band_colours, over the background the palette paints - CRT
+        mode's raised black included), or None: Settings, Display, League
+        bands on Today off, no colour, or no pictures and fewer than 256
+        colours."""
+        palette = self.palette
+        if not self.config.get("today_bands", True) or not palette.enabled:
+            return None
+        if not self.graphics.enabled and palette.depth < 256:
+            return None
+        background = palette.crt_bg if palette.crt else palette.bg_rgb
+        if background is None:
+            background = hex_to_rgb(scheme_background(CURRENT_SCHEME["name"]))
+        return today_band_colours(background, palette.crt)
+
     def draw_today(self, top, height, width, club=False):
         """Every league's games today in columns: live now, coming up, final.
         `club` (8.0.0, the Clubhouse layout): one list, the picked game in an
@@ -82162,6 +83296,7 @@ class App:
             inner = list_w
             caption = fit_line(caption, list_w)
             self.put(top, 2, " " * list_w, self.palette("normal"))
+            self.put(top, list_w + 4, "  ", self.palette("normal"))
             self.draw_lines([caption], top, 2, 1, list_w, 0)
         if not items:
             waiting = time.time() - self.started < 20
@@ -82194,22 +83329,40 @@ class App:
         self._today_view = view
         self._today_cells = cells
         self.wheel(top + 1, top + height - 1, 1, width - 1, WHEEL_TODAY[0], WHEEL_TODAY[1], 1)
-        for n, cell in enumerate(cells[page * capacity:(page + 1) * capacity]):
+        shown = cells[page * capacity:(page + 1) * capacity]
+        # 8.14.0: the league bands - one picture under the page where the
+        # terminal shows pictures (a row of it each screen row, started on the
+        # first column's first cell: one run, as WezTerm lays it), else
+        # colour pairs of their own; the picked game keeps its bar
+        colours = self.today_band_colours()
+        runs = today_band_runs(cells, items) if colours else {}
+        under = None
+        if colours and self.graphics.enabled:
+            under = today_band_picture(
+                cols * col_w + 2 * (cols - 1),
+                today_band_rows(shown, view, cols, col_w, runs, colours,
+                                self.today_cursor if focus else None))
+        for n, cell in enumerate(shown):
             col, row = divmod(n, view)
             x = 2 + col * (col_w + 2)
             y = top + 1 + row
+            mark = f"!u:{under}:{row}|" if under and not col else ""
             if cell[0] == "head":
                 if club:
                     style = "livered" if cell[1] == "LIVE NOW" else "label"
-                    self.put(y, x, f" {cell[1]}"[:col_w], self.palette(style))
+                    self.put_span(y, x, f" {cell[1]}"[:col_w], mark + style)
                     room = max(0, col_w - len(cell[1]) - 2)
                     self.put(y, x + len(cell[1]) + 2, f"{cell[2]}"[:room], self.palette("muted"))
                     continue
-                self.put(y, x, f" {cell[1]} · {cell[2]}"[:col_w], self.palette("header"))
+                self.put_span(y, x, f" {cell[1]} · {cell[2]}"[:col_w], mark + "header")
                 continue
             league, event = items[cell[1]]
             chosen = focus and cell[1] == self.today_cursor
             line = today_line(league, event, self.favorites, col_w, chosen)
+            if mark:
+                line = today_band_mark(line, mark)
+            elif colours and not under and not chosen:
+                line = today_band_line(line, colours[runs.get(cell[1], 0)], col_w)
             self.draw_lines([line], y, x, 1, col_w, 0)
             self.hot(y, x, x + col_w, lambda i=cell[1]: self.click_today(i),
                      lambda i=cell[1]: self.click_today(i, True))
