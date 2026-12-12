@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.12.0"
+VERSION = "8.12.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -840,6 +840,9 @@ DEFAULT_CONFIG = {
     "betting_top_books": ["FanDuel", "DraftKings", "BetMGM"],
     "betting_min_edge": 3.0,
     "betting_sources": True,
+    # 8.12.1: sportst's read of every game still to start, in each league in
+    # season with lines, kept while it runs (App.read_ahead)
+    "betting_reads": True,
     "timeout_seconds": 15,
     "api_host": "site.api.espn.com",
     "clip_player": "auto",
@@ -3283,13 +3286,24 @@ TEAM_COLOR_TABLES = {"nfl": NFL_COLORS, "nhl": NHL_COLORS, "cfb": CFB_COLORS,
 NAME_KEYED = {"cfb", "cbase", "cbb", "wcbb", "csoft"}
 
 
+_NORM_NAMES = {}            # 8.12.1: norm_name's answers, by the text asked
+
+
 def norm_name(text):
-    """Lowercase, strip punctuation, collapse whitespace. 'Texas A&M' -> 'texas am'."""
-    text = clean(text).lower()
-    text = (text.replace("é", "e").replace("ô", "o").replace("ü", "u")
-            .replace("ç", "c").replace("ã", "a").replace("í", "i"))
-    text = re.sub(r"[^a-z0-9 ]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    """Lowercase, strip punctuation, collapse whitespace. 'Texas A&M' -> 'texas am'.
+    8.12.1: each text's answer kept (matching a slate's games against
+    Kalshi's board asked for the same few hundred names thousands of times)."""
+    known = _NORM_NAMES.get(text) if isinstance(text, str) else None
+    if known is not None:
+        return known
+    out = clean(text).lower()
+    out = (out.replace("é", "e").replace("ô", "o").replace("ü", "u")
+           .replace("ç", "c").replace("ã", "a").replace("í", "i"))
+    out = re.sub(r"[^a-z0-9 ]+", " ", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    if isinstance(text, str) and len(_NORM_NAMES) < 50000:
+        _NORM_NAMES[text] = out
+    return out
 
 
 def team_color(league, team, overrides=None):
@@ -3663,6 +3677,20 @@ class Fetcher:
         with self.lock:
             entry = self.cache.get(key)
             return entry.data if entry is not None else None
+
+    def stale(self, key, ttl, retry=None):
+        """Whether get(key, ..., ttl, retry=retry) would ask for it now
+        (8.12.1): nothing fresh on hand and no request for it under way."""
+        now = time.time()
+        with self.lock:
+            entry = self.cache.get(key)
+            keep = ttl
+            if retry is not None and entry is not None and entry.data is None and \
+                    entry.error:
+                keep = min(ttl, retry)
+            fresh = entry is not None and ((self.frozen and entry.data is not None) or
+                                           (now - entry.stamp) < keep)
+            return not fresh and key not in self.inflight
 
     def expire(self, predicate=None):
         with self.lock:
@@ -13853,8 +13881,9 @@ def closing_line_for(event, board=None):
 # a scorecard and a table grouped by what sportst advised.
 
 READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p")
-RESULT_CHIP = {"won": ("✔ WON", "good"), "lost": ("✘ LOST", "bad"),
-               "push": ("● PUSH", "dim"), "pass": ("· PASS", "muted")}
+# 8.12.1: the result as a badge, one width, its colour the ground
+RESULT_CHIP = {"won": (" ✔ WON  ", "wonchip"), "lost": (" ✘ LOST ", "lostchip"),
+               "push": (" ● PUSH ", "pushchip"), "pass": ("· PASS", "muted")}
 
 
 def read_of(row):
@@ -13897,6 +13926,77 @@ def same_read(old, new):
     before = ((old.get("lean") or {}).get("p")) or 0
     after = ((new.get("lean") or {}).get("p")) or 0
     return abs(before - after) < 0.005
+
+
+# 8.12.1: sportst's reads kept on their own (App.read_ahead) - every game
+# still to start within READ_AHEAD_HOURS in each league in season with lines
+# (read_leagues), looked at again every READ_EVERY seconds, every READ_SOON
+# while one of its games is within READ_SOON_HOURS of the start; one league a
+# step, READ_STEP seconds apart, from READ_START seconds after launch; a look
+# whose data is still coming is tried again in READ_LOAD seconds, for at most
+# READ_WAIT; ESPN's game file is read for the READ_SUMMARIES soonest games
+READ_AHEAD_HOURS = 18
+READ_EVERY = 30 * 60
+READ_SOON = 5 * 60
+READ_SOON_HOURS = 2
+READ_STEP = 4.0
+READ_START = 20.0
+READ_LOAD = 10.0
+READ_WAIT = 90.0
+READ_SUMMARIES = 80
+# a look reads games for at most READ_BUDGET seconds at a time (about 1 ms a
+# game), the rest READ_NEXT seconds later, so the screen never waits on it
+READ_BUDGET = 0.03
+READ_NEXT = 0.25
+# Kalshi answers a quick run of requests with HTTP 429: the looks ask for its
+# boards READ_KALSHI_GAP seconds apart at least, and again READ_KALSHI_RETRY
+# seconds after one fails
+READ_KALSHI_GAP = 15.0
+READ_KALSHI_RETRY = 120
+
+
+def read_leagues(today=None):
+    """The leagues sportst keeps its reads in on its own (8.12.1): those
+    with lines (BETTING_LEAGUES) in season, in LEAGUE_ORDER."""
+    return [league for league in LEAGUE_ORDER
+            if league in BETTING_LEAGUES and in_season(league, today)]
+
+
+def betting_row(event, league, game, markets, table, summary, mode, top, min_edge):
+    """Everything the Betting tab knows about one game (App.bet_row's, out
+    of the app in 8.12.1 so that the reads kept on their own, App.read_ahead,
+    are the tab's own): the line shown in the book mode chosen (`mode`: avg,
+    best or a book's name; `top`: the books averaged), the market, sportst's
+    projection, the bets and its pick. game: its Action Network game
+    (match_an_game) or None; markets: Kalshi's board or None; table: the
+    season numbers; summary: ESPN's game file or None."""
+    books = dict(game["books"]) if game else {}
+    sellers = {n: l for n, l in books.items() if n not in ("Consensus", "Open")}
+    espn = espn_line_as_book(event.get("line") or event.get("line_raw"))
+    market = books.get("Consensus") or average_lines(list(sellers.values())) or espn
+    if mode == "avg":
+        shown = average_lines([sellers[n] for n in top if n in sellers]) or \
+            average_lines(list(sellers.values())) or espn
+        candidates = [shown]
+    elif mode == "best":
+        shown = market
+        candidates = list(sellers.values()) or [espn]
+    else:
+        shown = sellers.get(mode)
+        candidates = [shown]
+    kalshi = match_kalshi(event, markets) if markets else None
+    public = game["public"] if game else {}
+    model = project_game(event, league, table, market, summary, kalshi, books.get("Open"),
+                         public)
+    bets = bet_options(event, league, model, [c for c in candidates if c],
+                       "best" if mode == "best" else "one", min_edge)
+    pick = best_pick(bets)
+    return {"event": event, "line": shown, "market": market, "books": books,
+            "espn_line": espn, "model": model, "bets": bets, "pick": pick,
+            "best": bets[0] if bets else None, "kalshi": kalshi,
+            "public": public, "loading": False,
+            "move": line_move(market, books.get("Open"), event, league),
+            "top_books": top if mode == "avg" else [mode]}
 
 
 def grade_bet(bet, event, league):
@@ -14050,10 +14150,59 @@ def units_text(units):
     return f"{value:+.2f}u" if value else "0.00u"
 
 
+def split_meter(share, width, left_style, right_style):
+    """One meter in two parts (8.12.1), in the meter look chosen
+    (meter_block): the left share lit in its colour, a one-cell gap, the rest
+    lit in the other's - sportst's picks won against lost, favourites
+    against underdogs. `width` cells in all."""
+    width = max(3, int(width))
+    fill = width - 1
+    left = clamp(int(round(max(0.0, min(1.0, share or 0.0)) * fill)), 0, fill)
+    return meter_block(left, left_style) + [(" ", "normal")] + \
+        meter_block(fill - left, right_style)
+
+
+def results_tiles(items, width, gap=2):
+    """The results' headline numbers as tiles (8.12.1): each value over a
+    meter of its split, where it has one, over its label, all centred; as
+    many to a row as fit `width`, every tile one width so the rows line up.
+    items: [(value, label, style, split)], split (share, left style, right
+    style) or None; a value of None or '' is left out."""
+    items = [(str(v), str(l).upper(), s, b) for v, l, s, b in items if v not in (None, "")]
+    if not items or width < 6:
+        return []
+    tile = max(max(len(v), len(l)) for v, l, _, _ in items) + 2
+    per_row = max(1, (width + gap) // (tile + gap))
+    bars = any(split for _, _, _, split in items)
+    size = max(3, tile - 4)
+    lines = []
+    for start in range(0, len(items), per_row):
+        top, middle, bottom = Line(), Line(), Line()
+        for index, (value, label, style, split) in enumerate(items[start:start + per_row]):
+            if index:
+                for row in (top, middle, bottom):
+                    row.append((" " * gap, "normal"))
+            top.add(value.center(tile), style)
+            if split:
+                pad = tile - size
+                middle.append((" " * (pad // 2), "normal"))
+                middle.extend_spans(split_meter(split[0], size, split[1], split[2]))
+                middle.append((" " * (pad - pad // 2), "normal"))
+            else:
+                middle.append((" " * tile, "normal"))
+            bottom.add(label.center(tile), "muted")
+        if lines:
+            lines.append(blank())
+        lines += [top] + ([middle] if bars else []) + [bottom]
+    return lines
+
+
 def results_scorecard(tally, league, width, record=None, compact=False):
     """The results' headline numbers (8.12.0): sportst's picks and what they
     did to their stakes, the winners it called, and the lines' own story; as
-    tiles, or on one line when `compact`. record: the line book's (see
+    tiles, each split shown as a meter under it (8.12.1: won against lost,
+    called right against wrong, favourites against underdogs, overs against
+    unders), or on one line when `compact`. record: the line book's (see
     LineBook.record) - its whole span is shown where it has more than this
     day's or week's games."""
     picks = tally["won"] + tally["lost"] + tally["push"]
@@ -14062,72 +14211,105 @@ def results_scorecard(tally, league, width, record=None, compact=False):
     if picks:
         lead = "good" if tally["won"] > tally["lost"] else (
             "bad" if tally["lost"] > tally["won"] else "bold")
+        decided = tally["won"] + tally["lost"]
         items.append((record_text(tally["won"], tally["lost"], tally["push"]),
-                      "sportst's picks", lead))
+                      "sportst's picks", lead,
+                      (tally["won"] / decided, "good", "bad") if decided else None))
         units = tally["units"]
         items.append((units_text(units), "units",
-                      "good" if units > 0.004 else ("bad" if units < -0.004 else "dim")))
+                      "good" if units > 0.004 else ("bad" if units < -0.004 else "dim"), None))
         if tally["staked"] > 0:
             roi = units / tally["staked"] * 100
-            items.append((f"{roi:+.0f}%", "return on stakes", "good" if roi > 0 else "bad"))
+            items.append((f"{roi:+.0f}%", "return on stakes", "good" if roi > 0 else "bad",
+                          None))
     elif tally["pass"]:
-        items.append(("no bets", "sportst's picks", "dim"))
+        items.append(("no bets", "sportst's picks", "dim", None))
     if tally["called"]:
         right = tally["right"]
         items.append((f"{right} of {tally['called']}", "winners called",
                       "good" if right * 2 > tally["called"] else
-                      ("bad" if right * 2 < tally["called"] else "bold")))
+                      ("bad" if right * 2 < tally["called"] else "bold"),
+                      (right / tally["called"], "good", "bad")))
     if not money and tally["fav"] + tally["dog"]:
         items.append((record_text(tally["fav"], tally["dog"], tally["ats_push"]),
-                      "favourites ats", "bold"))
+                      "favourites ats", "bold",
+                      (tally["fav"] / (tally["fav"] + tally["dog"]), "accent", "upsetsoft")))
     if tally["over"] + tally["under"]:
         items.append((f"{tally['over']}-{tally['under']}" + (
-            f"-{tally['total_push']}" if tally["total_push"] else ""), "over-under", "bold"))
+            f"-{tally['total_push']}" if tally["total_push"] else ""), "over-under", "bold",
+            (tally["over"] / (tally["over"] + tally["under"]), "accent", "dim")))
     if tally["fav"] + tally["dog"] + tally["over"] + tally["under"] or tally["upsets"]:
-        items.append((str(len(tally["upsets"])), "upsets", "upset" if tally["upsets"] else "dim"))
+        items.append((str(len(tally["upsets"])), "upsets",
+                      "upset" if tally["upsets"] else "dim", None))
     if record and record.get("games", 0) > picks + tally["pass"]:
         span = record_text(record["won"], record["lost"], record["push"])
         if record["won"] + record["lost"] + record["push"]:
             span += f" {units_text(record['units'])}"
-        items.append((span, f"last {BETTING.history_days} days", "accent"))
+        items.append((span, f"last {BETTING.history_days} days", "accent", None))
     if not items:
         return []
-    if compact:
-        line = Line()
-        for index, (value, label, style) in enumerate(items):
-            if index:
-                line.add(" · ", "muted")
-            line.add(value, style).add(" " + label.replace(" ats", " against the spread"),
-                                       "dim")
-        return wrap_line(line, width)
-    return stat_tiles(items, width, gap=2)
+    if not compact:
+        tiles = results_tiles(items, width, gap=2)
+        if len(tiles) <= 7:
+            return tiles        # at most two rows of tiles; narrower, the line below
+    line = Line()
+    for index, (value, label, style, _) in enumerate(items):
+        if index:
+            line.add(" · ", "muted")
+        line.add(value, style).add(" " + label.replace(" ats", " against the spread"), "dim")
+    return wrap_line(line, width)
 
 
 RESULT_COLUMNS = [
-    # key, header, width, drop order (higher drops first)
-    ("res", "", 6, 0),
+    # key, header, widest, drop order (higher drops first); each group of
+    # games shows its own (RESULT_GROUPS), each column as wide as its widest
+    # cell or its header, up to its widest (result_columns)
+    ("res", "", 8, 0),
     ("units", "units", 7, 4),
-    ("pick", "sportst's pick", 22, 0),
+    ("bar", "", 8, 9),
+    ("pick", "sportst's pick", 24, 0),
     ("stake", "stake", 5, 8),
-    ("game", "final", 19, 0),
-    ("line", "closing line", 18, 7),
-    ("ats", "vs the spread", 15, 5),
-    ("total", "total", 11, 6),
-    ("read", "picked to win", 13, 3),
+    ("game", "final", 26, 0),
+    ("line", "closing line", 20, 7),
+    ("ats", "vs the spread", 17, 5),
+    ("total", "total", 12, 6),
+    ("read", "picked to win", 15, 3),
 ]
+RESULT_RIGHT = ("units", "stake")
+RESULT_GUTTER = 2
+# 8.12.1: the columns each group of games shows - sportst's picks all of
+# them, the rest only what they have (no bet: the game and the side sportst
+# picked to win; not read: the game and the lines alone)
+RESULT_GROUPS = {
+    "picks": ("res", "units", "bar", "pick", "stake", "game", "line", "ats", "total", "read"),
+    "pass": ("game", "line", "ats", "total", "read"),
+    "waiting": ("pick", "stake", "game", "line", "total", "read"),
+    "unread": ("game", "line", "ats", "total"),
+}
 
 
-def result_columns(width, league, compact=False):
-    """The results table's columns that fit `width`, least useful dropped
-    first; `compact` (a box beside the lines) puts the result and its units
-    in one column."""
-    cols = list(RESULT_COLUMNS)
-    if compact:
-        cols = [("both", "", 8, 0)] + [c for c in cols if c[0] not in ("res", "units")]
+def result_columns(width, league, compact=False, group="picks", cells=None):
+    """The results table's columns for one group of games (8.12.1:
+    RESULT_GROUPS) that fit `width`, least useful dropped first. With the
+    group's `cells`, each column is as wide as its widest cell or header (up
+    to its own widest), and one no game fills goes. `compact` (a box beside
+    the lines) puts the result and its units in one column."""
+    keys = RESULT_GROUPS.get(group) or RESULT_GROUPS["picks"]
+    cols = [c for c in RESULT_COLUMNS if c[0] in keys]
+    if compact and "res" in keys:
+        cols = [("both", "", 10, 0)] + [c for c in cols if c[0] not in ("res", "units", "bar")]
     if league in MONEYLINE_LEAGUES:
         cols = [(k, "favourite" if k == "ats" else t, 14 if k == "ats" else w, d)
                 for k, t, w, d in cols]
-    while sum(c[2] + 1 for c in cols) + 1 > width:
+    if cells is not None:
+        sized = []
+        for key, head, widest, drop in cols:
+            used = [sum(len(t) for t, _ in (cell.get(key) or [])) for cell in cells]
+            if not any(used):
+                continue
+            sized.append((key, head, max(1, min(widest, max(used + [len(head)]))), drop))
+        cols = sized
+    while sum(c[2] for c in cols) + RESULT_GUTTER * max(0, len(cols) - 1) + 1 > width:
         droppable = [c for c in cols if c[3] > 0]
         if not droppable:
             break
@@ -14135,21 +14317,37 @@ def result_columns(width, league, compact=False):
     return cols
 
 
-def result_cells(game, league):
-    """{column key: [(text, style)]} for one finished game."""
+def units_bar(units, swing, half=4):
+    """A pick's units as a meter both ways from the middle (8.12.1), in the
+    meter look chosen: won to the right in green, lost to the left in red,
+    the group's biggest swing the full `half` cells."""
+    share = min(1.0, abs(units) / swing) if swing else 0.0
+    left = meter_spans(share if units < -0.004 else 0.0, half, "bad", reverse=True)
+    right = meter_spans(share if units > 0.004 else 0.0, half, "good")
+    return left + right
+
+
+def result_cells(game, league, swing=0.0):
+    """{column key: [(text, style)]} for one finished game. 8.12.1: the
+    result as a badge (RESULT_CHIP), its units with a meter both ways from
+    the middle (units_bar: `swing`, the biggest of its group, the full
+    meter), and no cell for what a game does not have - the group it is in
+    says so."""
     event, line, graded, read = game["event"], game["line"], game["graded"], game["read"]
     away, home = event["away"], event["home"]
     cells = {}
     pick = (read or {}).get("pick")
-    if graded:
+    if graded and graded["result"] in ("won", "lost", "push"):
         chip, style = RESULT_CHIP[graded["result"]]
+        units = graded.get("units") or 0
+        tone = "good" if units > 0.004 else ("bad" if units < -0.004 else "dim")
         cells["res"] = [(chip, style)]
-        cells["both"] = [(chip, style)]
-        if graded["result"] != "pass":
-            units = graded.get("units") or 0
-            cells["units"] = [(units_text(units), "good" if units > 0.004 else
-                               ("bad" if units < -0.004 else "dim"))]
-            cells["both"] = [(chip[0] + " ", style), (units_text(units), style)]
+        cells["units"] = [(units_text(units), tone)]
+        cells["bar"] = units_bar(units, swing)
+        cells["both"] = [(f" {chip.split()[0]} ", style), (" ", "normal"),
+                         (f"{units_text(units):>6}", tone)]
+    elif graded:
+        cells["res"] = cells["both"] = [RESULT_CHIP["pass"]]
     elif read:
         cells["res"] = cells["both"] = [("…", "muted")]
     if pick:
@@ -14163,8 +14361,6 @@ def result_cells(game, league):
         cells["stake"] = [(f"{float(pick.get('stake') or 0):.1f}u", "dim")]
     elif read:
         cells["pick"] = [("no bet", "muted")]
-    else:
-        cells["pick"] = [("not read", "muted")]
     a_score, h_score = away.get("score"), home.get("score")
     a_won = a_score is not None and h_score is not None and a_score > h_score
     h_won = a_score is not None and h_score is not None and h_score > a_score
@@ -14185,7 +14381,8 @@ def result_cells(game, league):
                 else f"{event[favorite]['abbr']} fav"
         if line.get("total") is not None:
             text += (" · " if text else "") + f"{line['total']:g}"
-        cells["line"] = [(text, "normal")]
+        if text:
+            cells["line"] = [(text, "normal")]
         covered = game.get("covered")
         if league in MONEYLINE_LEAGUES:
             if game.get("upset"):
@@ -14221,10 +14418,14 @@ def result_cells(game, league):
     return cells
 
 
-def result_line(cells, cols):
+def result_line(cells, cols, gutter=RESULT_GUTTER):
+    """One game's row: its cells in `cols`' places, `gutter` spaces apart,
+    the units and the stake to the right of theirs."""
     line = Line().add(" ", "normal")
-    for key, _, size, _ in cols:
-        spans = cells.get(key) or [("", "normal")]
+    for index, (key, _, size, _) in enumerate(cols):
+        if index:
+            line.append((" " * gutter, "normal"))
+        spans = [(t, s) for t, s in (cells.get(key) or []) if t]
         used = sum(len(t) for t, _ in spans)
         if used > size:
             spans = trim_at_word(spans, size)
@@ -14235,26 +14436,49 @@ def result_line(cells, cols):
                 trimmed.append((text[:room], style))
                 room -= len(text[:room])
             spans, used = trimmed, size
-        if key in ("units", "stake"):
-            line.add(" " * (size - used), "normal")
-            for text, style in spans:
-                line.add(text, style)
-            line.add(" ", "normal")
-        else:
-            for text, style in spans:
-                line.add(text, style)
-            line.add(" " * (size - used + 1), "normal")
+        if key in RESULT_RIGHT and used < size:
+            line.append((" " * (size - used), "normal"))
+        line.extend_spans(spans)
+        if key not in RESULT_RIGHT and used < size:
+            line.append((" " * (size - used), "normal"))
     return line
+
+
+def result_header(cols, gutter=RESULT_GUTTER):
+    """A group's column headers, in their columns' places, one underline
+    from the first to the last."""
+    header = Line().add(" ", "normal")
+    for index, (key, head, size, _) in enumerate(cols):
+        if index:
+            header.append((" " * gutter, "header"))
+        header.append((f"{head[:size]:>{size}}" if key in RESULT_RIGHT
+                       else f"{head[:size]:<{size}}", "header"))
+    return header
+
+
+def result_heading(name, width, spans=(), about=""):
+    """A group of games' heading (8.12.1), ruled as the box score's teams
+    are: ── NAME  its count or record  what it holds ───── (what it holds
+    only where it fits whole, with some rule after it)."""
+    head = Line().add("── ", "subborder").add(name, "label").extend_spans(spans)
+    if about and len(head.text) + 2 + len(about) + 4 <= width:
+        head.add("  " + about, "muted")
+    rest = width - len(head.text) - 1
+    if rest > 0:
+        head.append((" " + "─" * rest, "subborder"))
+    return head
 
 
 def results_lines(events, league, width, board=None, week=False, book=None, compact=False):
     """The Betting tab's results (8.12.0): (title, lines). The day's (or
     week's) finished games graded against sportst's kept reads: a scorecard
-    of the headline numbers, then the games in three groups - sportst's
-    picks (each one won, lost or pushed, and its units), the games it
-    advised no bet on, and those it never read before they started - each
-    with the final score, the closing line and how the game went against it,
-    and the side sportst picked to win. Empty when no game is over."""
+    of the headline numbers, then the games in groups - sportst's picks (each
+    one won, lost or pushed, and its units), the games it advised no bet on,
+    and those it never read before they started - each with the final score,
+    the closing line and how the game went against it, and the side sportst
+    picked to win. 8.12.1: each group under a ruled heading with its own
+    columns and headers, only those its games fill. Empty when no game is
+    over."""
     games, tally = bet_results(events, league, board, book)
     if not games:
         return None, []
@@ -14269,53 +14493,53 @@ def results_lines(events, league, width, board=None, week=False, book=None, comp
     title.add(f"  {len(games)} final", "muted")
     record = book.record(league) if book is not None else None
     lines = results_scorecard(tally, league, width, record, compact)
-    note = ("Graded on sportst's last read before each start, at the number, price and "
-            "stake it named (1u = 1% of a bankroll); closing lines are the books' consensus, "
-            "else ESPN's.")
+    if any(g["read"] for g in games):
+        note = ("Graded on sportst's last read before each start, at the number, price and "
+                "stake it named (1u = 1% of a bankroll); closing lines are the books' "
+                "consensus, else ESPN's.")
+    else:
+        note = ("sportst read none of these games before it started, so it has no picks of "
+                "its own to grade here: it reads every game still to start while it runs. "
+                "Closing lines are the books' consensus, else ESPN's.")
     if not compact:
         lines += [blank()] + wrap_spans(note, width, "muted")
-    cols = result_columns(width, league, compact)
-    header = Line().add(" ", "normal")
-    for key, head, size, _ in cols:
-        header.add(f"{head[:size]:>{size}} " if key in ("units", "stake") else
-                   f"{head[:size]:<{size}} ", "header")
+    swing = max([abs(float((g["graded"] or {}).get("units") or 0)) for g in games] + [0.0])
 
     def when(game):
         moment = parse_iso(game["event"].get("date"))
         return moment.timestamp() if moment else 0.0
     groups = [
-        ("SPORTST'S PICKS", lambda g: (g["graded"] or {}).get("result") in
+        ("SPORTST'S PICKS", "picks", lambda g: (g["graded"] or {}).get("result") in
          ("won", "lost", "push"), "the bets it rated, most stars first",
          lambda g: (-((g["read"] or {}).get("pick") or {}).get("stars", 0), when(g))),
-        ("NO BET", lambda g: (g["graded"] or {}).get("result") == "pass",
+        ("NO BET", "pass", lambda g: (g["graded"] or {}).get("result") == "pass",
          "sportst saw no edge before the start", when),
-        ("NOT SETTLED YET", lambda g: g["read"] and not g["graded"],
+        ("NOT SETTLED YET", "waiting", lambda g: g["read"] and not g["graded"],
          "the score after 90 minutes is not known yet", when),
-        ("NOT READ", lambda g: not g["read"],
-         "no read kept: its Betting tab (or sportst --bets) had not read them before the start",
-         when),
+        ("NOT READ", "unread", lambda g: not g["read"],
+         "sportst kept no read of these before the start", when),
     ]
-    first = True
-    for name, test, about, order in groups:
+    for name, group, test, about, order in groups:
         chosen = sorted((g for g in games if test(g)), key=order)
         if not chosen:
             continue
         lines.append(blank())
-        head = Line().add(name, "label")
-        if name == "SPORTST'S PICKS":
-            head.add(f"  {record_text(tally['won'], tally['lost'], tally['push'])}",
-                     "good" if tally["won"] > tally["lost"] else (
-                         "bad" if tally["lost"] > tally["won"] else "bold"))
-            head.add(f" · {units_text(tally['units'])}", "dim")
+        if group == "picks":
+            spans = [(f"  {record_text(tally['won'], tally['lost'], tally['push'])}",
+                      "good" if tally["won"] > tally["lost"] else (
+                          "bad" if tally["lost"] > tally["won"] else "bold")),
+                     (f" · {units_text(tally['units'])}", "dim")]
         else:
-            head.add(f"  {len(chosen)}", "dim")
-        head.add("  " + about, "muted")
-        lines.append(fit_line(head, width))
-        if first:
-            lines.append(header)
-            first = False
-        for game in chosen:
-            lines.append(fit_line(result_line(result_cells(game, league), cols), width))
+            spans = [(f"  {len(chosen)}", "dim")]
+        lines.append(fit_line(result_heading(name, width, spans, about), width))
+        cells = [result_cells(g, league, swing) for g in chosen]
+        if any(cell.get("line") for cell in cells):
+            for cell in cells:
+                cell.setdefault("line", [("no line", "muted")])
+        cols = result_columns(width, league, compact, group, cells)
+        lines.append(fit_line(result_header(cols), width))
+        for cell in cells:
+            lines.append(fit_line(result_line(cell, cols), width))
     return title, lines
 
 
@@ -36335,23 +36559,32 @@ def info_betting(league):
            "sportst keeps its last read of each game before the start - the bet it "
            "rated highest, at the number, price and stake it named, and the side it "
            "gave the better chance - and grades it as a sportsbook settles a bet: had "
-           "you placed that bet, did it win or lose. A read is never made after the "
-           "start, so a game sportst had not read by then has nothing to grade."),
+           "you placed that bet, did it win or lose. While sportst runs it reads every "
+           "game still to start in the next 18 hours, in each league in season with "
+           "lines, as this tab would, Betting open or not (8.12.1; Settings, Betting, "
+           "Read every game). A read is never made after the start, so a game sportst "
+           "had not read by then has nothing to grade."),
         ("4-2 +1.85u", "the scorecard: sportst's picks won-lost (and pushed), the "
                        "units they won or lost at the stakes it advised (1u = 1% of a "
                        "bankroll), the return on those stakes, the winners it called, "
                        "favourites against the spread, overs and unders, the upsets, "
                        "and its record over the line history kept (Settings, Betting, "
-                       "Keep line history)"),
-        ("SPORTST'S PICKS", "the games it advised a bet on, most stars first: ✔ WON, "
-                            "✘ LOST or ● PUSH, the units, the pick with its stars and "
-                            "price, and the stake"),
-        ("NO BET", "the games it read and saw no edge in (· PASS): nothing advised, "
-                   "nothing won or lost"),
-        ("NOT READ", "the games no Betting tab (and no sportst --bets) read before they "
-                     "started. Keep sportst open on a league's Betting tab, or run "
-                     "sportst --bets -L <league> from cron before the games, to have "
-                     "every game read"),
+                       "Keep line history); under each split a meter of it (won "
+                       "against lost, right against wrong, favourites against "
+                       "underdogs, overs against unders), in the meter look chosen"),
+        ("SPORTST'S PICKS", "the games it advised a bet on, most stars first: a badge, "
+                            "✔ WON, ✘ LOST or ● PUSH, the units with a meter both ways "
+                            "from the middle (won to the right, lost to the left, the "
+                            "day's biggest swing the whole of it), the pick with its "
+                            "stars and price, and the stake"),
+        ("NO BET", "the games it read and saw no edge in: nothing advised, nothing "
+                   "won or lost; the side it picked to win still shown"),
+        ("NOT READ", "the games sportst had no read of before they started: it was "
+                     "not running then (or Read every game is off and no Betting tab "
+                     "showed them). sportst --bets -L <league> from cron reads them "
+                     "while it is closed"),
+        ("columns", "each group has its own, under its ruled heading, and only those "
+                    "its games fill"),
         ("closing line", "the favourite and the closing spread (a moneyline league "
                          "shows the favourite's price) and the total: the books' "
                          "consensus (Action Network's), or ESPN's where that has none"),
@@ -36998,6 +37231,11 @@ def base_styles():
         "blinknum": ("#FFE14D", None, curses.A_BOLD),
         "blinkbox": ("#141000", "#FFD400", curses.A_BOLD),
         "blinkoff": (styles["normal"][0], None, 0),
+        # 8.12.1: the Betting results' badges - won, lost, pushed - on the
+        # scheme's own good, bad and dim, in whichever ink reads on each
+        "wonchip": ("#" + _ink(styles["good"][0]), styles["good"][0], curses.A_BOLD),
+        "lostchip": ("#" + _ink(styles["bad"][0]), styles["bad"][0], curses.A_BOLD),
+        "pushchip": ("#" + _ink(styles["dim"][0]), styles["dim"][0], curses.A_BOLD),
     })
     return styles
 
@@ -37187,6 +37425,9 @@ PLAIN_ATTRS = {
     "upsetsel": curses.A_BOLD | curses.A_REVERSE,
     "upsetbar": curses.A_BOLD | curses.A_REVERSE,
     "upsetstar": curses.A_BOLD,
+    "wonchip": curses.A_BOLD | curses.A_REVERSE,
+    "lostchip": curses.A_BOLD | curses.A_REVERSE,
+    "pushchip": curses.A_REVERSE,
     "pitchstrike": curses.A_BOLD,
     "pitchswing": curses.A_BOLD,
     "pitchplay": curses.A_BOLD,
@@ -37833,7 +38074,9 @@ HELP_TEXT = [
     ("M", "value picks only"),
     ("enter", "the scouting report for that game"),
     ("tab", "over to how the day's bets did, once games are over: each graded on "
-            "sportst's read before its start, won or lost and the units (8.12.0)"),
+            "sportst's read before its start, won or lost and the units (8.12.0); "
+            "sportst reads every game still to start in each league in season while it "
+            "runs, Betting open or not (8.12.1; Settings, Betting, Read every game)"),
     ("$", "Ask Kim: the week's three best bets, from Kim himself"),
     ("enter, R  (Kim)", "skip to the end of his picks, then close · ask him again"),
     ("o", "college football and basketball: each team's chance to win the national "
@@ -67454,6 +67697,12 @@ SETTING_GROUPS = [
          "help": "How much better than the price sportst's probability must be "
                  "before a bet is a value pick: one star (of five) at this edge, two "
                  "at 2x, three at 3.5x - and up to two more when the signals agree."},
+        {"key": "betting_reads", "label": "Read every game", "kind": "bool",
+         "help": "While sportst runs, read every game still to start in the next 18 "
+                 "hours, in each league in season with lines, as its Betting tab "
+                 "would - and keep that read, so the Betting results can grade "
+                 "sportst's picks though you never opened Betting. Off: only the "
+                 "games a Betting tab shows are read."},
         {"key": "odds_provider", "label": "ESPN line from", "kind": "choice",
          "choices": _provider_choices,
          "help": "When ESPN lists several books for a game, which one the scoreboard "
@@ -69186,44 +69435,182 @@ class App:
         return rows, hidden
 
     def bet_row(self, event, board, markets, table, with_summary=True):
-        """Everything the Betting tab knows about one game."""
-        league = self.league
-        mode = self.bet_book
-        top = self.top_books()
-        min_edge = self.min_edge()
+        """Everything the Betting tab knows about one game (betting_row)."""
         game = match_an_game(event, board.data) if board and board.data else None
-        books = dict(game["books"]) if game else {}
-        sellers = {n: l for n, l in books.items() if n not in ("Consensus", "Open")}
-        espn = espn_line_as_book(event.get("line") or event.get("line_raw"))
-        market = books.get("Consensus") or average_lines(list(sellers.values())) or espn
-        if mode == "avg":
-            shown = average_lines([sellers[n] for n in top if n in sellers]) or \
-                average_lines(list(sellers.values())) or espn
-            candidates = [shown]
-        elif mode == "best":
-            shown = market
-            candidates = list(sellers.values()) or [espn]
-        else:
-            shown = sellers.get(mode)
-            candidates = [shown]
         summary, loading = None, False
         if with_summary:
             result = self.load_summary(event["id"])
             summary = result.data
             loading = result.loading and not summary
-        kalshi = match_kalshi(event, markets.data) if markets and markets.data else None
-        public = game["public"] if game else {}
-        model = project_game(event, league, table, market, summary, kalshi,
-                             books.get("Open"), public)
-        bets = bet_options(event, league, model, [c for c in candidates if c],
-                           "best" if mode == "best" else "one", min_edge)
-        pick = best_pick(bets)
-        return {"event": event, "line": shown, "market": market, "books": books,
-                "espn_line": espn, "model": model, "bets": bets, "pick": pick,
-                "best": bets[0] if bets else None, "kalshi": kalshi,
-                "public": public, "loading": loading,
-                "move": line_move(market, books.get("Open"), event, league),
-                "top_books": top if mode == "avg" else [mode]}
+        row = betting_row(event, self.league, game, markets.data if markets else None,
+                          table, summary, self.bet_book, self.top_books(), self.min_edge())
+        row["loading"] = loading
+        return row
+
+    # -- sportst's reads kept on their own (8.12.1) ----------------------------
+
+    reads = None                # {league: its look's state} (read_ahead)
+    reads_next = 0.0            # when read_ahead looks next (time.monotonic)
+    reads_kalshi = 0.0          # when a look last asked for a Kalshi board
+
+    def read_ahead(self):
+        """sportst's reads kept on their own (8.12.1): while the app runs,
+        every game still to start within READ_AHEAD_HOURS, in each league in
+        season with lines (read_leagues), is read as the Betting tab reads it -
+        the same lines, market, season numbers and game file, in the book mode
+        chosen (betting_row) - and the read kept in the line book (keep_read),
+        so the Betting results grade it once it is over though no Betting tab
+        showed it. One league a step, READ_STEP seconds apart, the one due
+        longest; each again every READ_EVERY seconds, every READ_SOON while
+        one of its games is near. Off with Settings, Betting, Read every
+        game."""
+        if not self.config.get("betting_reads", True):
+            return
+        now = time.monotonic()
+        if now < self.reads_next:
+            return
+        self.reads_next = now + READ_STEP
+        if time.time() - self.started < READ_START:
+            return
+        if self.reads is None:
+            self.reads = {}
+        due = [(self.reads.get(league, {}).get("due", 0.0), league)
+               for league in read_leagues()]
+        due = [pair for pair in due if pair[0] <= now]
+        if not due:
+            return
+        league = min(due)[1]
+        state = self.reads.setdefault(league, {"due": 0.0})
+        try:
+            wait = self.read_league(league, state)
+        except Exception:  # noqa: BLE001 - reading ahead never costs the app
+            wait = READ_EVERY
+        state["due"] = now + wait
+        if wait < READ_STEP:
+            self.reads_next = now + wait        # the rest of a look, in a moment
+
+    def read_scoreboard(self, league, day, today=True):
+        """A day's games for read_ahead, through the background slate's own
+        cache key (slate_result) for today's."""
+        group = self.cfb_group if league == "cfb" else ""
+        groups = self.cfb_group if league == "cfb" else LEAGUES[league].get("groups")
+        url, spare = self.api.scoreboard(league, day=day, groups=groups)
+        return self.fetcher.get(("sb", league, "d", day.isoformat(), group), url,
+                                ttl=300 if today else 1800, fallbacks=spare, background=True)
+
+    def read_league(self, league, state):
+        """One league's look for read_ahead: what the Betting tab reads, asked
+        of the fetcher in the background - the day's and the next day's games
+        (their lines recorded and their finals graded, attach_lines, as the
+        Scoreboard does), the books' lines, Kalshi's market, the season
+        numbers and ESPN's game file of the READ_SUMMARIES soonest - then
+        each game still to start within READ_AHEAD_HOURS read and kept, once
+        it has all come (or READ_WAIT has passed). Read again only when
+        something it reads has changed. The seconds until its next look."""
+        now = time.time()
+        today = Date.today()
+        parsed = state.setdefault("parsed", {})
+        chosen, waiting, failed, seen = [], False, False, set()
+        for day in (today, today + timedelta(days=1)):
+            result = self.read_scoreboard(league, day, day == today)
+            if result.data is None:
+                waiting = waiting or bool(result.loading)
+                failed = failed or not result.loading
+                continue
+            memo = parsed.get(day)
+            if not memo or memo[0] is not result.data:
+                events = parse_scoreboard(result.data)
+                if BETTING.enabled:
+                    attach_lines(events, league, self.book)
+                memo = parsed[day] = (result.data, events)
+            for event in memo[1]:
+                moment = parse_iso(event.get("date"))
+                if event.get("state") != "pre" or event.get("void") or moment is None or \
+                        event.get("id") in seen:
+                    continue
+                start = moment.timestamp()
+                if now < start <= now + READ_AHEAD_HOURS * 3600:
+                    seen.add(event["id"])
+                    chosen.append((start, day, event))
+        for day in [d for d in parsed if d < today]:
+            parsed.pop(day, None)
+        if not chosen:
+            state.pop("since", None)
+            # a day's games that failed to come are asked for again sooner
+            return READ_LOAD if waiting else (READ_SOON if failed else READ_EVERY)
+        chosen.sort(key=lambda item: item[0])
+        soon = chosen[0][0] - now <= READ_SOON_HOURS * 3600
+        sources = self.config.get("betting_sources", True)
+        boards = {}
+        if sources and league in AN_LEAGUES:
+            for day in sorted({day for _, day, _ in chosen}):
+                boards[day] = self.fetcher.get(
+                    ("an", league, "d", day.isoformat()),
+                    Loader("api.actionnetwork.com", an_board, league, day=day),
+                    ttl=300 if soon else 1200, background=True)
+        kalshi, turn = None, False
+        if sources and league in KALSHI_SERIES:
+            key, ttl = ("kalshi", league), 600 if soon else 1800
+            if self.fetcher.stale(key, ttl, READ_KALSHI_RETRY):
+                if time.monotonic() - self.reads_kalshi < READ_KALSHI_GAP:
+                    turn = True             # its board waits its turn
+                    key = None
+                else:
+                    self.reads_kalshi = time.monotonic()
+            if key is not None:
+                kalshi = self.fetcher.get(key, Loader("api.elections.kalshi.com",
+                                                      kalshi_board, league),
+                                          ttl=ttl, background=True, retry=READ_KALSHI_RETRY)
+        extras = bool(self.config.get("extra_stat_sources", True))
+        table = self.fetcher.get(("tstats", league, extras),
+                                 Loader("team stats", team_stats_table, league, extras=extras),
+                                 ttl=12 * 3600 if league in ("cbase", "csoft") else 3600,
+                                 background=True)
+        files = {}
+        for start, _, event in chosen[:READ_SUMMARIES]:
+            url, spare = self.api.summary(league, event["id"])
+            files[event["id"]] = self.fetcher.get(
+                ("sum", league, event["id"]), url,
+                ttl=900 if start - now <= READ_SOON_HOURS * 3600 else 3 * 3600,
+                fallbacks=spare, background=True)
+        if turn:
+            return READ_LOAD
+        results = list(boards.values()) + [kalshi, table] + list(files.values())
+        if waiting or any(r is not None and r.data is None and r.loading for r in results):
+            since = state.setdefault("since", now)
+            if now - since < READ_WAIT:
+                return READ_LOAD
+        state.pop("since", None)
+        mode, top, edge = self.bet_book, self.top_books(), self.min_edge()
+        stamp = (tuple(id(memo[0]) for memo in parsed.values()),
+                 tuple(r.stamp if r is not None else None for r in results),
+                 tuple(event["id"] for _, _, event in chosen), mode, tuple(top), edge)
+        if stamp != state.get("stamp"):
+            state["stamp"], state["at"] = stamp, 0
+        at = state.get("at", 0)
+        if at < len(chosen):
+            # READ_BUDGET seconds of games at a time, the rest READ_NEXT later
+            markets = kalshi.data if kalshi is not None else None
+            begun = time.perf_counter()
+            while at < len(chosen) and (at == state["at"] or
+                                        time.perf_counter() - begun < READ_BUDGET):
+                _, day, event = chosen[at]
+                board = boards.get(day)
+                game = match_an_game(event, board.data) if board is not None and board.data \
+                    else None
+                result = files.get(event["id"])
+                summary = result.data if result is not None else None
+                if summary:
+                    prepare_summary(summary, league)
+                row = betting_row(event, league, game, markets, table.data, summary, mode,
+                                  top, edge)
+                self.book.keep_read(league, event, read_of(row))
+                at += 1
+            state["at"] = at
+            if at < len(chosen):
+                return READ_NEXT
+            state["done"] = (time.time(), len(chosen))
+        return READ_SOON if soon else READ_EVERY
 
     def draw_betting(self, top, height, width):
         meta = LEAGUES[self.league]
@@ -81147,6 +81534,7 @@ class App:
                 self.stdscr.timeout(wait)
             running = self.handle_key(self.stdscr.getch())
             self.poll_player()
+            self.read_ahead()
             self.save_book()
         self.close_highlight()
         self.stop_clip(quiet=True)
