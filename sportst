@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.12.1"
+VERSION = "8.12.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -44559,6 +44559,37 @@ def half_court_rows(league, cols):
     return int((28.0 + court["baseline"]) / ((50.0 / (cols * 2)) * 4)) + 1
 
 
+# 8.12.2: the Game Center's half courts a little bigger (grow_courts)
+COURT_GROW = 5          # the columns each half court may gain over the old layout
+COURT_COLS_MAX = 39     # the widest a half court gets (34 before)
+PERF_FULL = 56          # TOP PERFORMERS' inside width for its photos and full lines
+PERF_COMPACT = 39       # and what a narrow card's lines need (name, PTS, REB, AST)
+
+
+def grow_courts(league, cols, width, mid_w, perf_on, room, tallest=None):
+    """The Game Center's half courts a little bigger (8.12.2): up to
+    COURT_GROW columns more each than `cols`, the old layout's, out of what
+    TOP PERFORMERS can spare (it keeps its photos and full lines where it
+    had the room for them, PERF_FULL, and room for a narrow card's lines
+    where it had not, PERF_COMPACT); without TOP PERFORMERS, past the old
+    cap, the middle cards keeping `mid_w`. Never taller than `room` allows,
+    nor, with `tallest` (the top row's other cards, borders included),
+    taller than the top row already is, so nothing under it moves."""
+    if perf_on:
+        perf_w = width - mid_w - (2 * cols + 7)
+        keep = (PERF_FULL if perf_w - 4 >= PERF_FULL else PERF_COMPACT) + 4
+        grown = cols + clamp((perf_w - keep) // 2, 0, COURT_GROW)
+    else:
+        grown = clamp((width - mid_w - 7) // 2, cols, cols + COURT_GROW)
+    grown = min(grown, max(cols, COURT_COLS_MAX))
+    limit = room
+    if tallest is not None:
+        limit = min(room, max(tallest, half_court_rows(league, cols) + 4))
+    while grown > cols and half_court_rows(league, grown) + 4 > limit:
+        grown -= 1
+    return grown
+
+
 def bball_courts(summary, event, league, cols):
     """Both teams' shots on half courts side by side, each headed by its
     makes, the key underneath; [] when no shot has a location."""
@@ -44629,7 +44660,7 @@ def bball_center_performers(summary, event, league, width, count=3, face=None, b
     best = {side: bball_performers(teams[side])[:count] for side in teams}
     name_w = min(18, max([len(teams[side][index]["name"]) for side in best
                           for _, index in best[side]] + [6]))
-    compact = width < 56          # a narrow card: his points, rebounds and assists
+    compact = width < PERF_FULL   # a narrow card: his points, rebounds and assists
     out = []
     for side in ("away", "home"):
         team = event[side]
@@ -44639,16 +44670,19 @@ def bball_center_performers(summary, event, league, width, count=3, face=None, b
         if out:
             out.append(blank())
         photo = []
-        if face and width >= 56:
+        if face and width >= PERF_FULL:
             try:
                 photo = face(mine[ranked[0][1]], 12, len(ranked) + 1) or []
             except Exception:  # noqa: BLE001 - a photo is a nicety
                 photo = []
         photo_w = max((len(line.text) for line in photo), default=0)
         room = width - (photo_w + 2 if photo_w else 0)
-        block = [Line().add(f"{team.get('abbr', ''):<5}", THEME.style(
-            league, team, bold=True, fallback="accent")).add(
-                clean(team.get("name") or ""), "dim")]
+        # 8.12.2: the short name where the whole one would be cut off
+        tag, name = f"{team.get('abbr', ''):<5}", clean(team.get("name") or "")
+        if len(tag) + len(name) > room and team.get("short"):
+            name = clean(team["short"])
+        block = [Line().add(tag, THEME.style(league, team, bold=True,
+                                             fallback="accent")).add(name, "dim")]
         for value, index in ranked:
             ref = mine[index]
             fouls = _int(ref["stats"].get("PF"))
@@ -44740,12 +44774,16 @@ def compose_basketball(canvas, y, event, summary, league, width, height, corners
         cols -= 1
         if cols < 20:
             courts_on = False
+    # 8.12.2: the courts a little bigger, from TOP PERFORMERS' spare room
+    least = cols
+    if courts_on:
+        cols = grow_courts(league, least, width, mid_w, perf_on, room)
     courts = bball_courts(summary, event, league, cols) if courts_on else []
     court_w = 2 * cols + 7 if courts else 0
     perf_w = width - court_w - mid_w if perf_on else 0
     if perf_on and perf_w < perf_min:
         perf_on, perf_w = False, 0
-    performers = []
+    performers, count = [], 0
     if perf_on:
         for count in (4, 3, 2, 1):
             performers = bball_center_performers(summary, event, league, perf_w - 4, count,
@@ -44757,6 +44795,18 @@ def compose_basketball(canvas, y, event, summary, league, width, height, corners
     story = basketball_story(summary, event, league, scorers=not performers)
     quarters_up = bool(by_period) and len(by_period) + 2 + len(story) + 2 <= room
     mid_h = (len(by_period) + 2 if quarters_up else 0) + (len(story) + 2 if story else 0)
+    if courts and cols > least:
+        # and only into rows the top row has anyway: nothing under it moves
+        fit = grow_courts(league, least, width, mid_w, perf_on, room,
+                          tallest=max(mid_h, len(performers) + 2 if performers else 0))
+        if fit < cols:
+            cols = fit
+            courts = bball_courts(summary, event, league, cols)
+            court_w = 2 * cols + 7
+            if performers:
+                perf_w = width - court_w - mid_w
+                performers = bball_center_performers(summary, event, league, perf_w - 4,
+                                                      count, face, blink)
     top_h = max([len(courts) + 2 if courts else 0, mid_h,
                  len(performers) + 2 if performers else 0])
     top_h = min(top_h, room)
@@ -57320,7 +57370,9 @@ INFO_GAME_CENTER = [
                  "they came in - innings, hits, runs, earned runs, walks, strikeouts and "
                  "pitches - W, L and S marking the decisions"),
     ("the court", "basketball, every part on a card of its own: SHOT CHART, each "
-                  "team's shots on a half court of its own, the lane in the other "
+                  "team's shots on a half court of its own, as big as the top row has "
+                  "room for (TOP PERFORMERS gives up the columns its lines do not need, "
+                  "keeping its photos), the lane in the other "
                   "team's colour (the basket it shoots at), ● made, ○ missed; BY QUARTER (BY "
                   "HALF in college), the line score; THE GAME, the run (points "
                   "unanswered), lead changes and ties, the biggest leads, team fouls "
