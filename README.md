@@ -53,7 +53,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Team stats | Playoffs and championship odds | Betting |
 | --- | --- | --- |
-| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab: value picks, every sportsbook's line and sportst's read](screenshots/12-betting.png) |
+| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: the books' lines beside sportst's read, every sportsbook and sportst's bets](screenshots/12-betting.png) |
 
 | Ask Kim ($) | Olympics: Event Center | Calendar (C) |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a sortable Stats tab of every team's numbers and each team's players, standings, the playoff bracket (or the playoff picture) with championship odds, and filters by conference, division and the Top 25.
 - **Every team:** a team page, the season game by game beside a dashboard of it, and its roster with a card for every player.
-- **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs (had you bet them, won or lost, by how much and how each settled), and against their closing lines, and Ask Kim ($) for the week's three best bets.
+- **Betting:** every sportsbook's line (averaged, the best price, or one book), the public's bets and money, line moves, Kalshi's price, sportst's own projection with value picks rated out of five stars, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs (had you bet them, won or lost, by how much and how each settled), and against their closing lines, and Ask Kim ($) for the week's three best bets; five styles to pick from (Y) for every sport and league: the Ledger, the Face-off, the Bet slips, the Stadium board and the Report.
 - **Game day:** a BottomLine ticker of every league's scores, a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs), every round's results, both championships with the points still to race for, the circuit or track of the weekend and who has won there (an F1 circuit's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.12.3
+sportst --version               # sportst 8.13.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.12.3
+py sportst --version            # sportst 8.13.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.12.2 to 8.12.3)
+### Upgrading from an earlier version (for example 8.12.3 to 8.13.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.12.3
+sportst --version               # sportst 8.13.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.12.3 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.13.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -717,9 +717,21 @@ College baseball's table is read from NCAA.com a page at a time, so the first lo
 
 ## 9. The Betting tab and value picks
 
-Tab 9 lists every game of the day (or the football week) not yet started, a line each, with the picked game's detail underneath (at 190x48, all but the fine print). j / k scroll, c and / filter, and h / l move the day or week.
+Tab 9 shows every game of the day (or the football week) not yet started, the books' lines beside sportst's own read of it, with the picked game's detail under it. j / k pick a game, J / K scroll the detail, c and / filter, and h / l move the day or week.
 
-**The list, left to right:** # (a value pick's rank), time, game, spread (the favourite's number and price), total, moneyline (away/home), win% (the market's chance for the favourite with the vig removed, then sportst's), proj (the projected score), bets·$ (the side most bettors are on: % of bets · % of money, lit when the money runs 10 points ahead of the bets), move (since the open: ▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), best bet, edge, the ★★★☆☆ rating and the stake. Columns drop away, least useful first, on a narrow terminal.
+**Five styles (Y).** The tab comes in five layouts, and the one picked is the one every sport and league uses. Y opens the picker (j / k and enter, or a click; esc keeps the style); so does a click on the style's name at the top right, and Settings → Betting → Betting style.
+
+| Style | |
+| --- | --- |
+| Ledger (the default) | one ruled table with column lines: the books' columns and sportst's under their own bands, sportst's tinted; the detail in square cards under it |
+| Face-off | the books on the left, the game in the middle, sportst on the right; under it sportst's bet in a heavy frame, its read, then the books' side |
+| Bet slips | each of sportst's bets on a slip card, four across where they fit, then every game on a ruled board |
+| Stadium board | the picked game on a scoreboard (MARKET, the game, SPORTST'S CALL) with big numbers and ■ lamps for the edge rating, over every game in a heavy frame |
+| Report | numbered sections in plain words: 1 sportst's bets, 2 sportst's winners, 3 the books' lines, 4 the game picked |
+
+In every style sportst's numbers (its winner, its bet, the edge rating, the stake) are in sportst's colour, gold (the Ledger uses the colour scheme's accent), under SPORTST labels, and the books' are in steel blue under THE BOOKS, so it is always plain which numbers are sportst's picks.
+
+**The columns:** # (a value pick's rank), time and game; the books' spread (the favourite's number and price), total, moneyline (away/home) and BOOKS' WINNER (the market's favourite and its chance to win, the vig removed); then SPORTST'S WINNER (the side sportst gives the better chance, and that chance: its read, not a bet), the projected score, SPORTST'S BET, its edge, its EDGE RATING (★ out of five) and the stake. Columns drop away, least useful first, on a narrow terminal.
 
 **Which lines (B):**
 
@@ -731,26 +743,26 @@ Tab 9 lists every game of the day (or the football week) not yet started, a line
 
 The choice is saved. A book's number far from every other book's (another market filed under the game) is left out, so it cannot skew the average or pose as an edge.
 
-**The detail.** On the left, every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, and the public's share of the bets and money on each side. On the right, sportst's read: the projected margin, win chances and score; the four estimates and their weights; the adjustments; the market signals; every bet with sportst's probability, edge and rating; and why the pick was made. Hockey adds the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); basketball and football the tale of the tape and the **margin odds**: the projected margin as a curve with the spread marked, each side's chance to win, and by 1-5, 6-10 or 11 and up (football: 1-3, 4-7, 8 and up), to cover, and to go over at the posted total and five points either side (football: three).
+**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, the signals against it); then the bets with no edge and the signals for and against. SPORTST'S READ: the projected margin, win chances and score, the four estimates and their weights, the adjustments and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); in basketball and football the tale of the tape and the **margin odds**: the projected margin as a curve with the spread marked, each side's chance to win, and by 1-5, 6-10 or 11 and up (football: 1-3, 4-7, 8 and up), to cover, and to go over at the posted total and five points either side (football: three).
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
-**How the day's bets did.** Once some finals are in (the week's, in football), the tab grades each one on sportst's own read before it started: the bet it rated highest, at the number, price and stake it named, settled as a sportsbook would settle it, so you can see whether following its advice won or lost. A scorecard leads, in two groups side by side. SPORTST: its picks won-lost and pushed, the units they won or lost at its stakes (1u is 1% of a bankroll), the return on those stakes, the winners it called, and its record over the line history kept. THE DAY'S LINES: favourites against the spread, overs and unders, the upsets. Each split has a meter under it (won against lost, called right against wrong, favourites against underdogs, overs against unders). Under it the games come in groups, each under a ruled heading with its own columns, only those its games fill:
+**How the day's bets did.** Once some finals are in (the week's, in football), V shows them, in the style picked, and V again goes back to the games to come; with nothing left to bet they fill the tab on their own. j / k, the page keys and the wheel scroll them. The tab grades each final on sportst's own read before it started: the bet it rated highest, at the number, price and stake it named, settled as a sportsbook would settle it, so you can see whether following its advice won or lost. A scorecard leads, in two groups. SPORTST: its bets won-lost and pushed, the units they won or lost at its stakes (1u is 1% of a bankroll), the return on those stakes, the winners it called, and its record over the line history kept. THE DAY'S LINES: favourites against the spread, overs and unders, the upsets. Each split has a meter under it (won against lost, called right against wrong, favourites against underdogs, overs against unders). Under it the games come in groups, each with its own column lines and only the columns its games fill:
 
 | Group | |
 | --- | --- |
-| sportst's picks | the games it advised a bet on, most stars first: a badge, the units with a meter both ways from the middle (won to the right, lost to the left), the pick with its stars and price, the stake, the final, how it settled, and the side sportst picked to win |
-| no bet | the games it read and saw no edge in: nothing advised, nothing won or lost |
-| not read | the games sportst had no read of before they started, so there is nothing to grade; a long list goes two across where it fits |
+| SPORTST'S BETS | the games it advised a bet on, highest edge rating first: the result's square light, the units won or lost, its bet with its price, how the bet settled, the final, and SPORTST'S WINNER |
+| NO BET | the games it read and saw no edge in: nothing advised, nothing won or lost |
+| NOT READ | the games sportst had no read of before they started, so there is nothing to grade; a long list goes two across where it fits |
 
-| Badge | |
+| Light | |
 | --- | --- |
-| ✔ WON, ✘ LOST | the bet won or lost, at the price and stake sportst named |
-| ● PUSH | the score landed on the number: the stake back |
+| WON, LOST | the bet won or lost, at the price and stake sportst named: a square light in green or red (▇▇, ■ or [■], by style) |
+| PUSH | the score landed on the number: the stake back |
 | ½ WON, ½ LOST | a quarter line (-0.75, 2.25): half the stake on the number a quarter either side, one half won or lost and the other pushed |
-| ○ VOID | the game was postponed, cancelled, abandoned or forfeited: no action, the stake back |
+| VOID | the game was postponed, cancelled, abandoned or forfeited: no action, the stake back |
 
-How it settled puts the grade in words, from the very score it was graded on: "MTST lost by 21, missed by 7.5", "DRKE won by 18, covered by 0.5", "152 points, over by 13.5", "TENN won 63-60", a push or on the number, green when it won and red when it lost. The games sportst did not bet show their final, the closing line (the books' consensus, else ESPN's), who covered (a moneyline league: whether the favourite won), the total over or under, and the side sportst picked to win with its chance, ticked when it won (in soccer a draw is a miss for either team). The teams are plain, the winner bright, so the colour is the result's. Beside the lines the results are a box of their own (tab moves to it), each pick on two lines; with nothing left to bet they fill the tab. A soccer game is settled on its ninety minutes: one that went on to extra time or penalties waits under not settled yet until sportst has the score after ninety minutes from its game file.
+How the bet settled puts the grade in words, from the very score it was graded on: "MTST lost by 21, missed by 7.5", "DRKE won by 18, covered by 0.5", "152 points, over by 13.5", "TENN won 63-60", a push or on the number, green when it won and red when it lost. The games sportst did not bet show their final, the closing line (the books' consensus, else ESPN's), who covered (a moneyline league: whether the favourite won), the total over or under, and SPORTST'S WINNER, the side sportst gave the better chance with that chance, ticked when it won (in soccer a draw is a miss for either team). The teams are plain, the winner bright, so the colour is the result's. A soccer game is settled on its ninety minutes: one that went on to extra time or penalties waits under not settled yet until sportst has the score after ninety minutes from its game file.
 
 **Reads.** While sportst runs it reads every game still to start in the next 18 hours, in each league in season with lines, the way the Betting tab would (the same lines, market, season numbers and game file), whether Betting is open or not; a Betting tab (or `sportst --bets`) reads the games it shows too. sportst keeps its last read of each game in its line history and never reads a game again once it has started, so a game that started while sportst was closed shows under not read. Settings → Betting → Read every game → off leaves only the games a Betting tab shows; for the hours sportst is closed, run `sportst --bets` from cron (section 13).
 
@@ -771,7 +783,7 @@ The market weighs most because it is the hardest number to beat. The season-stat
 
 A bet's edge is its expected return per $1 at the price shown. A bet whose edge clears `betting_min_edge` (3% by default) is a value pick, rated out of five stars: up to three for the edge (★ at 3%, ★★ at 6%, ★★★ at 10.5% or more), then +★★ when three or more independent signals agree and none disagree, +★ when more agree than disagree, and -★ when more disagree than agree. The signals are Kalshi, ESPN's predictor, the season numbers, sharp money well ahead of the bets, reverse line moves and line moves. Moneylines of +300 or longer are never picked, and an edge over 15% or a price of +200 or more is held to two stars: there a big edge usually means news the model has not seen.
 
-The stake is an eighth of the Kelly-criterion stake, in units of 1% of a bankroll, capped at 2 units, because the edges are estimates. A game's best bet has the most stars, then the biggest edge. The list opens with the value picks, ranked and lit on an orange band, then the other games by best remaining edge; s switches to start-time order, M shows value picks only, and enter opens the scouting report, which carries a one-line summary of sportst's read.
+The stake is an eighth of the Kelly-criterion stake, in units of 1% of a bankroll, capped at 2 units, because the edges are estimates. A game's best bet has the most stars, then the biggest edge. The games open with the value picks, ranked, then the other games by best remaining edge; s switches to start-time order, M shows value picks only, and enter opens the scouting report, which carries a one-line summary of sportst's read.
 
 ### Ask Kim ($)
 
@@ -1142,7 +1154,7 @@ Every key, grouped by where it works; ? shows the same list in the app. A key sh
 | PgDn PgUp | ten games, or a page of a panel |
 | Home End, `G` | first / last |
 
-Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Betting's detail, Playoffs) each scrolls on its own: the keys above scroll the lit pane (its border in the accent colour), tab moves to the right pane when it has more to show and then to the next screen, shift-tab comes back, and the wheel scrolls and lights the pane under the pointer.
+Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playoffs) each scrolls on its own: the keys above scroll the lit pane (its border in the accent colour), tab moves to the right pane when it has more to show and then to the next screen, shift-tab comes back, and the wheel scrolls and lights the pane under the pointer.
 
 ### Screens
 
@@ -1329,7 +1341,9 @@ In the highlights card:
 
 | Key | Does |
 | --- | --- |
-| `j` `k` / `J` `K` | pick a game / scroll its detail |
+| `j` `k` / `J` `K` | pick a game / scroll its detail; on the day's results, scroll them |
+| `Y` | the Betting style, for every sport and league: Ledger, Face-off, Bet slips, Stadium board or Report |
+| `V` | the day's (or week's) results, graded on sportst's reads; again, the games to come |
 | `B` | lines from: top-3 average, best price, one book |
 | `s` | best bets first (ranked) or start-time order |
 | `M` | value picks only |
@@ -1479,6 +1493,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `betting_top_books` | FanDuel, DraftKings, BetMGM | the three books averaged |
 | `betting_min_edge` | `3.0` | the edge (%) a bet needs to be a value pick (one star of five); two at 2x, three at 3.5x, then up to two more as the signals agree |
 | `betting_sources` | `true` | false: no Action Network or Kalshi, only ESPN's own line |
+| `betting_style` | `ledger` | the Betting tab's style in every sport and league: ledger, faceoff, slips, stadium or report; Y sets it in the app |
 | `betting_reads` | `true` | false: sportst reads only the games a Betting tab shows, not every game still to start in each league in season while it runs (section 9) |
 | `betting_lines` | `true` | false turns off lines and upset watch entirely |
 | `odds_provider` | `""` | prefer a sportsbook by name |
