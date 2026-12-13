@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.18.2"
+VERSION = "8.19.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -33174,6 +33174,361 @@ def same_number_only(league):
     return league in MONEYLINE_LEAGUES or league in DRAW_LEAGUES
 
 
+# -- 8.19.0: each sport's score shape ---------------------------------------------
+#
+# The NFL's finals land on some margins far more often than a bell curve
+# says - 3 (a field goal) and 7 (a touchdown) above all, then 14, 24 and 28
+# - and on 1, 2, 4, 5, 8, 9 and 11 to 13 less. KEY_WEIGHTS[league][k]
+# multiplies the bell curve's chance of a final margin of k either way (k
+# from 0 to 30; 1 past it) and the whole is scaled back to one. Fitted on
+# the 4,557 NFL games of 2010-2026 against nflverse's closing spreads, on
+# MODEL's sigma (12.7), each weight shrunk toward 1 by 25 games' worth;
+# fitted on 2010-2023 and tested on 2024-2026 (764 games) it fits the
+# finals 0.14 nats a game better than the bell curve. With the curve's
+# centre put where a closing line's own prices say, games closed at 3
+# landed on it 9.0% of the time (the curve says 8.4%, the bell curve 3.1%)
+# and their favourites won by more than 3.5 43.6% (46.0%; 48.6%).
+KEY_WEIGHTS = {
+    "nfl": (0.08, 0.56, 0.58, 1.95, 0.68, 0.56, 0.94, 1.27, 0.63, 0.23, 0.84, 0.37, 0.33,
+            0.46, 1.05, 0.36, 0.58, 0.92, 0.70, 0.34, 0.69, 0.96, 0.49, 0.62, 1.15, 0.74,
+            0.65, 0.81, 1.39, 0.60, 0.65),
+}
+KEY_SPAN = 70                   # the margins either way the curve is summed over
+KEY_SHOWN = (3, 7, 10, 14)      # the margins the read card names
+KEY_KEPT = 2000                 # the curves and centres kept (NFL and NHL) before starting afresh
+_KEY_CACHE = {}
+
+
+def key_curve(league, mu, keep=True):
+    """The chance of each final home margin, -KEY_SPAN to KEY_SPAN, on a
+    league's key-number curve centred at `mu` (8.19.0): (chances, tail)
+    where tail[i] is the chance of a margin of i - KEY_SPAN or more. Kept
+    for the next ask unless `keep` is off (the halving's tries)."""
+    mu = round(mu, 4)                 # the same curve for the same game, whatever came first
+    key = (league, mu)
+    hit = _KEY_CACHE.get(key)
+    if hit:
+        return hit
+    weights, sigma = KEY_WEIGHTS[league], MODEL[league]["sigma"]
+    cuts = [norm_cdf((m + 0.5 - mu) / sigma) for m in range(-KEY_SPAN - 1, KEY_SPAN + 1)]
+    chances = []
+    for i, m in enumerate(range(-KEY_SPAN, KEY_SPAN + 1)):
+        k = abs(m)
+        chances.append((cuts[i + 1] - cuts[i]) * (weights[k] if k < len(weights) else 1.0))
+    scale = sum(chances) or 1.0
+    chances = [p / scale for p in chances]
+    tail, run = [0.0] * len(chances), 0.0
+    for i in range(len(chances) - 1, -1, -1):
+        run += chances[i]
+        tail[i] = run
+    if keep:
+        if len(_KEY_CACHE) > KEY_KEPT:
+            _KEY_CACHE.clear()
+        _KEY_CACHE[key] = (chances, tail)
+    return chances, tail
+
+
+def curve_parts(curve, spread):
+    """(win, push) of the home side giving `spread` (home -3: spread -3) on
+    a curve of final home margins - (chances, tail, span), chances[i] a
+    margin of i - span: it wins when the home margin beats -spread, pushes
+    when it lands on it (8.19.0)."""
+    chances, tail, span = curve
+    need = -spread
+    i = math.floor(need) + 1 + span         # the least margin that wins
+    win = tail[i] if 0 <= i < len(tail) else (1.0 if i < 0 else 0.0)
+    push = 0.0
+    if need == int(need) and -span <= need <= span:
+        push = chances[int(need) + span]
+    return win, push
+
+
+def key_parts(league, mu, spread):
+    """(win, push) of the home side giving `spread` on the key-number curve
+    at `mu` (8.19.0, curve_parts)."""
+    return curve_parts(key_curve(league, mu) + (KEY_SPAN,), spread)
+
+
+def key_cover(league, mu, spread):
+    """The home side's chance to cover `spread` when it does not push - what
+    a pair of prices with the vig out says (8.19.0)."""
+    win, push = key_parts(league, mu, spread)
+    return win / (1 - push) if push < 1 else 0.5
+
+
+def key_margin(league, spread, cover):
+    """The centre of the key-number curve at which the home side covers
+    `spread` with chance `cover` (pushes aside), found by halving
+    (8.19.0)."""
+    key = (league, "m", spread, round(cover, 6))
+    hit = _KEY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    cover = clamp(cover, 0.001, 0.999)
+    lo, hi = -spread - 45.0, -spread + 45.0
+    for _ in range(36):
+        mid = (lo + hi) / 2
+        win, push = curve_parts(key_curve(league, mid, keep=False) + (KEY_SPAN,), spread)
+        if (win / (1 - push) if push < 1 else 0.5) < cover:
+            lo = mid
+        else:
+            hi = mid
+    found = _KEY_CACHE[key] = (lo + hi) / 2
+    return found
+
+
+def key_mean(league, mu):
+    """The mean home margin on the key-number curve centred at `mu`
+    (8.19.0): a little past `mu` beyond 3, where the curve's weight on the
+    margins short of a touchdown pulls the centre in - games closed at 7
+    were won by 8.5 on average, and the curve says 8.5 too."""
+    key = (league, "mean", round(mu, 4))
+    hit = _KEY_CACHE.get(key)
+    if hit is None:
+        chances, _ = key_curve(league, mu)
+        hit = _KEY_CACHE[key] = sum(m * p for m, p in zip(range(-KEY_SPAN, KEY_SPAN + 1),
+                                                          chances))
+    return hit
+
+
+def key_from_mean(league, mean):
+    """The centre of the key-number curve whose mean is `mean` (8.19.0),
+    near enough: the mean moves almost point for point with the centre."""
+    return mean - (key_mean(league, mean) - mean)
+
+
+def key_win(league, mu):
+    """The home side's chance to win on the key-number curve, half a tie
+    each way (8.19.0)."""
+    chances, tail = key_curve(league, mu)
+    return tail[KEY_SPAN + 1] + chances[KEY_SPAN] / 2
+
+
+def key_words(league, mu, sign=1):
+    """How often the side `sign` favours (1 the home side, -1 the visitor)
+    wins by exactly each of the margins KEY_SHOWN names on the curve at
+    `mu` (8.19.0) - each a push on a spread of that many: 'by exactly 3 8%
+    · 7 5% · 10 3% · 14 3%', short enough for the read card's column at
+    174 columns (the row names the side)."""
+    chances, _ = key_curve(league, mu)
+    parts = [f"{k} {chances[KEY_SPAN + sign * k] * 100:.0f}%" for k in KEY_SHOWN]
+    return "by exactly " + " · ".join(parts)
+
+
+def key_cdf(league, mu, x):
+    """The chance the home margin is under `x` on the key-number curve at
+    `mu`, each whole margin's chance spread evenly from half a point below
+    it to half a point above (8.19.0), so a band between half points takes
+    its whole margins and the pictures can cut it anywhere."""
+    chances, tail = key_curve(league, mu)
+    m = math.floor(x + 0.5)                 # the margin whose half points hold x
+    i = m + KEY_SPAN
+    if i < 0:
+        return 0.0
+    if i >= len(chances):
+        return 1.0
+    return 1.0 - tail[i] + chances[i] * (x - m + 0.5)
+
+
+def key_band(league, mu, lo, hi):
+    """The chance the home margin falls between lo and hi (8.19.0)."""
+    return key_cdf(league, mu, hi) - key_cdf(league, mu, lo)
+
+
+# -- 8.19.0: hockey's score shape ---------------------------------------------------
+#
+# An NHL game's goals come as two Poisson counts until its last minutes,
+# when the side behind pulls its goalie: then a one-goal lead becomes two
+# on an empty-net goal or is tied and goes past regulation, a two-goal lead
+# becomes three or one, a three-goal lead four; and past regulation the
+# better side wins a little more often than not. PUCK_SHAPE[league] holds
+# those chances - (e1, t1, e2, t2, e3, w): one goal to two, one to tied,
+# two to three, two to one, three to four, and overtime's lean (the home
+# side wins it 0.5 + w (home - away) / (home + away) of the time, by their
+# regulation goals). Fitted on the finals of 3,064 NHL games of 2024-2026,
+# each put where Action Network's closing moneyline and total said (vig
+# out), overtime told from regulation: fitted on 2024-2025 and tested on
+# 2026's 512 games, it fits their finals 0.04 nats a game better than two
+# Poisson counts; it sends 22.1% of games past regulation (22.5% went;
+# the two counts alone say 15.9%), and from the moneyline and total alone
+# it prices the favourite's -1.5 within a point of chance of the market's
+# own, where the two counts alone come one to two points short.
+PUCK_SHAPE = {"nhl": (0.246, 0.185, 0.441, 0.032, 0.192, 0.532)}
+PUCK_SPAN = 12          # the margins either way the curve runs to
+PUCK_MOST = 15          # the most goals a side is counted to
+PUCK_GOALS = 6.1        # a game's goals, the late ones in, where no total is posted
+
+
+def puck_curve(league, mu, goals):
+    """The chance of each final home margin, -PUCK_SPAN to PUCK_SPAN, on
+    hockey's curve (8.19.0): regulation goals two Poisson counts, the home
+    side's (goals + mu) / 2 and the visitor's (goals - mu) / 2, then the
+    late goals and overtime PUCK_SHAPE gives - (chances, tail) as
+    key_curve's. puck_extra has the same game's chance of going past
+    regulation and its goals, the late ones in."""
+    chances, tail, _, _ = _puck_entry(league, mu, goals)
+    return chances, tail
+
+
+def puck_extra(league, mu, goals):
+    """(the chance a game goes past regulation, its goals with the late
+    ones and overtime's in) on hockey's curve (8.19.0)."""
+    _, _, tied, total = _puck_entry(league, mu, goals)
+    return tied, total
+
+
+def _puck_entry(league, mu, goals, keep=True):
+    """puck_curve's and puck_extra's numbers, worked out once a game:
+    (chances, tail, the chance of going past regulation, the goals); kept
+    for the next ask unless `keep` is off (the halving's tries)."""
+    mu, goals = round(mu, 4), round(goals, 2)
+    key = ("puck", league, mu, goals)
+    hit = _KEY_CACHE.get(key)
+    if hit:
+        return hit
+    e1, t1, e2, t2, e3, w = PUCK_SHAPE[league]
+    lh, la = max(0.05, (goals + mu) / 2), max(0.05, (goals - mu) / 2)
+
+    def poisson(lam):
+        out, p = [], math.exp(-lam)
+        for k in range(PUCK_MOST + 1):
+            out.append(p)
+            p *= lam / (k + 1)
+        return out
+    home, away = poisson(lh), poisson(la)
+    diff = {}
+    for h, p in enumerate(home):
+        for a, q in enumerate(away):
+            diff[h - a] = diff.get(h - a, 0.0) + p * q
+    late = {1: ((2, e1), (0, t1)), 2: ((3, e2), (1, t2)), 3: ((4, e3),)}
+    final = [0.0] * (2 * PUCK_SPAN + 1)
+    tied = added = 0.0
+    for d, p in diff.items():
+        sign, size = (1 if d > 0 else -1), abs(d)
+        if not size:
+            tied += p
+            continue
+        rest = 1.0
+        for to, share in late.get(size, ()):
+            rest -= share
+            added += p * share
+            if to:
+                final[PUCK_SPAN + sign * min(to, PUCK_SPAN)] += p * share
+            else:
+                tied += p * share
+        final[PUCK_SPAN + sign * min(size, PUCK_SPAN)] += p * rest
+    lean = clamp(0.5 + w * (lh - la) / (lh + la), 0.0, 1.0)
+    final[PUCK_SPAN + 1] += tied * lean
+    final[PUCK_SPAN - 1] += tied * (1 - lean)
+    scale = sum(final) or 1.0
+    chances = [p / scale for p in final]
+    tail, run = [0.0] * len(chances), 0.0
+    for i in range(len(chances) - 1, -1, -1):
+        run += chances[i]
+        tail[i] = run
+    entry = (chances, tail, tied, lh + la + added + tied)
+    if keep:
+        if len(_KEY_CACHE) > KEY_KEPT:
+            _KEY_CACHE.clear()
+        _KEY_CACHE[key] = entry
+    return entry
+
+
+def puck_goals(league, total):
+    """The regulation goals (before the late ones) that make a game's goals
+    `total` on hockey's curve (8.19.0); PUCK_GOALS's without a total. Kept
+    per total: every read of a game asks again."""
+    total = round(PUCK_GOALS if total is None else clamp(total, 3.0, 10.0), 3)
+    key = ("puck-goals", league, total)
+    hit = _KEY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    goals = total - 0.5
+    for _ in range(3):
+        goals += total - _puck_entry(league, 0.0, goals, keep=False)[3]
+    found = _KEY_CACHE[key] = round(goals, 2)
+    return found
+
+
+def puck_mu(league, goals, spread=None, cover=None, win=None):
+    """The regulation lean (mu) at which hockey's curve gives the home side
+    chance `cover` to cover `spread`, pushes aside, or chance `win` to win
+    (8.19.0), found by halving."""
+    key = ("puck-mu", league, goals, spread, None if cover is None else round(cover, 5),
+           None if win is None else round(win, 5))
+    hit = _KEY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    want = clamp(cover if win is None else win, 0.002, 0.998)
+    lo, hi = -6.0, 6.0
+    for _ in range(26):
+        mid = (lo + hi) / 2
+        curve = _puck_entry(league, mid, goals, keep=False)[:2] + (PUCK_SPAN,)
+        if win is None:
+            got, push = curve_parts(curve, spread)
+            got = got / (1 - push) if push < 1 else 0.5
+        else:
+            chances, tail, _ = curve
+            got = tail[PUCK_SPAN + 1]
+        if got < want:
+            lo = mid
+        else:
+            hi = mid
+    found = _KEY_CACHE[key] = (lo + hi) / 2
+    return found
+
+
+def puck_total_of(chances, league):
+    """A line's mean goals from its total and the over's chance (8.19.0)."""
+    total, over = chances.get("total"), chances.get("po")
+    if total is None:
+        return chances.get("mean_total")
+    return chances.get("mean_total") or total + total_sigma(league) * norm_ppf(
+        over if over is not None else 0.5)
+
+
+def shaped(league):
+    """Whether a league's spreads are priced on its own score shape
+    (8.19.0): the NFL's key numbers, the NHL's puck curve."""
+    return league in KEY_WEIGHTS or league in PUCK_SHAPE
+
+
+def puck_words(league, model, event):
+    """How sportst's read says a hockey game ends, in words (8.19.0): 'BOS by
+    2+ 31% · TOR by 2+ 22% · OT 23%' - each side's chance to win by two or
+    more and of going past regulation (the rest are one-goal games), short
+    enough for the read card's column at 174 columns."""
+    mu, goals = puck_centre(model, league)
+    chances, tail = puck_curve(league, mu, goals)
+    extra = puck_extra(league, mu, goals)[0]
+    home = tail[PUCK_SPAN + 2]
+    away = 1 - tail[PUCK_SPAN - 1]
+    return f"{event['home']['abbr']} by 2+ {home * 100:.0f}% · " \
+           f"{event['away']['abbr']} by 2+ {away * 100:.0f}% · OT {extra * 100:.0f}%"
+
+
+def line_curve(chances, league):
+    """The curve of final home margins a line's own chances say (8.19.0):
+    (chances, tail, span), centred where its spread's price puts it (its
+    winner's price in hockey without one) - None where it cannot tell or
+    the league has no shape."""
+    number, cover = chances.get("spread"), chances.get("pc")
+    if league in KEY_WEIGHTS:
+        if number is None or cover is None:
+            return None
+        return key_curve(league, key_margin(league, number, cover)) + (KEY_SPAN,)
+    if league in PUCK_SHAPE:
+        goals = puck_goals(league, puck_total_of(chances, league))
+        if number is not None and cover is not None:
+            mu = puck_mu(league, goals, spread=number, cover=cover)
+        elif chances.get("ph") is not None:
+            mu = puck_mu(league, goals, win=chances["ph"])
+        else:
+            return None
+        return puck_curve(league, mu, goals) + (PUCK_SPAN,)
+    return None
+
+
 def line_chances(line, league, posted=False):
     """One line's fair chances (8.16.0): {"ph": the home side's to win,
     "three": (away, draw, home) where a draw is priced, "spread" and "pc":
@@ -33213,6 +33568,17 @@ def line_chances(line, league, posted=False):
         if over != "mixed":
             out["total"] = line["total"]
             out["po"] = over if over is not None else (None if posted else 0.5)
+    if league in PUCK_SHAPE and out.get("spread") is not None and not posted and \
+            no_vig(prices.get("spread_away_price"), prices.get("spread_home_price"))[1] is None:
+        # 8.19.0: a puck line posted without prices (ESPN's) is no even
+        # bet: its chance is what the winner's price and the total make it
+        curve = line_curve({key: out[key] for key in ("ph", "total", "po") if key in out},
+                           league)
+        if curve is None:
+            out["pc"] = None
+        else:
+            win, push = curve_parts(curve, out["spread"])
+            out["pc"] = win / (1 - push) if push < 1 else 0.5
     return out
 
 
@@ -33227,6 +33593,15 @@ def chance_at(chances, league, key, number):
         return None
     if own == number:
         return p
+    if key == "pc" and shaped(league):
+        # 8.19.0: on the league's own score shape - across 3 or 7 the
+        # chance moves far more than the bell curve says, and a puck line
+        # moves from -1.5 to +1.5 or 2.5 on how hockey games end
+        curve = line_curve(chances, league)
+        if curve is None:
+            return None
+        win, push = curve_parts(curve, number)
+        return win / (1 - push) if push < 1 else 0.5
     if same_number_only(league):
         return None
     if key == "pc":
@@ -33310,20 +33685,26 @@ def fair_market(books, espn_line, league, kalshi=None):
     spread, total = fair["spread"], fair["total"]
     if league not in DRAW_LEAGUES:
         sigma = margin_sigma(league, spread)
-        if spread is not None and fair["pc"] is not None and league not in MONEYLINE_LEAGUES:
+        if spread is not None and fair["pc"] is not None and league in KEY_WEIGHTS:
+            # 8.19.0: the mean of the key-number curve the line's prices say
+            fair["margin"] = key_mean(league, key_margin(league, spread, fair["pc"]))
+        elif spread is not None and fair["pc"] is not None and league not in MONEYLINE_LEAGUES:
             fair["margin"] = sigma * norm_ppf(fair["pc"]) - spread
         elif fair["ph"] is not None:
             fair["margin"] = sigma * norm_ppf(fair["ph"])
         elif spread is not None:
             fair["margin"] = -spread
         if fair["ph"] is None and fair.get("margin") is not None:
-            fair["ph"] = norm_cdf(fair["margin"] / sigma)
+            fair["ph"] = key_win(league, key_from_mean(league, fair["margin"])) \
+                if league in KEY_WEIGHTS else norm_cdf(fair["margin"] / sigma)
         # what each source says the home margin is, for the blend's notes
         for name, chances in [(where, base)] + exchanges:
             if not chances or not name:
                 continue
             number, cover = chances.get("spread"), chances.get("pc")
-            if number is not None and cover is not None and league not in MONEYLINE_LEAGUES:
+            if number is not None and cover is not None and league in KEY_WEIGHTS:
+                said = key_mean(league, key_margin(league, number, cover))
+            elif number is not None and cover is not None and league not in MONEYLINE_LEAGUES:
                 said = margin_sigma(league, number) * norm_ppf(cover) - number
             elif chances.get("ph") is not None and (
                     league in MONEYLINE_LEAGUES or
@@ -33399,7 +33780,12 @@ def clv_of(bet, close, league):
     dec = decimal_odds(bet.get("price"))
     if p is None or dec is None:
         return None
-    return p * dec - 1
+    push = 0.0
+    if bet.get("kind") == "spread" and shaped(league):
+        # 8.19.0: a push on the close's own curve gives the stake back
+        push = push_chance(line_curve(close, league), "spread", bet.get("side"),
+                           bet.get("line"))
+    return bet_worth(p, dec, push)
 
 
 def hours_to_start(event, now=None):
@@ -34926,6 +35312,17 @@ def market_chance(model, league, kind, side, number, moves=True):
     return None
 
 
+def market_push(model, league, kind, side, number, moves=True):
+    """The chance a spread bet pushes on the fair line's own curve (8.19.0),
+    with the moves still to come where `moves` - 0 where it cannot."""
+    fair = (model or {}).get("fair") or {}
+    if kind != "spread" or not shaped(league) or fair.get("margin") is None:
+        return 0.0
+    shift = moves_left(model, "margin") if moves else 0.0
+    return push_chance(read_curve({"fair": fair, "margin": fair["margin"] + shift,
+                                   "m_market": fair["margin"]}, league), kind, side, number)
+
+
 def fair_words(bet, model):
     """A book's price against the fair line, in a few words (8.18.0):
     'BetMGM +7.5; the market +5.5'."""
@@ -34981,28 +35378,33 @@ def explain_edge(bet, model, league):
         return "news", "news: " + found[0]["text"], None
     if not dec:
         return "none", "no news found", None
-    bare = market_chance(model, league, kind, side, number, moves=False)
-    moved = market_chance(model, league, kind, side, number)
     open_fair = (model or {}).get("open_fair")
-    then = market_chance({"fair": open_fair}, league, kind, side, number, moves=False) \
+    # each a chance and what the bet is worth at it, a push left out (8.19.0)
+    bare_p = market_chance(model, league, kind, side, number, moves=False)
+    bare = bet_worth(bare_p, dec, market_push(model, league, kind, side, number, moves=False))
+    moved_p = market_chance(model, league, kind, side, number)
+    moved = bet_worth(moved_p, dec, market_push(model, league, kind, side, number))
+    then_p = market_chance({"fair": open_fair}, league, kind, side, number, moves=False) \
         if open_fair else None
+    then = bet_worth(then_p, dec, market_push({"fair": open_fair}, league, kind, side, number,
+                                              moves=False)) if open_fair else None
     off = False
-    if bare is not None and bare * dec - 1 >= bar:
-        edge = (moved if moved is not None else bare) * dec - 1
-        if then is not None and then * dec - 1 < bar and edge <= most:
+    if bare is not None and bare >= bar:
+        edge = moved if moved is not None else bare
+        if then is not None and then < bar and edge <= most:
             return "stale", "stale line: " + fair_words(bet, model), edge
         off = True
-    if moved is not None and bar <= moved * dec - 1 <= most and not off:
+    if moved is not None and bar <= moved <= most and not off:
         market = "total" if kind == "total" else "margin"
         moves = [move for move in (model or {}).get("moves") or []
                  if move["market"] == market and move["left"]]
         if moves:
             biggest = max(moves, key=lambda move: abs(move["left"]))
-            return biggest["kind"], f"{biggest['words']}: still to come", moved * dec - 1
+            return biggest["kind"], f"{biggest['words']}: still to come", moved
     if off:
         return "off", "far off the market: " + fair_words(bet, model), None
-    if then is not None and bare is not None and bare <= then - MOVED_AGAINST:
-        gone = (then - bare) * 100
+    if then_p is not None and bare_p is not None and bare_p <= then_p - MOVED_AGAINST:
+        gone = (then_p - bare_p) * 100
         return "moved", f"moved {gone:.0f} pts of chance against it since the open, " \
             "no news found", None
     return "none", "no news found", None
@@ -35268,6 +35670,13 @@ def cover_chance(model, league, spread):
     fair = model.get("fair") or {}
     margin, m_fair = model["margin"], model.get("m_market")
     number, cover = fair.get("spread"), fair.get("pc")
+    if shaped(league):
+        # 8.19.0: on the league's own score shape, pushes aside
+        curve = read_curve(model, league)
+        if curve is None:
+            return None
+        win, push = curve_parts(curve, spread)
+        return win / (1 - push) if push < 1 else 0.5
     if league in MONEYLINE_LEAGUES:
         if number is None or cover is None or m_fair is None or spread != number:
             return None
@@ -35276,6 +35685,71 @@ def cover_chance(model, league, spread):
         moved = move_chance(cover, (margin - m_fair) / margin_sigma(league, number))
         return chance_at({"spread": number, "pc": moved}, league, "pc", spread)
     return norm_cdf((margin + spread) / margin_sigma(league, spread))
+
+
+def key_centre(model, league):
+    """Where sportst's read puts the centre of a league's key-number curve
+    (8.19.0): where the fair line's own chance at its number puts it, moved
+    as far as sportst's margin is from the fair one; with no fair line, the
+    margin itself."""
+    fair = model.get("fair") or {}
+    margin, m_fair = model["margin"], model.get("m_market")
+    number, cover = fair.get("spread"), fair.get("pc")
+    if m_fair is not None and number is not None and cover is not None:
+        return key_margin(league, number, cover) + margin - m_fair
+    return key_from_mean(league, margin)
+
+
+def puck_centre(model, league):
+    """Where sportst's read puts hockey's curve (8.19.0): (mu, goals) - the
+    lean where the fair line's puck line puts it (its winner's price
+    without one), moved as far as it takes to move the winner's chance
+    from the fair line's to sportst's; with no fair line, sportst's own
+    chance. Its goals are the fair line's total's, else sportst's."""
+    fair = model.get("fair") or {}
+    sigma = margin_sigma(league)
+    margin, m_fair = model.get("margin") or 0.0, model.get("m_market")
+    goals = puck_goals(league, puck_total_of(fair, league) if fair.get("total") is not None
+                       else model.get("total"))
+    ph = fair.get("ph")
+    if ph is None or m_fair is None:
+        return puck_mu(league, goals, win=norm_cdf(margin / sigma)), goals
+    mine = move_chance(ph, (margin - m_fair) / sigma)
+    shift = puck_mu(league, goals, win=mine) - puck_mu(league, goals, win=ph) \
+        if abs(mine - ph) > 1e-6 else 0.0
+    if fair.get("spread") is not None and fair.get("pc") is not None:
+        return puck_mu(league, goals, spread=fair["spread"], cover=fair["pc"]) + shift, goals
+    return puck_mu(league, goals, win=ph) + shift, goals
+
+
+def read_curve(model, league):
+    """The chance of each final home margin by sportst's read (8.19.0):
+    (chances, tail, span) on the NFL's key-number curve or the NHL's puck
+    curve - None in a league without one."""
+    if league in KEY_WEIGHTS:
+        return key_curve(league, key_centre(model, league)) + (KEY_SPAN,)
+    if league in PUCK_SHAPE:
+        return puck_curve(league, *puck_centre(model, league)) + (PUCK_SPAN,)
+    return None
+
+
+def push_chance(curve, kind, side, number):
+    """The chance a spread bet at `number` on `side` lands on its number and
+    pushes, on a curve of final home margins (8.19.0, read_curve's) - 0 at
+    a half number or without a curve."""
+    if kind != "spread" or curve is None or number is None or number != int(number) or \
+            side not in ("home", "away"):
+        return 0.0
+    return curve_parts(curve, number if side == "home" else -number)[1]
+
+
+def bet_worth(p, dec, push=0.0):
+    """What a bet is worth per $1 (8.19.0): its chance `p` (a push left
+    out) times its decimal price, less one, on the share of games that do
+    not push - None without a chance or a price."""
+    if p is None or not dec:
+        return None
+    return (1 - push) * (p * dec - 1)
 
 
 def over_chance(model, league, number):
@@ -35314,6 +35788,7 @@ def bet_options(event, league, model, books, mode, min_edge):
     if not model:
         return []
     out = []
+    curve = read_curve(model, league) if shaped(league) else None     # 8.19.0
     for line in books:
         if not line:
             continue
@@ -35340,9 +35815,12 @@ def bet_options(event, league, model, books, mode, min_edge):
             dec = decimal_odds(price)
             if dec is None:
                 continue
-            ev = p * dec - 1
+            # 8.19.0: a spread on a whole number pushes as often as the
+            # league's curve lands on it, the stake back
+            push = push_chance(curve, kind, side, number)
+            ev = bet_worth(p, dec, push)
             out.append({"kind": kind, "side": side, "line": number, "price": price,
-                        "book": book, "p": p, "ev": ev, "dec": dec})
+                        "book": book, "p": p, "ev": ev, "dec": dec, "push": push})
     if mode == "best":
         best = {}
         for bet in out:
@@ -35479,7 +35957,7 @@ def rate_bet(bet, event, model, min_edge):
         if edge is not None and bet.get("dec"):
             bet["warn"], capped = False, True
             ev = bet["ev"] = edge
-            bet["p"] = (edge + 1) / bet["dec"]
+            bet["p"] = (edge / (1 - (bet.get("push") or 0.0)) + 1) / bet["dec"]
             stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     if bet["warn"]:
         stars = 0
@@ -38387,6 +38865,20 @@ def bet_blend_rows(v, league, ink, color=None):
         rows.append({"src": ("news", bst(ink["upset"])), "m": ("", bst(ink["dim"])),
                      "says": (f"{item['text']} · {age}" if age else item["text"],
                               bst(ink["text"]))})
+    if league in KEY_WEIGHTS and model.get("margin") is not None:
+        # 8.19.0: the margins the curve sportst prices spreads on piles up
+        # on, for the side the line favours (sportst's where it has none)
+        spread = ((model.get("fair") or {}).get("spread"))
+        sign = (-1 if spread > 0 else 1) if spread else (1 if model["margin"] >= 0 else -1)
+        fav = event["home"] if sign > 0 else event["away"]
+        rows.append({"src": ("key numbers", bst(ink["muted"])),
+                     "m": bet_team(fav, league, ink, bold=False, rank=False, color=color),
+                     "says": (key_words(league, key_centre(model, league), sign),
+                              bst(ink["dim"]))})
+    if league in PUCK_SHAPE and model.get("margin") is not None:
+        # 8.19.0: how sportst's read says the game ends, late goals in
+        rows.append({"src": ("puck line", bst(ink["muted"])), "m": ("", bst(ink["dim"])),
+                     "says": (puck_words(league, model, event), bst(ink["dim"]))})
     margin = model.get("margin") or 0.0
     who = event["home"] if margin >= 0 else event["away"]
     total = f" · total {model['total']:.1f}" if model.get("total") is not None else ""
@@ -38417,6 +38909,19 @@ def sportst_line(model, event, league):
         return ""
     margin = model["margin"]
     number = round(abs(margin) * 2) / 2
+    if league in KEY_WEIGHTS:
+        # 8.19.0: the number the key-number curve makes an even bet, pushes
+        # aside - a side expected to win by 8.5 is a 7-point favourite
+        curve = read_curve(model, league)
+        sign = 1 if margin >= 0 else -1
+
+        def off(n):
+            # how far from an even bet the leader giving n points is
+            win, push = curve_parts(curve, -sign * n)
+            if push >= 1:
+                return 1.0
+            return abs((win if sign > 0 else 1 - win - push) / (1 - push) - 0.5)
+        number = min((k / 2 for k in range(0, 2 * KEY_SPAN)), key=off)
     if not number:
         return "pick'em"
     team = event["home"] if margin > 0 else event["away"]
@@ -43278,8 +43783,9 @@ def info_betting(league):
         ("Fair line 90%", "where sportst starts (8.16.0): the books' consensus with the "
          "vig taken out (the power method: more of it comes off the long shot), blended "
          "half and half with the Kalshi and Polymarket exchanges' own prices, an "
-         "exchange's number moved to the books' on the bell curve - each source's margin "
-         "beside it. Its weight is what the reads leave"),
+         "exchange's number moved to the books' on the bell curve (the NFL's key-number "
+         "curve, the NHL's puck curve: 8.19.0) - each source's margin beside it. Its "
+         "weight is what the reads leave"),
         ("ESPN predictor", "ESPN's predicted margin (its FPI / BPI, from ESPN's core "
          "API); where it gives only a win chance, that chance turned into points between "
          "10% and 90% only"),
@@ -43316,6 +43822,21 @@ def info_betting(league):
          "newly ruled out, doubtful or questionable on ESPN's injury report, a probable "
          "starting pitcher or goalie other than the one sportst first saw, a backup "
          "goalie in net, a headline of a player ruled out - and how long ago"),
+        ("key numbers", "(8.19.0, the NFL) how often the side the line favours wins by "
+         "exactly 3, 7, 10 or 14 on the curve sportst prices NFL spreads on: a bell curve "
+         "reweighted to 4,557 games' finals against their closing lines (2010-2026), "
+         "where 3 and 7 come up two to three times as often as the bell curve says and "
+         "1, 2, 5 and 9 less. Each is a push on a spread of that many: a bet's chance "
+         "leaves pushes out and its edge counts them as the stake back. On it a 7-point "
+         "favourite wins by 8.5 on average, as games closed at 7 did, so the margins are "
+         "averages and sportst's line is the number the curve makes an even bet"),
+        ("puck line", "(8.19.0, the NHL) each side's chance to win by two or more and of "
+         "going past regulation (OT: overtime, then a shootout; the rest are one-goal "
+         "games), on a curve of regulation goals "
+         "plus the late ones - a one-goal lead made two by an empty-net goal or tied "
+         "with the goalie pulled, a two-goal lead made three - fitted to 3,064 games "
+         "(2024-2026). It moves a puck line from -1.5 to +1.5 or 2.5 and prices one "
+         "posted without prices from the moneyline and total"),
         ("Total", "sportst's projected total: the fair total moved toward the reads' "
          "totals by their weights"),
         ("SIGNALS", "market evidence: line moves since the open, sharp money (money % "
@@ -43474,14 +43995,17 @@ def info_betting(league):
                             "home team's right in its own, the chances beside the "
                             "bands. In the other styles a picture of it as a normal "
                             "curve (in Kitty, Ghostty and WezTerm a smooth one, shaded, "
-                            "the spread a gold dashed line), the visitor's wins on the "
+                            "the spread a gold dashed line; the NFL's on its key-number "
+                            "curve, a step a margin: 8.19.0), the visitor's wins on the "
                             "left and the home team's on the right (┊ marks the "
                             "spread), then each side's chance to win, and to win by "
                             + bands + ". Last the favourite's chance to cover and the "
                             "chance of the over at the posted total and "
                             + ("three" if sport_of(league) == "football" else "five")
-                            + " either side. The bets' own chances come from the model "
-                            "above, not from these"),
+                            + " either side" + (" (in the NFL with its chance of a push)"
+                                                if league in KEY_WEIGHTS else "") +
+                            ". The bets' own chances come from the model above, not "
+                            "from these"),
         ]))
     if league in ("nhl", "ahl"):
         sections.insert(2, ("Hockey: the match-up", [
@@ -43494,7 +44018,10 @@ def info_betting(league):
                            "as a Poisson count: how likely each total is (┊ marks the "
                            "posted total, the bars past it in the over's colour), the "
                            "likeliest scores, and the chance it is tied after 60 "
-                           "minutes. The bets' own chances come from the model above, "
+                           "minutes" + (" and each side's to win by two or more - "
+                                        "both with the late goals in, on the puck "
+                                        "curve (8.19.0)" if league in PUCK_SHAPE else "") +
+                           ". The bets' own chances come from the model above, "
                            "not from this picture"),
         ]))
     elif league == "chky":
@@ -59201,9 +59728,27 @@ def score_odds_lines(model, event, league, width, total=None):
         likely.add(f" {chance * 100:.0f}%", "dim")
     lines.append(fit_line(likely, width))
     tie = sum(grid[i][i] for i in range(min(len(pa), len(ph))))
+    if league in PUCK_SHAPE and model.get("margin") is not None:
+        # 8.19.0: with the late goals in - the goalie pulled, the empty net
+        mu, goals = puck_centre(model, league)
+        chances, tail = puck_curve(league, mu, goals)
+        tie = puck_extra(league, mu, goals)[0]
     lines.append(Line().add(f"  tied after 60 minutes {tie * 100:.0f}%", "normal")
                  .add("  (overtime, then a tie or a shootout)"
                       if league == "chky" else "  (overtime, then a shootout)", "dim"))
+    if league in PUCK_SHAPE and model.get("margin") is not None:
+        # the dot is not a span of its own (" · "): the Betting styles' cards
+        # end a line at its last " · " when what follows is not a chance
+        # (bet_lines_block), which took the home side and the note off; the
+        # note only where the line has room for it
+        two = Line().add("  by 2 or more ", "normal") \
+            .add(f"{away['abbr']} {(1 - tail[PUCK_SPAN - 1]) * 100:.0f}%", "bold") \
+            .add(" ·", "muted").add(" ", "normal") \
+            .add(f"{home['abbr']} {tail[PUCK_SPAN + 2] * 100:.0f}%", "bold")
+        note = "  (empty-net goals in: the puck line)"
+        if len(two.text) + len(note) <= width:
+            two.add(note, "dim")
+        lines.append(two)
     return [fit_line(line, width) for line in lines]
 
 
@@ -61644,9 +62189,10 @@ def bball_tape(event, teams, league, width):
 
 def margin_png(spec, cw, ch):
     """The margin odds as a picture under their labels: the projected margin's
-    normal curve, smooth, shaded from the baseline in the visitor's colours
-    left of even and the home side's right of it, a crisp line over it, even
-    dashed and the spread's line to cover dashed in gold."""
+    normal curve, smooth (8.19.0: the NFL's key-number curve, a step a
+    margin), shaded from the baseline in the visitor's colours left of even
+    and the home side's right of it, a crisp line over it, even dashed and
+    the spread's line to cover dashed in gold."""
     import math as _math
     cw, ch = max(4, int(cw)), max(8, int(ch))
     width, height = spec["cols"] * cw, spec["rows"] * ch
@@ -61661,10 +62207,20 @@ def margin_png(spec, cw, ch):
     def at(value):
         return x0 + (value + reach) / (2.0 * reach) * (x1 - x0)
 
+    # 8.19.0: the NFL's on its key-number curve, a step a margin, so 3 and 7
+    # stand out
+    keyed = spec.get("key") in KEY_WEIGHTS
+    if keyed:
+        steps = key_curve(spec["key"], spec["centre"])[0]
+        tallest = max(steps) or 1.0
     previous = None
     for x in range(x0, x1):
         value = -reach + (x + 0.5 - x0) / (x1 - x0) * 2 * reach
-        curve = _math.exp(-0.5 * ((value - margin) / sigma) ** 2)
+        if keyed:
+            i = int(_math.floor(value + 0.5)) + KEY_SPAN
+            curve = steps[i] / tallest if 0 <= i < len(steps) else 0.0
+        else:
+            curve = _math.exp(-0.5 * ((value - margin) / sigma) ** 2)
         top = y1 - curve * (y1 - y0)
         color = home if value >= 0 else away
         for y in range(max(0, int(top)), y1):
@@ -61702,12 +62258,17 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
     sigma, tsigma = cfg["sigma"], cfg["tsigma"]
     margin = model["margin"]
     away, home = event["away"], event["home"]
+    keyed = league in KEY_WEIGHTS
+    centre = key_centre(model, league) if keyed else margin
 
     def chance(lo, hi):
+        if keyed:
+            return key_band(league, centre, lo, hi)
         return norm_cdf((hi - margin) / sigma) - norm_cdf((lo - margin) / sigma)
 
     leader, by = (home, margin) if margin >= 0 else (away, -margin)
-    said = f"  {leader['abbr']} by {by:.1f} as a normal curve (σ {sigma:g})"
+    said = f"  {leader['abbr']} by {by:.1f} " + \
+        ("on the key-number curve" if keyed else f"as a normal curve (σ {sigma:g})")
     aside = ": a picture, not the bets' chances"
     room = max(0, width - 13)
     # 8.0.0: the aside goes where it does not fit, not cut mid-word
@@ -61761,6 +62322,8 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
                 "margin": round(margin, 2), "sigma": sigma,
                 "cover": cover if cover is not None else None,
                 "away": team_hex(league, away), "home": team_hex(league, home)}
+        if keyed:
+            spec["key"], spec["centre"] = league, round(centre, 2)
         spec["x1"] = 7 + len(values) + (1 if cover is not None and -reach < cover <= reach
                                         else 0)
         number = underlay_number(("margin", repr(spec)),
@@ -61772,7 +62335,8 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
         team = event[side]
         line = Line().add(f"  {team['abbr']:<5}", THEME.style(league, team, bold=True,
                                                              fallback="accent"))
-        line.add(f"wins {norm_cdf(sign * margin / sigma) * 100:.0f}%", "bold")
+        wins = key_win(league, centre) if keyed else norm_cdf(margin / sigma)
+        line.add(f"wins {(wins if sign > 0 else 1 - wins) * 100:.0f}%", "bold")
         bands = ((0.5, 3.5, "1-3"), (3.5, 7.5, "4-7"), (7.5, 1e9, "8+")) \
             if sport_of(league) == "football" else \
             ((0.5, 5.5, "1-5"), (5.5, 10.5, "6-10"), (10.5, 1e9, "11+"))
@@ -61805,8 +62369,12 @@ def margin_bars_lines(model, event, league, width, spread=None, total=None):
     sigma = MODEL.get(league, MODEL["nfl"])["sigma"]
     margin = model["margin"]
     away, home = event["away"], event["home"]
+    keyed = league in KEY_WEIGHTS
+    centre = key_centre(model, league) if keyed else margin
 
     def chance(lo, hi):
+        if keyed:
+            return key_band(league, centre, lo, hi)
         return norm_cdf((hi - margin) / sigma) - norm_cdf((lo - margin) / sigma)
 
     leader, by = (home, margin) if margin >= 0 else (away, -margin)
@@ -61841,7 +62409,8 @@ def margin_bars_lines(model, event, league, width, spread=None, total=None):
         line.add(right, h_style[0])
         return merge_spans(line)
 
-    wa, wh = norm_cdf(-margin / sigma), norm_cdf(margin / sigma)
+    wh = key_win(league, centre) if keyed else norm_cdf(margin / sigma)
+    wa = 1 - wh
     lines.append(row(
         f"{away['abbr']:>{half}}", pct(wa), "to win", pct(wh), f"{home['abbr']:<{half}}",
         (THEME.style(league, away, bold=True, fallback="accent"),
@@ -61866,12 +62435,20 @@ def margin_bets_lines(model, event, league, width, spread=None, total=None):
     lines = []
     if spread is not None:
         cover = -spread                               # the home margin it takes
-        covers = 1 - norm_cdf((cover - margin) / sigma)
+        push = 0.0
+        if league in KEY_WEIGHTS:
+            # 8.19.0: on the key-number curve, a push its own chance
+            covers, push = key_parts(league, key_centre(model, league), spread)
+        else:
+            covers = 1 - norm_cdf((cover - margin) / sigma)
         side = "home" if spread <= 0 else "away"
         number = spread if side == "home" else -spread
         team = event[side]
         lines.append(Line().add(f"  {team['abbr']} {number:+g} covers ", "normal")
-                     .add(f"{(covers if side == 'home' else 1 - covers) * 100:.0f}%", "bold"))
+                     .add(f"{(covers if side == 'home' else 1 - covers - push) * 100:.0f}%",
+                          "bold"))
+        if push >= 0.005:
+            lines[-1].add(f", pushes {push * 100:.0f}%", "dim")
     projected = sum(model["proj"])
     if total is not None:
         line = Line().add(f"  total {projected:.1f}  ", "normal")
