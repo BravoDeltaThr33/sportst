@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.18.1"
+VERSION = "8.18.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -3629,6 +3629,10 @@ def http_json(url, timeout=15):
 
 
 ERROR_TTL = 120
+# 8.18.2: answers that mean a server's passing trouble (Bad Gateway, Service
+# Unavailable, Gateway Timeout): the fetcher asks once more, quietly, as it does
+# after a dropped connection, before a warning goes on the bottom line
+RETRY_STATUS = (502, 503, 504)
 
 
 class Loader:
@@ -3722,7 +3726,8 @@ class Fetcher:
                         break
                     except urllib.error.HTTPError as exc:
                         error = f"HTTP {exc.code} from {host}"
-                        break
+                        if exc.code not in RETRY_STATUS:
+                            break
                     except urllib.error.URLError as exc:
                         error = describe_network_error(exc, host)
                     except (TimeoutError, ConnectionError) as exc:
@@ -66662,9 +66667,71 @@ def f1_season(today=None):
     return today.year if today.month >= 3 else today.year - 1
 
 
+# 8.18.2: Jolpica lets one address ask four times a second (and 500 times an
+# hour); an F1 tab's first look asks for about eighteen pages, several loads at
+# once, and drew HTTP 429. Every thread's requests start JOLPICA_GAP apart (a
+# little over a third of a second: three in any one second, one under its four
+# for the network's jitter), and a 429 is asked again after the pause its
+# Retry-After names (or a few seconds), every other request waiting too.
+JOLPICA_GAP = 0.34
+JOLPICA_TRIES = 3
+JOLPICA_WAIT_CAP = 10.0
+_JOLPICA_LOCK = threading.Lock()
+_JOLPICA_NEXT = [0.0]
+
+
+def retry_after(exc, default, cap):
+    """The seconds an HTTP refusal's Retry-After asks for (a number of seconds
+    or a date), at least `default` and at most `cap`; `default` without one."""
+    value = ""
+    try:
+        value = str((exc.headers or {}).get("Retry-After") or "").strip()
+    except Exception:  # noqa: BLE001 - no headers to read
+        value = ""
+    wait = None
+    if value:
+        try:
+            wait = float(value)
+        except ValueError:
+            try:
+                import email.utils
+                when = email.utils.parsedate_to_datetime(value)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                wait = (when - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, IndexError, OverflowError):
+                wait = None
+    if wait is None or wait != wait:
+        wait = default
+    return min(max(wait, default), cap)
+
+
+def jolpica_turn():
+    """Wait for this request's turn: JOLPICA_GAP after the last one began,
+    whichever thread asked."""
+    with _JOLPICA_LOCK:
+        now = time.time()
+        start = max(now, _JOLPICA_NEXT[0])
+        _JOLPICA_NEXT[0] = start + JOLPICA_GAP
+    if start > now:
+        time.sleep(start - now)
+
+
 def jolpica(path, timeout=15):
-    """One Jolpica answer, as its MRData."""
-    return http_json(f"{JOLPICA}/{path}", timeout).get("MRData") or {}
+    """One Jolpica answer, as its MRData: in its turn (`jolpica_turn`), and
+    asked again after a 429 (Too Many Requests) up to JOLPICA_TRIES times."""
+    url = f"{JOLPICA}/{path}"
+    for attempt in range(JOLPICA_TRIES):
+        jolpica_turn()
+        try:
+            return http_json(url, timeout).get("MRData") or {}
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == JOLPICA_TRIES - 1:
+                raise
+            pause = retry_after(exc, 2.0 * (attempt + 1), JOLPICA_WAIT_CAP)
+            with _JOLPICA_LOCK:
+                _JOLPICA_NEXT[0] = max(_JOLPICA_NEXT[0], time.time() + pause)
+    return {}
 
 
 def jolpica_races(path, timeout=15, pages=8):
@@ -76717,7 +76784,9 @@ DATA_SOURCES = [
      "round's results, qualifying and sprint, pit stops, and both championships; "
      "every Grand Prix won at a circuit, for who has won there (8.4.0); the Grand "
      "Prix a Kalshi race market settles on (8.6.0); asked for as sportst (8.8.0: "
-     "its guard turns away a program that says it is a web browser, HTTP 403)",
+     "its guard turns away a program that says it is a web browser, HTTP 403); "
+     "at most three requests a second, and again after a pause when it answers "
+     "too many (8.18.2: it allows four a second)",
      {"f1"}),
     ("api.openf1.org", "OpenF1",
      "an F1 session's times once it is over (8.3.0): practice laps, gaps and "
