@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.18.0
+sportst --version               # sportst 8.18.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.18.0
+py sportst --version            # sportst 8.18.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.17.0 to 8.18.0)
+### Upgrading from an earlier version (for example 8.18.0 to 8.18.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.18.0
+sportst --version               # sportst 8.18.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.18.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.18.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -756,7 +756,7 @@ The choice is saved. A book's number far from every other book's (another market
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
-**How the day's bets did.** Once some finals are in (the week's, in football), V shows them, in the style picked, and V again goes back to the games to come; with nothing left to bet they fill the tab on their own. j / k, the page keys and the wheel scroll them. The tab grades each final on sportst's own read before it started: the bet it rated highest, at the number, price and stake it named, settled as a sportsbook would settle it, so you can see whether following its advice won or lost. A scorecard leads, in two groups. SPORTST: its bets won-lost and pushed, the units they won or lost at its stakes (1u is 1% of a bankroll), the return on those stakes, how they did against the closing line, the winners it called, and its record over the line history kept. THE DAY'S LINES: favourites against the spread, overs and unders, the upsets. Each split has a meter under it (won against lost, called right against wrong, favourites against underdogs, overs against unders). Under it the games come in groups, each with its own column lines and only the columns its games fill:
+**How the day's bets did.** Once some finals are in (the week's, in football), V shows them, in the style picked, and V again goes back to the games to come; with nothing left to bet they fill the tab on their own. j / k, the page keys and the wheel scroll them. The tab grades each final on sportst's own read before it started: the bet it rated highest, at the number, price and stake it named, settled as a sportsbook would settle it, so you can see whether following its advice won or lost. A scorecard leads, in two groups. SPORTST: its bets won-lost and pushed, the units they won or lost at its stakes (1u is 1% of a bankroll), the return on those stakes, how they did against the closing line, the winners it called, and its record over the line history kept. THE DAY'S LINES: favourites against the spread, overs and unders, the upsets. Each split has a meter under it (won against lost, called right against wrong, favourites against underdogs, overs against unders). Each style lays it out its own way: the Ledger and the Report open on a summary bar, two cards of tiles (SPORTST and THE DAY'S LINES) side by side where the tiles fit; the Bet slips on two tickets, SPORTST'S DAY and THE BOOKS, as wide as the slips under them with each number in a column of its own (one above the other on a narrower screen, and never a number alone on a row); the Stadium board on a TV graphics band, SPORTST'S DAY and THE BOOKS on slabs in their colours with each number in a cell of the band and a meter or a few words under it, then THE BETS, a ▮ a bet from first to last in its result's colour. Under it the games come in groups, each with its own column lines and only the columns its games fill:
 
 | Group | |
 | --- | --- |

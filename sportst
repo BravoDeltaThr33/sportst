@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.18.0"
+VERSION = "8.18.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -39776,16 +39776,16 @@ def report_game(v, league, width, ctx, ink):
 
 # -- the results in each style -------------------------------------------------------
 
-def bet_meter(won, lost, size, ink, on=None, off=None):
+def bet_meter(won, lost, size, ink, on=None, off=None, glyph="━"):
     """A two-part meter: the won share lit in one colour, the rest in the
-    other, a gap between."""
+    other, a gap between (8.18.1: in `glyph`, the Stadium board's ▬)."""
     total = won + lost
     if total <= 0 or size < 3:
         return [("", None)]
     fill = size - 1
     left = int(round(won / total * fill))
-    return [("━" * left, bst(on or ink["good"])), (" ", None),
-            ("━" * (fill - left), bst(off or ink["bad"]))]
+    return [(glyph * left, bst(on or ink["good"])), (" ", None),
+            (glyph * (fill - left), bst(off or ink["bad"]))]
 
 
 BET_SHORT_LABELS = {"WINNERS CALLED": "WINNERS", "FAVOURITES ATS": "FAV ATS",
@@ -39793,8 +39793,11 @@ BET_SHORT_LABELS = {"WINNERS CALLED": "WINNERS", "FAVOURITES ATS": "FAV ATS",
 
 
 def bet_tile_label(label, room):
-    """A tile's label, or its short form where the tile is too narrow."""
+    """A tile's label, or its short form where the tile is too narrow
+    ("LAST 21 DAYS" as "21 DAYS", 8.18.1)."""
     if len(label) > room:
+        if label.startswith("LAST ") and label not in BET_SHORT_LABELS:
+            return label[5:]
         return BET_SHORT_LABELS.get(label, label)
     return label
 
@@ -40035,27 +40038,7 @@ def ledger_results(views, numbers, league, width, ctx):
     span = ctx.get("span", "day")
     bet_results_head(cv, 0, views, numbers, ink, span, width)
     y = 1
-    mine, theirs = bet_tiles(numbers, ink, span, ctx.get("record"), ctx.get("history", 14))
-    cards = [(mine, "SPORTST", "its bets and its calls", ink["mine"], ink["mine_card"]),
-             (theirs, f"THE {span.upper()}'S LINES", "how the books' numbers did",
-              ink["books"], ink["books_card"])]
-    cards = [c for c in cards if c[0]]
-    if cards:
-        if width >= 100 and len(cards) == 2:
-            w1 = int(width * len(mine) / (len(mine) + len(theirs)))
-            w1 = clamp(w1, 40, width - 40)
-            places = [(0, w1), (w1 + 1, width - w1 - 1)]
-            for (tiles, title, note, color, edge), (x, w) in zip(cards, places):
-                cv.box(x, y, w, 5, "light", edge, [(title, bst(color, None, True)),
-                                                   ("  " + note, bst(ink["muted"]))])
-                bet_tile_row(cv, x, y + 1, w, tiles, ink)
-            y += 6
-        else:
-            for tiles, title, note, color, edge in cards:
-                cv.box(0, y, width, 5, "light", edge, [(title, bst(color, None, True)),
-                                                       ("  " + note, bst(ink["muted"]))])
-                bet_tile_row(cv, 0, y + 1, width, tiles, ink)
-                y += 6
+    y = bet_summary_cards(cv, y, width, numbers, ink, ctx)
     groups = bet_groups(views)
     mine_band = bst(ink["mine"], ink["mine_band"], True)
     books_band = bst(ink["books"], ink["books_band"], True)
@@ -40125,6 +40108,43 @@ def ledger_results(views, numbers, league, width, ctx):
     y += 1
     bet_result_notes(cv, 1, y, width - 2, views, ink, ctx.get("min_edge", 3.0))
     return cv
+
+
+def bet_summary_cards(cv, y, width, numbers, ink, ctx):
+    """The results' summary bar (the Ledger's since 8.13.0, the Report's too
+    since 8.18.1): SPORTST (its bets and its calls) and THE DAY'S LINES (how
+    the books' numbers did), each a card of tiles in the style's colours,
+    side by side from 100 columns, else one above the other. Returns the
+    row after them and a blank one."""
+    span = ctx.get("span", "day")
+    mine, theirs = bet_tiles(numbers, ink, span, ctx.get("record"), ctx.get("history", 14))
+
+    def title(name, notes, color):
+        # 8.18.1: a shorter note where the card is narrow, rather than one cut
+        named = (name, bst(color, None, True))
+        return BetAlts([[named, ("  " + note, bst(ink["muted"]))] for note in notes] +
+                       [[named]])
+    cards = [(mine, title("SPORTST", ("its bets and its calls", "its bets"), ink["mine"]),
+              ink["mine_card"]),
+             (theirs, title(f"THE {span.upper()}'S LINES", ("how the books' numbers did",
+                                                           "how the books did"), ink["books"]),
+              ink["books_card"])]
+    cards = [c for c in cards if c[0]]
+    if not cards:
+        return y
+    if width >= 100 and len(cards) == 2:
+        w1 = int(width * len(mine) / (len(mine) + len(theirs)))
+        w1 = clamp(w1, 40, width - 40)
+        places = [(0, w1), (w1 + 1, width - w1 - 1)]
+        for (tiles, head, edge), (x, w) in zip(cards, places):
+            cv.box(x, y, w, 5, "light", edge, head)
+            bet_tile_row(cv, x, y + 1, w, tiles, ink)
+        return y + 6
+    for tiles, head, edge in cards:
+        cv.box(0, y, width, 5, "light", edge, head)
+        bet_tile_row(cv, 0, y + 1, width, tiles, ink)
+        y += 6
+    return y
 
 
 def bet_unread_card(cv, x, y, w, views, league, ink, color, title=None, two=True):
@@ -40393,39 +40413,25 @@ def slips_results(views, numbers, league, width, ctx):
     bet_results_head(cv, 0, views, numbers, ink, span, width)
     y = 1
     mine, theirs = bet_tiles(numbers, ink, span, ctx.get("record"), ctx.get("history", 14))
-    tiles = [(t, "SPORTST", ink["mine"]) for t in mine] + \
-        [(t, "THE BOOKS", ink["books"]) for t in theirs]
-    if tiles:
-        gap = 2
-        across = len(tiles)
-        tw = min(20, (width - gap * (across - 1)) // across)
-        while tw < 16 and across > 1:
-            across -= 1
-            tw = min(20, (width - gap * (across - 1)) // across)
-        x0 = max(0, (width - (across * tw + gap * (across - 1))) // 2)
-        for k, ((label, value, tone, sub), owner, color) in enumerate(tiles):
-            tx = x0 + (k % across) * (tw + gap)
-            ty = y + (k // across) * 5
-            cv.box(tx, ty, tw, 5, "light", color, [(owner, bst(color, None, True))])
-            cv.put(tx + 2, ty + 1, bet_tile_label(label, tw - 3), bst(ink["dim"], None, True),
-                   tx + tw - 1)
-            cv.put(tx + 2, ty + 2, value, bst(tone, None, True), tx + tw - 1)
-            cv.spans(tx + 2, ty + 3, bet_pick(sub, tw - 3), tx + tw - 1)
-        y += 5 * ((len(tiles) + across - 1) // across) + 1
+    # 8.18.1: the day's numbers on two tickets, sportst's and the books', as
+    # wide as the slips under them, a perforated column a number
+    across = max(1, min(3, (width + 2) // 46))
+    sw = min(52, (width - 2 * (across - 1)) // across)
+    x0 = max(0, (width - (across * sw + 2 * (across - 1))) // 2)
+    if mine or theirs:
+        grid = across * sw + 2 * (across - 1)
+        y = slip_tickets(cv, x0, y, grid, mine, theirs, ink, span) + 1
     groups = bet_groups(views)
     picks = sorted(groups["picks"], key=lambda v: -abs(v["units"]))
     if picks:
         tone = ink["good"] if numbers["units"] > 0.004 else (ink["bad"] if numbers["units"] <
                                                              -0.004 else ink["dim"])
-        cv.spans(0, y, [("SPORTST'S BET SLIPS", bst(ink["mine"], None, True)),
-                        (f"   {len(picks)} bet{'s' if len(picks) != 1 else ''} · "
-                         f"{numbers['record']} · ", bst(ink["dim"])),
-                        (units_text(numbers["units"]), bst(tone, None, True)),
-                        ("   biggest swing first", bst(ink["muted"]))], width)
+        cv.spans(x0, y, [("SPORTST'S BET SLIPS", bst(ink["mine"], None, True)),
+                         (f"   {len(picks)} bet{'s' if len(picks) != 1 else ''} · "
+                          f"{numbers['record']} · ", bst(ink["dim"])),
+                         (units_text(numbers["units"]), bst(tone, None, True)),
+                         ("   biggest swing first", bst(ink["muted"]))], width)
         y += 1
-        across = max(1, min(3, (width + 2) // 46))
-        sw = min(52, (width - 2 * (across - 1)) // across)
-        x0 = max(0, (width - (across * sw + 2 * (across - 1))) // 2)
         slots = len(picks) + (1 if len(picks) % across else 0)
         for k in range(slots):
             sx = x0 + (k % across) * (sw + 2)
@@ -40477,6 +40483,86 @@ def slips_results(views, numbers, league, width, ctx):
     y = max(ly, ry) + 1
     bet_result_notes(cv, 1, y, width - 2, views, ink, ctx.get("min_edge", 3.0))
     return cv
+
+
+SLIP_COLUMN = 12        # a ticket column's least width before tickets stack
+
+
+def slip_tickets(cv, x, y, w, mine, theirs, ink, span="day"):
+    """8.18.1: the Bet slips' headline numbers on two tickets side by side,
+    as wide as the slips under them: SPORTST'S DAY (sportst's bets and
+    calls) and THE BOOKS (how the lines did), every number a column of the
+    same width with a perforation (┊) between. Where the columns would be
+    narrower than SLIP_COLUMN the tickets stack, and a ticket whose columns
+    are still too narrow puts its numbers in two rows. Returns the row
+    under them."""
+    tickets = [(mine, f"SPORTST'S {span.upper()}", ink["mine"], ink["mine_soft"],
+                ink["mine_tint"]),
+               (theirs, "THE BOOKS", ink["books"], ink["books_card"], ink["books_tint"])]
+    tickets = [t for t in tickets if t[0]]
+    if not tickets:
+        return y
+    count = sum(len(t[0]) for t in tickets)
+    # side by side: a border either side of each ticket, two cells between
+    # tickets, a perforation between columns
+    inner = w - 4 * len(tickets) + 2 - (count - len(tickets))
+    if inner // count >= SLIP_COLUMN:
+        c, spare = divmod(inner, count)
+        k, tx = 0, x
+        for tiles, title, color, edge, paper in tickets:
+            widths = [c + (1 if k + i < spare else 0) for i in range(len(tiles))]
+            k += len(tiles)
+            slip_ticket(cv, tx, y, [widths], [tiles], title, color, edge, paper, ink)
+            tx += 2 + sum(widths) + len(tiles) - 1 + 2
+        return y + 5
+    for tiles, title, color, edge, paper in tickets:
+        n = len(tiles)
+        rows = 1
+        while rows < n and (w - 2 - (-(-n // rows) - 1)) // -(-n // rows) < SLIP_COLUMN - 2:
+            rows += 1
+        per = -(-n // rows)
+        parts = [tiles[i:i + per] for i in range(0, n, per)]
+        grid = []
+        for part in parts:
+            c, spare = divmod(w - 2 - (len(part) - 1), len(part))
+            grid.append([c + (1 if i < spare else 0) for i in range(len(part))])
+        y = slip_ticket(cv, x, y, grid, parts, title, color, edge, paper, ink)
+    return y
+
+
+def slip_ticket(cv, x, y, grid, parts, title, color, edge, paper, ink):
+    """One ticket: rows of numbers (`parts`, each tile a column `grid` wide):
+    its label, the number in bold and the line under it (a meter or words);
+    a perforated line between rows. Returns the row under it."""
+    w = 2 + max(sum(widths) + len(widths) - 1 for widths in grid)
+    h = 2 + 4 * len(parts) - 1
+    cv.box(x, y, w, h, "heavy", edge, [(title, bst(color, None, True))], paper=paper)
+    rule = bst(edge)
+    clear = x + 2 + len(title) + 2          # the title's end on the top edge
+    row = y + 1
+    for r, (widths, tiles) in enumerate(zip(grid, parts)):
+        if r:
+            cv.put(x, row - 1, "┠" + "┄" * (w - 2) + "┨", rule)
+        cx = x + 1
+        for i, ((label, value, tone, sub), cw) in enumerate(zip(tiles, widths)):
+            if i:
+                cv.vline(cx - 1, row, 3, "┊", rule)
+                if r == 0:
+                    if cx - 1 > clear:
+                        cv.put(cx - 1, y, "┯", rule)
+                else:
+                    cv.put(cx - 1, row - 1, "┬", rule)
+                if r == len(parts) - 1:
+                    cv.put(cx - 1, y + h - 1, "┷", rule)
+                else:
+                    cv.put(cx - 1, row + 3, "┴", rule)
+            cv.put(cx + 1, row, bet_tile_label(label, cw - 2), bst(ink["dim"], None, True),
+                   cx + cw - 1)
+            cv.put(cx + 1, row + 1, value, bst(tone, None, True), cx + cw - 1)
+            cv.spans(cx + 1, row + 2, bet_pick(sub, cw - 2), cx + cw - 1)
+            cx += cw + 1
+        row += 4
+    return y + h
 
 
 def graded_slip(cv, x, y, w, v, n, league, ink):
@@ -40544,57 +40630,10 @@ def stadium_results(views, numbers, league, width, ctx):
     span = ctx.get("span", "day")
     bet_results_head(cv, 0, views, numbers, ink, span, width)
     y = 1
-    n = numbers
-    frame = bst(ink["frame"], None, True)
-    mine_items, books_items = [], []
-    if n["picks"]:
-        tone = ink["good"] if n["won"] > n["lost"] else (ink["bad"] if n["lost"] > n["won"]
-                                                         else ink["bright"])
-        mine_items.append(("RECORD", n["record"], tone, ""))
-        units = round(n["units"], 2)
-        utone = ink["good"] if units > 0.004 else (ink["bad"] if units < -0.004 else ink["dim"])
-        mine_items.append(("UNITS", f"{units:+.1f}u" if units else "0u", utone, ""))
-        if n["roi"] is not None:
-            mine_items.append(("RETURN", f"{n['roi']:+.0f}", ink["good"] if n["roi"] > 0 else
-                               ink["bad"], "%"))
-    if n["called"]:
-        mine_items.append(("WINNERS", f"{n['right']}/{n['called']}", ink["bright"], ""))
-    if not n["money"] and n["fav"] + n["dog"]:
-        books_items.append(("FAV ATS", f"{n['fav']}-{n['dog']}", ink["on_books"], ""))
-    if n["over"] + n["under"]:
-        books_items.append(("O/U", f"{n['over']}-{n['under']}", ink["on_books"], ""))
-    if n["lines"] or n["upsets"]:
-        books_items.append(("UPSETS", str(len(n["upsets"])), ink["upset"], ""))
-    sections = [(mine_items, f"SPORTST'S {span.upper()}", bst(ink["on_mine"], ink["mine"], True)),
-                (books_items, "THE BOOKS", bst(ink["on_books"], ink["books_plate"], True))]
-    sections = [s for s in sections if s[0]]
-    if sections:
-        need = [sum(max(bet_big_width(v) + (2 if suffix else 0), len(label)) + 3
-                    for label, v, _, suffix in items) + 4 for items, _, _ in sections]
-        if sum(need) + 1 <= width and width >= 60:
-            cv.box(0, y, width, 7, "heavy", ink["frame"])
-            x = 0
-            for k, ((items, title, plate), size) in enumerate(zip(sections, need)):
-                w = size if k < len(sections) - 1 else width - x
-                if k:
-                    cv.put(x, y, "┳", frame)
-                    cv.vline(x, y + 1, 5, "┃", frame)
-                    cv.put(x, y + 6, "┻", frame)
-                stadium_numbers(cv, x + 2, y, w - 3, items, title, plate, ink)
-                x += w
-            y += 7
-        else:
-            for items, title, plate in sections:
-                cv.box(0, y, width, 7, "heavy", ink["frame"])
-                stadium_numbers(cv, 2, y, width - 3, items, title, plate, ink)
-                y += 7
+    # 8.18.1: the owner's pick of five for the bar over the table, the
+    # Broadcast bar (with THE BETS, a ▮ a bet, under it)
+    y = stadium_bar(cv, y, width, numbers, views, ink, ctx)
     groups = bet_groups(views)
-    if groups["picks"]:
-        spans = [(f"the {len(groups['picks'])} bets ", bst(ink["muted"]))]
-        for v in groups["picks"]:
-            spans.append(("■", bst(bet_result_tone(v["result"], ink), None, True)))
-        cv.spans(1, y, spans, width)
-        y += 1
     cols = [dict(key="final", head="FINAL", w=19, group="g", grow=2),
             dict(key="res", head="RESULT", w=14, group="s"),
             dict(key="bet", head=["SPORTST'S", "BET"], w=15, group="s", grow=2),
@@ -40669,58 +40708,171 @@ def stadium_results(views, numbers, league, width, ctx):
     return cv
 
 
-def stadium_numbers(cv, x, y, w, items, title, plate, ink):
-    """One section of the scoreboard: its plate, then each number big under
-    its label."""
-    bet_plate(cv, x, y + 1, title, plate)
-    col = x + 1
-    for label, value, tone, suffix in items:
-        size = max(bet_big_width(value) + (2 if suffix else 0), len(label))
-        if col + size > x + w:
-            break
-        cv.put(col, y + 2, label, bst(ink["dim"], None, True))
-        end = bet_big(cv, col, y + 3, value, bst(tone, None, True))
-        if suffix:
-            cv.put(end + 1, y + 5, suffix, bst(tone, None, True))
-        col += size + 3
+STADIUM_SLAB = 11       # 8.18.1: the Broadcast bar's name slabs (SPORTST'S DAY, THE BOOKS)
+STADIUM_CELL = 13       # a number's least width in the bar, before it gives way
+
+
+def stadium_stats(numbers, ink, record=None, history=14):
+    """8.18.1: the Stadium board's numbers for its Broadcast bar: (sportst's,
+    the books'), each a dict: label, text (the number), tone, then a meter
+    (won, lost and their colours) or sub, words (and short, fewer words) to
+    go under it. The last days' record is optional: the first to go on a
+    narrow screen."""
+    n = numbers
+    muted = bst(ink["muted"])
+    mine, books = [], []
+
+    def split_tone(won, lost):
+        return ink["good"] if won > lost else (ink["bad"] if lost > won else ink["bright"])
+    if n["picks"]:
+        mine.append(dict(label="RECORD", text=n["record"], tone=split_tone(n["won"], n["lost"]),
+                         meter=(n["won"], n["lost"], ink["good"], ink["bad"])))
+        units = n["units"]
+        mine.append(dict(label="UNITS", text=units_text(units),
+                         tone=ink["good"] if units > 0.004 else (ink["bad"] if units < -0.004
+                                                                 else ink["dim"]),
+                         sub=[(f"on {n['staked']:.1f}u staked", muted)],
+                         short=[(f"on {n['staked']:.1f}u", muted)]))
+        if n["roi"] is not None:
+            mine.append(dict(label="RETURN", text=f"{n['roi']:+.0f}%",
+                             tone=ink["good"] if n["roi"] > 0 else ink["bad"],
+                             sub=[("on stakes", muted)]))
+        if n.get("clv") is not None:
+            mine.append(dict(label="VS CLOSE", text=edge_text(n["clv"]),
+                             tone=ink["good"] if n["clv"] > 0 else ink["bad"],
+                             sub=[(f"beat it {n['beat']} of {n['clv_n']}", muted)],
+                             short=[(f"{n['beat']} of {n['clv_n']}", muted)]))
+    elif n["pass"]:
+        mine.append(dict(label="RECORD", text="no bets", tone=ink["dim"],
+                         sub=[("none cleared the bar", muted)], short=[("no edge", muted)]))
+    if n["called"]:
+        right = n["right"]
+        mine.append(dict(label="WINNERS", text=f"{right} of {n['called']}",
+                         tone=split_tone(right, n["called"] - right),
+                         meter=(right, n["called"] - right, ink["good"], ink["bad"])))
+    if record and record.get("games", 0) > n["picks"] + n["pass"] + n["void"]:
+        mine.append(dict(label=f"LAST {history} DAYS",
+                         text=record_text(record["won"], record["lost"], record.get("push", 0)),
+                         tone=ink["accent"],
+                         sub=[(units_text(record["units"]),
+                               bst(ink["good"] if record["units"] > 0 else ink["bad"]))],
+                         optional=True))
+    if not n["money"] and n["fav"] + n["dog"]:
+        books.append(dict(label="FAV ATS", text=record_text(n["fav"], n["dog"], n["ats_push"]),
+                          tone=ink["on_books"],
+                          meter=(n["fav"], n["dog"], ink["books"], ink["dim"])))
+    if n["over"] + n["under"]:
+        books.append(dict(label="O/U", text=record_text(n["over"], n["under"], n["total_push"]),
+                          tone=ink["on_books"],
+                          meter=(n["over"], n["under"], ink["books"], ink["dim"])))
+    if n["lines"] or n["upsets"]:
+        ups = len(n["upsets"])
+        books.append(dict(label="UPSETS", text=f"{ups} of {n['lines']}" if n["lines"] else
+                          str(ups), tone=ink["upset"] if ups else ink["dim"],
+                          sub=[("underdogs won", muted)], short=[("dogs won", muted)]))
+    return mine, books
+
+
+def stadium_bar(cv, y, width, numbers, views, ink, ctx):
+    """8.18.1, the owner's pick of the five drawn: the Stadium board's
+    results open on a TV graphics band. SPORTST'S DAY and THE BOOKS on slabs
+    in their own colours, each number in a cell of a slate band (its label,
+    the number, a meter or a few words under it), the cells underlined in
+    their group's colour; then THE BETS, a ▮ a bet, first to last, in its
+    result's colour. Where the numbers would be narrower than STADIUM_CELL,
+    the last days' record goes, then the books take a band of their own,
+    then a group's cells go on in a second row. Returns the row under it."""
+    mine, books = stadium_stats(numbers, ink, ctx.get("record"), ctx.get("history", 14))
+    words = ("SPORTST'S", "WEEK" if ctx.get("span") == "week" else "DAY")
+    groups = [g for g in ((mine, words, ink["mine"], ink["on_mine"]),
+                          (books, ("THE", "BOOKS"), ink["books"], ink["bg"])) if g[0]]
+    if not groups:
+        return y
+    slab = STADIUM_SLAB
+
+    def few(gs):
+        gs = [([i for i in g[0] if not i.get("optional")],) + g[1:] for g in gs]
+        return [g for g in gs if g[0]]
+
+    def cell(gs):                       # each number's width, the groups side by side
+        return (width - (slab + 1) * len(gs) + 1) // max(1, sum(len(g[0]) for g in gs))
+    if cell(groups) < STADIUM_CELL and cell(few(groups)) >= STADIUM_CELL:
+        groups = few(groups)
+    if cell(groups) >= STADIUM_CELL:
+        # one band: every cell the same width, the spare cells to the first
+        c, spare = divmod(width - (slab + 1) * len(groups) + 1, sum(len(g[0]) for g in groups))
+        x, k = 0, 0
+        for items, name, color, on in groups:
+            widths = [c + (1 if k + i < spare else 0) for i in range(len(items))]
+            k += len(items)
+            stadium_group(cv, x, y, [items], [widths], name, color, on, ink)
+            x += slab + sum(widths) + 1
+        y += 5
+    else:
+        if any((width - slab) // len(g[0]) < STADIUM_CELL for g in groups):
+            groups = few(groups)
+        for items, name, color, on in groups:
+            # a band a group, in as many rows as its cells need
+            per = max(1, min(len(items), (width - slab) // STADIUM_CELL))
+            rows = -(-len(items) // per)
+            per = -(-len(items) // rows)
+            parts = [items[i:i + per] for i in range(0, len(items), per)]
+            grid = []
+            for part in parts:
+                c, spare = divmod(width - slab, len(part))
+                grid.append([c + (1 if i < spare else 0) for i in range(len(part))])
+            y = stadium_group(cv, 0, y, parts, grid, name, color, on, ink) + 1
+    picks = sorted((v for v in views if v["group"] == "picks"),
+                   key=lambda v: v.get("when") or 0)
+    if picks:
+        spans = [(" THE BETS ", bst(ink["bright"], _bet_mix(ink["bg"], ink["dim"], 0.22), True)),
+                 (f" {len(picks)}, first to last ", bst(ink["muted"]))]
+        spans += [("▮", bst(bet_result_tone(v["result"], ink))) for v in picks]
+        cv.spans(0, y, spans, width)
+        y += 1
+    return y
+
+
+def stadium_group(cv, x, y, parts, grid, name, color, on, ink):
+    """One group of the Broadcast bar: its slab (`name`, two words, on its
+    colour) and its numbers in rows of cells (`parts`, each cell as wide as
+    `grid` says) on the slate band, underlined in its colour. Returns the
+    row under the line."""
+    slab = STADIUM_SLAB
+    band = _bet_mix(ink["bg"], ink["dim"], 0.11)
+    line = bst(_bet_mix(ink["bg"], ink["dim"], 0.26), band)
+    height = 3 * len(parts)
+    # the blanks in the colours of the words on them, so no colour pair goes
+    # on a blank alone (the pairs are few: the CRT rail and a slate need most)
+    for k in range(height):
+        cv.put(x, y + k, " " * slab, bst(on, color))
+    for k, word in enumerate(name):
+        cv.put(x + 1, y + k, word, bst(on, color, True), x + slab)
+    cv.put(x, y + height, "▀" * slab, bst(_bet_mix(color, "#000000", 0.45)))
+    for r, (items, widths) in enumerate(zip(parts, grid)):
+        cx, cy = x + slab, y + 3 * r
+        for k, (item, w) in enumerate(zip(items, widths)):
+            for row in range(3):
+                cv.put(cx, cy + row, " " * w, bst(ink["dim"], band))
+            if k:
+                cv.vline(cx, cy, 3, "▏", line)
+            cv.put(cx + 2, cy, bet_tile_label(item["label"], w - 3), bst(ink["dim"], band, True),
+                   cx + w)
+            cv.put(cx + 2, cy + 1, item["text"], bst(item["tone"], band, True), cx + w)
+            if item.get("meter"):
+                won, lost, on_col, off_col = item["meter"]
+                under = [(text, style or bst(ink["dim"])) for text, style in
+                         bet_meter(won, lost, w - 4, ink, on_col, off_col, "▬")]
+            else:
+                under = bet_pick(BetAlts([item.get("sub") or [], item.get("short") or [], []]),
+                                 w - 3)
+            cv.spans(cx + 2, cy + 2, under, cx + w - 1)
+            cx += w
+    cv.put(x + slab, y + height, "▀" * sum(grid[0]), bst(color))
+    return y + height + 1
 
 
 # -- 5. the Report's results ----------------------------------------------------------------
-
-def report_summary(numbers, views, span):
-    """The day in plain words, three sentences at most."""
-    n = numbers
-    out = []
-    if n["picks"]:
-        text = (f"sportst made {n['picks']} bet{'s' if n['picks'] != 1 else ''}: won "
-                f"{n['won']}, lost {n['lost']}" + (f", pushed {n['push']}" if n["push"] else "") +
-                f", {units_text(n['units'])} on {n['staked']:.1f}u staked")
-        if n["roi"] is not None:
-            text += f" ({n['roi']:+.0f}%)"
-        text += "."
-    elif n["pass"]:
-        text = "sportst read the games and made no bet: none cleared its value bar."
-    else:
-        text = "sportst read none of these games before they started."
-    if n["called"]:
-        text += f" It called {n['right']} of {n['called']} winners."
-    out.append(text)
-    parts = []
-    if not n["money"] and n["fav"] + n["dog"]:
-        parts.append(f"the favourites covered {n['fav']} of {n['fav'] + n['dog'] + n['ats_push']}")
-    if n["over"] + n["under"]:
-        parts.append(f"{n['over']} game{'s' if n['over'] != 1 else ''} went over, "
-                     f"{n['under']} under")
-    if n["lines"]:
-        ups = len(n["upsets"])
-        parts.append(f"{ups} underdog{'s' if ups != 1 else ''} won outright")
-    if parts:
-        out.append("The lines: " + "; ".join(parts) + ".")
-    if n["unread"]:
-        out.append(f"{n['unread']} game{'s' if n['unread'] != 1 else ''} finished before "
-                   f"sportst read {'them' if n['unread'] != 1 else 'it'}: the lines only.")
-    return out
-
 
 def report_results(views, numbers, league, width, ctx):
     ink = ctx["ink"]
@@ -40728,14 +40880,8 @@ def report_results(views, numbers, league, width, ctx):
     span = ctx.get("span", "day")
     plates = report_plates(ink)
     bet_results_head(cv, 0, views, numbers, ink, span, width)
-    y = 1
-    summary = report_summary(numbers, views, span)
-    yy = y + 1
-    for text in summary:
-        yy = bet_flow(cv, 2, yy, [(text, bst(ink["text"]))], width - 2)
-    cv.box(0, y, width, yy - y + 1, "light", ink["rule"],
-           [("SUMMARY", bst(ink["title"], None, True))])
-    y = yy + 1
+    # 8.18.1: the Ledger's summary bar, in the Report's gold and steel
+    y = bet_summary_cards(cv, 1, width, numbers, ink, ctx)
     groups = bet_groups(views)
     band = ink["band"]
     number = 0                          # the sections a day has, numbered in order
@@ -43246,9 +43392,18 @@ def info_betting(league):
                     "stakes it advised (1u = 1% of a bankroll), the return on those "
                     "stakes, the winners it called and its record over the line history "
                     "kept (Settings, Betting, Keep line history); under a split, a meter "
-                    "of it in the meter look chosen"),
+                    "of it in the meter look chosen. SPORTST'S DAY on the Bet slips' "
+                    "ticket and the Stadium board's slab (8.18.1)"),
         ("THE DAY'S LINES", "how the books' numbers did: favourites against the spread, "
-                            "overs and unders, the upsets"),
+                            "overs and unders, the upsets. THE BOOKS on the Bet slips' "
+                            "ticket and the Stadium board's slab"),
+        ("the top", "(8.18.1) the Ledger and the Report open on a summary bar, a card of "
+                    "tiles for each side by side where they fit; the Bet slips on two "
+                    "tickets as wide as the slips under them, a number to a column (one "
+                    "above the other on a narrower screen); the Stadium board on a "
+                    "broadcast band, the names on slabs in their colours and a number to a "
+                    "cell, and under it THE BETS: a ▮ a bet, first to last, in its "
+                    "result's colour"),
         ("SPORTST'S BETS", "the games it advised a bet on, highest edge rating first: "
                            "the result, the units won or lost, its bet, how the bet "
                            "settled, the final and SPORTST'S WINNER"),
@@ -44473,6 +44628,25 @@ PLAIN_ATTRS = {
 }
 
 
+PALETTE_TRIES = 2       # 8.18.1: a screen whose first frame overflowed is tried again
+
+
+def palette_again(same, fits, tries, since):
+    """Whether a screen whose colour pairs have run out gets them all back
+    (App.draw): a new screen always; the same one every two seconds while
+    what it shows at once fits in them; and since 8.18.1, where its first
+    frame did not fit, up to PALETTE_TRIES more times three seconds apart -
+    a screen coming in can need more pairs than once it has settled (the
+    Betting results right after the day changed, with CRT mode on: about
+    158 against 115 to 126) - before it settles for the nearest colours.
+    `fits` is None until that frame is drawn."""
+    if not same:
+        return True
+    if fits:
+        return since > 2.0
+    return fits is False and tries < PALETTE_TRIES and since > 3.0
+
+
 class Palette:
     """Resolves a style token to a curses attribute.
 
@@ -44694,17 +44868,27 @@ class Palette:
                 return attr | extra
             except (curses.error, ValueError):
                 pass
-        pool = self._by_bg.get(bg)
-        if not pool and self._by_bg and bg_rgb is not None:
-            # 8.13.0: no pair on this background yet: the nearest one that has
-            def back(index):
-                return self.rgb_of(index) or self.bg_rgb or (0, 0, 0)
-            pool = self._by_bg[min(self._by_bg,
-                                   key=lambda index: color_distance(bg_rgb, back(index)))]
-        pool = pool or self._by_bg.get(-1) or []
-        if pool and fg_rgb:
-            nearest = min(pool, key=lambda item: color_distance(fg_rgb, item[0]))
-            return nearest[1] | extra
+        # 8.18.1: the pair nearest in both colours, the background's distance
+        # counted eight times (a band or a bar keeps its colour): text keeps
+        # its own colour on the page beside a faint paper it has no pair on,
+        # rather than the colour of whatever one pair sat on the nearest
+        # background (a CRT trail's, which made the Bet slips' text vanish)
+        want = fg_rgb or (230, 227, 220)
+        target = bg_rgb or (0, 0, 0)
+        if self.crt:
+            target = crt_tint(target, self.crt, "back")
+        best, best_distance = None, None
+        for index, pool in self._by_bg.items():
+            behind = self.rgb_of(index) or self.bg_rgb or (0, 0, 0)
+            base = 0 if index == bg else 8 * color_distance(target, behind)
+            if best_distance is not None and base >= best_distance:
+                continue
+            for colour, attr in pool:
+                distance = base + color_distance(want, colour)
+                if best_distance is None or distance < best_distance:
+                    best, best_distance = attr, distance
+        if best is not None:
+            return best | extra
         return self.attrs.get("normal", curses.A_NORMAL) | extra
 
     def _attr(self, fg_hex, bg_hex, extra=0):
@@ -45214,7 +45398,10 @@ HELP_TEXT = [
           "each graded on sportst's read before its start as a sportsbook settles it, "
           "won or lost, the units and how it settled (8.12.0, 8.12.3), and its price "
           "against the closing line (8.16.0); with no game "
-          "left to start they show on their own. sportst reads every game still to "
+          "left to start they show on their own. Each style opens them on the day's "
+          "numbers its own way (8.18.1: the Ledger's summary bar in the Report too, two "
+          "tickets on the Bet slips, a broadcast band on the Stadium board). sportst "
+          "reads every game still to "
           "start in each league in season while it runs, Betting open or not (8.12.1; "
           "Settings, Betting, Read every game), and sportst --read does it with the "
           "app closed, for a cron job (8.18.0)"),
@@ -77585,6 +77772,7 @@ class App:
         self._palette_for = None        # 8.13.0: the screen the colours were last given back for
         self._palette_at = 0.0          # and when
         self._palette_fits = True       # whether that screen fitted in them
+        self._palette_tries = 0         # 8.18.1: and how often it was tried again
         self.bet_view = "games"         # 8.13.0: v - the games to come, or the results
         self.bet_scroll = dict(BET_SCROLL)      # the styles' places (list, detail ...)
         self._bet_showing = "games"     # what the Betting tab drew last
@@ -80597,11 +80785,18 @@ class App:
         # more than there are settles for the nearest colours instead
         palette = self.palette
         if palette.spent():
+            # 8.18.1: another day, or the Betting tab's results for its games,
+            # is a new screen too, so the results' summary bars get their
+            # colours exact rather than the games' leftovers
             screen = (self.tab_name, self.league, bool(self.center), bool(self.popup),
-                      self.config.get("betting_style"))
-            if screen != self._palette_for or (self._palette_fits and
-                                               time.monotonic() - self._palette_at > 2.0):
-                self._palette_for, self._palette_at = screen, time.monotonic()
+                      self.config.get("betting_style"), self.day, self.bet_view)
+            same, now = screen == self._palette_for, time.monotonic()
+            if palette_again(same, self._palette_fits, self._palette_tries,
+                             now - self._palette_at):
+                # 8.18.1: counting the tries of a screen that did not fit
+                self._palette_tries = self._palette_tries + 1 \
+                    if same and self._palette_fits is False else 0
+                self._palette_for, self._palette_at = screen, now
                 palette.recycle()
                 self.crt.bind(palette)
                 self._palette_fits = None       # known once this frame is drawn
