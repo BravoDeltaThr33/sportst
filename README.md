@@ -53,7 +53,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Team stats | Playoffs and championship odds | Betting |
 | --- | --- | --- |
-| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: the books' lines beside sportst's read, every sportsbook and sportst's bets](screenshots/12-betting.png) |
+| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: seven games on the slate, then every sportsbook, sportst's bets, its read and the match-up, with an upset alert on The Wire](screenshots/12-betting.png) |
 
 | Ask Kim ($) | Olympics: Event Center | Calendar (C) |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.14.0
+sportst --version               # sportst 8.14.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.14.0
+py sportst --version            # sportst 8.14.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.13.0 to 8.14.0)
+### Upgrading from an earlier version (for example 8.14.0 to 8.14.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.14.0
+sportst --version               # sportst 8.14.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.14.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.14.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -632,7 +632,7 @@ In the Clubhouse layout the day's scores are on the rail under AROUND THE LEAGUE
 
 ### The live wire (every league)
 
-While the league on screen has a game on, and for five minutes after, the wire takes the rail's lower part under THE WIRE, an item to a few lines, newest first. In the Classic layout, or with the rail folded, it is a crawl right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time:
+While the league on screen has a game on, and for five minutes after, the wire takes the rail's lower part under THE WIRE, newest first, each item a card: its tag (▲ UPSET ALERT, BIG NIGHT, GOAL, FINAL ...) on a square bar as wide as the rail in the tag's own colour, the story under it, then the score with the clock at the right; a game being played starts at its score, and the night's finals and the games still to come are a game to a row. In the Classic layout, or with the rail folded, it is a crawl right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time:
 
 ```
  NHL LIVE   GOAL  COL  N. MacKinnon (12), power-play goal, from C. Makar  puts them ahead   COL 2  CBJ 1  12:34 2nd  ◆
@@ -723,11 +723,13 @@ Tab 9 shows every game of the day (or the football week) not yet started, the bo
 
 | Style | |
 | --- | --- |
-| Ledger (the default) | one ruled table with column lines: the books' columns and sportst's under their own bands, sportst's tinted; the detail in square cards under it |
-| Face-off | the books on the left, the game in the middle, sportst on the right; under it sportst's bet in a heavy frame, its read, then the books' side |
+| Ledger (the default) | one ruled table with column lines: the books' columns and sportst's under their own bands, sportst's tinted; the game picked in square cards under it |
+| Face-off | the books on the left, the game in the middle, sportst on the right; under it the books' side beside sportst's (its bet in a heavy frame, its read), then the match-up |
 | Bet slips | each of sportst's bets on a slip card, four across where they fit, then every game on a ruled board |
 | Stadium board | the picked game on a scoreboard (MARKET, the game, SPORTST'S CALL) with big numbers and ■ lamps for the edge rating, over every game in a heavy frame |
 | Report | numbered sections in plain words: 1 sportst's bets, 2 sportst's winners, 3 the books' lines, 4 the game picked |
+
+**The slate in the Ledger and the Face-off.** THE SLATE shows seven games at a time (fewer on a short screen); j / k, the page keys or the wheel go on to the rest, and its bottom edge says which show (games 8-14 of 31) and how many have already started. The game picked's cards fill the room under it side by side, laid out whichever way takes the fewest rows, so on a big screen they fit without scrolling. Space, or a click on the ▼ at the slate's top right, rolls the slate up into one line (THE SLATE, the game picked and its place in the list) and gives its room to the cards; j / k still go from game to game, and space or a click on the line's ▲ rolls it back down.
 
 In every style sportst's numbers (its winner, its bet, the edge rating, the stake) are in sportst's colour, gold (the Ledger uses the colour scheme's accent), under SPORTST labels, and the books' are in steel blue under THE BOOKS, so it is always plain which numbers are sportst's picks.
 
@@ -1343,6 +1345,7 @@ In the highlights card:
 | --- | --- |
 | `j` `k` / `J` `K` | pick a game / scroll its detail; on the day's results, scroll them |
 | `Y` | the Betting style, for every sport and league: Ledger, Face-off, Bet slips, Stadium board or Report |
+| space | the Ledger and the Face-off: roll THE SLATE up into one line, so the game's cards have the screen, and back down (a click on its ▼ or ▲ too) |
 | `V` | the day's (or week's) results, graded on sportst's reads; again, the games to come |
 | `B` | lines from: top-3 average, best price, one book |
 | `s` | best bets first (ranked) or start-time order |

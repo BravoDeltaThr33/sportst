@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.14.0"
+VERSION = "8.14.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -34862,7 +34862,7 @@ def bet_pick(spans, room):
 def bet_table(cv, x, y, cols, rows, sep="│", group_sep=None, cross="┼",
               group_cross=None, rule="─", groups=None, head=True, head_style=None,
               head_paper=None, rule_style=None, sel=None, sel_paper=None, band=None,
-              row_paper=None, row_rules=None, zone=None, mark=None):
+              row_paper=None, row_rules=None, zone=None, mark=None, head_rule=True):
     """A table with column lines: each column a space and then its width, a
     line between columns (`group_sep` between two groups). cols: dicts with
     key, head (text or a list of lines), w, align, group, paper. groups:
@@ -34923,11 +34923,13 @@ def bet_table(cv, x, y, cols, rows, sep="│", group_sep=None, cross="┼",
                                                  col.get("align", "l")))
             seps(yy, sep, group_sep or sep)
             yy += 1
-        rs = rule_style or sep_st
-        cv.put(xs[0], yy, rule * (end - xs[0]), rs)
-        for i in range(len(cols) - 1):
-            cv.put(xs[i] + 1 + cols[i]["w"], yy, between(i, cross, group_cross or cross), rs)
-        yy += 1
+        if head_rule:       # 8.14.1: none under the heads where a card is short of room
+            rs = rule_style or sep_st
+            cv.put(xs[0], yy, rule * (end - xs[0]), rs)
+            for i in range(len(cols) - 1):
+                cv.put(xs[i] + 1 + cols[i]["w"], yy, between(i, cross, group_cross or cross),
+                       rs)
+            yy += 1
     for r, row in enumerate(rows):
         if row == "rule":
             cv.put(xs[0], yy, rule * (end - xs[0]), sep_st)
@@ -35444,6 +35446,155 @@ def bet_detail_window(cv, y, height, detail_cv, scroll, ink):
                bst(ink["muted"]))
 
 
+# 8.14.1: the Ledger's and the Face-off's slate shows SLATE_ROWS games at a
+# time - j / k (or the wheel) scroll on to the rest - and rolls up out of the
+# way (space, or a click on the ▼ at its top right) so the game's cards have
+# the screen; bet_pack lays the cards out to fit the room under it
+SLATE_ROWS = 7
+SLATE_STYLES = ("ledger", "faceoff")
+BET_WIDE_MATCHUP = 90       # the match-up's two blocks side by side from this wide
+
+
+def bet_slate_height(count, head_rows, room):
+    """The slate card's rows: its heads and up to SLATE_ROWS games, kept
+    short enough on a small screen that the game's cards keep their share."""
+    want = head_rows + 2 + max(1, min(count, SLATE_ROWS))
+    share = int(room * bet_detail_share(room))
+    return max(1, min(want, max(min(room, 8), room - share)))
+
+
+def bet_roll_spans(ink, rolled):
+    """The slate's button: ▼ rolls it up (on the slate's top edge), ▲ rolls
+    it back down (on the line it rolls up into); space does the same."""
+    return [(" ▲ " if rolled else " ▼ ", bst(ink["on_mine"], ink["mine"], True)),
+            ("  space", bst(ink["bright"], None, True)),
+            (" roll down" if rolled else " roll up", bst(ink["muted"]))]
+
+
+def bet_slate_card(cv, y, height, table_cv, head_rows, places, count, sel, scroll, ink,
+                   kind, color, title, ctx):
+    """8.14.1: the Ledger's and the Face-off's slate - bet_list_card with its
+    ▼ button on the top edge's right end (a click rolls the slate up, as
+    space does), and on its bottom edge how many games have started (left)
+    and which of how many show (right)."""
+    roll = bet_roll_spans(ink, False)
+    bet_list_card(cv, y, height, table_cv, head_rows, places, count, sel, scroll, ink,
+                  kind, color, title, right=roll)
+    size = bet_width(roll) + 2
+    start = max(2, cv.width - 2 - size)
+    cv.zone("roll", y, start, start + size, None)
+    bottom = y + height - 1
+    view = max(1, height - 2 - head_rows)
+    end = cv.width - 2
+    if count > view:
+        offset = scroll.get("list", 0)
+        where = f" games {offset + 1}-{min(count, offset + view)} of {count} "
+        end = max(2, cv.width - 2 - len(where))
+        cv.put(end, bottom, where, bst(ink["dim"]))
+    started = ctx.get("started")
+    if started and end - 4 > 2:
+        text = f" {started} "
+        if len(text) > end - 3:
+            text = f" {started.split(' · ')[0]} "
+        cv.put(2, bottom, text, bst(ink["muted"]), end - 1)
+
+
+def bet_slate_bar(cv, y, views, sel, league, ink):
+    """8.14.1: the slate rolled up into one line on a plate: the game picked
+    and its place in the slate (j / k still go from game to game), and at
+    the right end the ▲ that rolls it back down (a click anywhere on the
+    line, or space)."""
+    v = views[sel]
+    cv.fill(0, y, cv.width, 1, ink["plate"])
+    roll = bet_roll_spans(ink, True)
+    size = bet_width(roll) + 2
+    start = max(2, cv.width - 2 - size)
+    cv.spans(start + 1, y, roll)
+    x = cv.spans(1, y, [("THE SLATE", bst(ink["title"], None, True)),
+                        (f"  rolled up   game {sel + 1} of {len(views)}   ",
+                         bst(ink["dim"]))] + bet_matchup(v["event"], league, ink) +
+                 [(f" · {v['time']}", bst(ink["dim"]))], start - 1)
+    hint = "   j / k another game"
+    if x + len(hint) < start - 1:
+        cv.put(x, y, hint, bst(ink["muted"]))
+    cv.zone("roll", y, 0, cv.width, None)
+
+
+class BetCard:
+    """8.14.1: one of a game's cards for bet_pack: draw(cv, x, y, w, fill_to)
+    draws it and gives back the row after it (fill_to: its box drawn down to
+    the row before that); its height at a width measured once, on a scratch
+    canvas or by `measure`."""
+
+    def __init__(self, draw, ink, measure=None):
+        self.draw, self.ink, self.measure, self.sizes = draw, ink, measure, {}
+
+    def height(self, width):
+        if width not in self.sizes:
+            self.sizes[width] = self.measure(width) if self.measure else \
+                self.draw(BetCanvas(width, 0, self.ink, grows=True), 0, 0, width)
+        return self.sizes[width]
+
+
+def bet_plan(plan, cards):
+    """A plan - bands one under another, each a list of (x, width, [card
+    names]) columns side by side - without the cards that have nothing to
+    show, and its height: each band as tall as its tallest column."""
+    bands, total = [], 0
+    for band in plan:
+        columns = [(x, w, [n for n in names if cards[n].height(w) > 0]) for x, w, names in band]
+        columns = [column for column in columns if column[2]]
+        if not columns:
+            continue
+        tall = max(sum(cards[n].height(w) for n in names) for _, w, names in columns)
+        bands.append((columns, tall))
+        total += tall
+    return bands, total
+
+
+def bet_plan_blank(bands, cards):
+    """The blank rows a plan's bands leave: under each column shorter than
+    its band (its last card's box drawn on down to the band's bottom)."""
+    return sum(tall - sum(cards[n].height(w) for n in names)
+               for columns, tall in bands for _, w, names in columns)
+
+
+def bet_pack(cv, plans, cards, y=0):
+    """8.14.1: a game's cards laid out in the plan that takes the fewest rows
+    (of those, the one leaving the fewest blank rows, then the first): band
+    under band, a band's columns side by side, the last card of each column
+    drawn down to the band's bottom so they all end on one row. Gives back
+    the row after them."""
+    laid = [bet_plan(plan, cards) for plan in plans]
+    bands, _ = min(laid, key=lambda b: (b[1], bet_plan_blank(b[0], cards)))
+    for columns, tall in bands:
+        for x, w, names in columns:
+            yy = y
+            for index, name in enumerate(names):
+                yy = cards[name].draw(cv, x, yy, w, y + tall if index == len(names) - 1
+                                      else None)
+        y += tall
+    return y
+
+
+def bet_pack_fit(cv, plans, make_cards, room):
+    """bet_pack, with the cards made by make_cards(tight); where they are
+    taller than the room they have on screen even laid out at their best,
+    again without their spacing rows (tight) if that is shorter."""
+    cards = make_cards(False)
+    best = min(bet_plan(plan, cards)[1] for plan in plans)
+    if room is not None and best > room:
+        tight = make_cards(True)
+        if min(bet_plan(plan, tight)[1] for plan in plans) < best:
+            cards = tight
+    return bet_pack(cv, plans, cards)
+
+
+def bet_lines_width(lines):
+    return max([sum(len(text) for text, _ in line) for line in lines] + [0])
+
+
+
 def bet_books_rows(row, league, ink, color=None, plain_names=False):
     """Every book's line on the game picked, as table rows: the books
     averaged bright, the consensus and the opener dim, the best moneyline
@@ -35747,29 +35898,54 @@ def bet_lines_block(cv, x, y, w, lines, ink):
     return y
 
 
-def bet_extras_card(cv, x, y, w, ctx, ink, kind="light", color=None, title_style=None):
+def bet_extras_card(cv, x, y, w, ctx, ink, kind="light", color=None, title_style=None,
+                    fill_to=None, tight=False):
     """The game picked's extra blocks - the tale of the tape, the odds of
-    each score or margin - in one card; returns the next row (y when none)."""
-    blocks = [b for b in (ctx.get("tape"), ctx.get("odds")) if b]
-    if not blocks:
+    each score or margin - in one card; returns the next row (y when none).
+    8.14.1: the two side by side where the card is BET_WIDE_MATCHUP wide or
+    more, the odds drawn for the room they have (ctx's odds_at); its box
+    down to `fill_to`; tight: no blank row between the two."""
+    tape, odds = ctx.get("tape") or [], ctx.get("odds") or []
+    if not tape and not odds:
         return y
+    inner = w - 4
+    odds_at = ctx.get("odds_at")
     yy = y + 1
-    for index, block in enumerate(blocks):
-        if index:
-            yy += 1
-        yy = bet_lines_block(cv, x + 2, yy, w - 4, block, ink)
-    cv.box(x, y, w, yy - y + 1, kind, color,
+    if tape and odds and w >= BET_WIDE_MATCHUP:
+        tape_w = bet_lines_width(tape)
+        odds_w = max(30, min(90, inner - tape_w - 3))
+        odds = odds_at(odds_w) if odds_at else odds
+        end = bet_lines_block(cv, x + 2, yy, tape_w, tape, ink)
+        cv.vline(x + 3 + tape_w, yy, max(len(tape), len(odds)), "┊")
+        yy = max(end, bet_lines_block(cv, x + 5 + tape_w, yy, odds_w, odds, ink))
+    else:
+        if odds and odds_at:
+            odds = odds_at(min(76, inner))
+        for index, block in enumerate([b for b in (tape, odds) if b]):
+            if index and not tight:
+                yy += 1
+            yy = bet_lines_block(cv, x + 2, yy, inner, block, ink)
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, kind, color,
            [("THE MATCH-UP", title_style or bst(ink["title"], None, True)),
             ("  the tale of the tape and sportst's odds", bst(ink["muted"]))])
-    return yy + 1
+    return bottom + 1
 
 
-def bet_fine_print(cv, x, y, w, ctx, ink):
-    """The notes under the detail: started games, the keys, the fine print."""
-    for text in ctx.get("notes") or []:
-        for part in bet_wrap(text, w):
-            cv.put(x, y, part, bst(ink["muted"]))
-            y += 1
+def bet_fine_print(cv, x, y, w, ctx, ink, room=None, extra=(), skip=None):
+    """The notes under the detail: started games, the keys, the fine print.
+    8.14.1: `extra` notes first, `skip` left out (the started games, which
+    the slate's edge shows); with `room` (the rows the detail has on
+    screen), left out where the cards fit it and the notes would not - the
+    i pop-up has them all."""
+    parts = []
+    for text in list(extra) + [n for n in ctx.get("notes") or [] if n != skip]:
+        parts.extend(bet_wrap(text, w))
+    if room is not None and y <= room < y + len(parts):
+        return y
+    for part in parts:
+        cv.put(x, y, part, bst(ink["muted"]))
+        y += 1
     return y
 
 
@@ -35833,69 +36009,83 @@ def ledger_games(views, league, width, height, sel, scroll, ctx):
     ink = ctx["ink"]
     cv = BetCanvas(width, height, ink)
     bet_caption(cv, 0, ctx, ink)
-    card = ink["card"]
-    groups = {"g": ("", None),
-              "b": ("THE BOOKS", bst(ink["books"], ink["books_band"], True)),
-              "s": ("SPORTST", bst(ink["mine"], ink["mine_band"], True))}
-    cols = bet_fill(ledger_columns(league, ink, league in DRAW_LEAGUES, bet_clock_width(views)),
-                    width - 2, into="bet")
-    rows = []
-    for index, v in enumerate(views):
-        cells = bet_game_cells(v, league, ink)
-        cells["_value"] = index
-        rows.append(cells)
-    table_cv = BetCanvas(width, 0, ink, grows=True)
-    _, _, places = bet_table(table_cv, 1, 0, cols, rows, group_sep="║", group_cross="╫",
-                             groups=groups, sel=sel, sel_paper=ink["sel"], zone="game",
-                             mark="▌")
-    head_rows = places.get(0, table_cv.height)
-    detail = ledger_detail(views[sel] if views else None, league, width, ctx, ink)
     room = height - 1
-    want = len(views) + head_rows + 2
-    share = int(room * bet_detail_share(room))
-    list_h = clamp(want, min(room, 8), max(min(room, 8), room - min(detail.height, share)))
-    title = [("THE SLATE", bst(ink["title"], None, True)),
-             ("  every game, the books' lines beside sportst's read", bst(ink["muted"]))]
-    bet_list_card(cv, 1, list_h, table_cv, head_rows, places, len(rows), sel, scroll, ink,
-                  "light", card, title)
-    bet_detail_window(cv, 1 + list_h, height - 1 - list_h, detail, scroll, ink)
+    if ctx.get("rolled") and views:
+        # 8.14.1: the slate rolled up into a line, the cards under it
+        bet_slate_bar(cv, 1, views, sel, league, ink)
+        top = 2
+    else:
+        card = ink["card"]
+        groups = {"g": ("", None),
+                  "b": ("THE BOOKS", bst(ink["books"], ink["books_band"], True)),
+                  "s": ("SPORTST", bst(ink["mine"], ink["mine_band"], True))}
+        cols = bet_fill(ledger_columns(league, ink, league in DRAW_LEAGUES,
+                                       bet_clock_width(views)), width - 2, into="bet")
+        rows = []
+        for index, v in enumerate(views):
+            cells = bet_game_cells(v, league, ink)
+            cells["_value"] = index
+            rows.append(cells)
+        table_cv = BetCanvas(width, 0, ink, grows=True)
+        _, _, places = bet_table(table_cv, 1, 0, cols, rows, group_sep="║", group_cross="╫",
+                                 groups=groups, sel=sel, sel_paper=ink["sel"], zone="game",
+                                 mark="▌")
+        head_rows = places.get(0, table_cv.height)
+        list_h = bet_slate_height(len(rows), head_rows, room)
+        title = [("THE SLATE", bst(ink["title"], None, True)),
+                 ("  every game, the books' lines beside sportst's read", bst(ink["muted"]))]
+        bet_slate_card(cv, 1, list_h, table_cv, head_rows, places, len(rows), sel, scroll,
+                       ink, "light", card, title, ctx)
+        top = 1 + list_h
+    detail = ledger_detail(views[sel] if views else None, league, width, ctx, ink,
+                           height - top)
+    bet_detail_window(cv, top, height - top, detail, scroll, ink)
     return cv
 
 
-def ledger_detail(v, league, width, ctx, ink):
+def ledger_detail(v, league, width, ctx, ink, room=None):
     """The Ledger's cards for the game picked: THE BOOKS (every book, Kalshi,
-    the public, the tale of the tape), SPORTST'S READ (what its number is
-    built from, the signals) and SPORTST'S BETS - side by side where they
-    fit, one under the other where not."""
+    the public), SPORTST'S BETS, SPORTST'S READ (what its number is built
+    from, the signals) and THE MATCH-UP (the tale of the tape, sportst's
+    odds). 8.14.1: side by side in whichever of a few arrangements takes
+    the fewest rows (bet_pack), so they fit the `room` under the slate; one
+    under the other on a narrow screen; the fine print under them where it
+    fits too."""
     cv = BetCanvas(width, 0, ink, grows=True)
     if v is None:
         return cv
     event = v["event"]
     head = bet_matchup(event, league, ink) + [(f" · {v['time']}", bst(ink["dim"]))]
+
+    def cards(tight):
+        return {
+            "books": BetCard(lambda c, x, y, w, f=None: ledger_books_card(
+                c, x, y, w, v, league, ink, head, ctx, f, tight), ink),
+            "bets": BetCard(lambda c, x, y, w, f=None: ledger_bets_card(
+                c, x, y, w, v, league, ink, ctx, f), ink),
+            "read": BetCard(lambda c, x, y, w, f=None: ledger_read_card(
+                c, x, y, w, v, league, ink, f, tight), ink),
+            "match": BetCard(lambda c, x, y, w, f=None: bet_extras_card(
+                c, x, y, w, ctx, ink, color=ink["card"], fill_to=f, tight=tight), ink)}
     if width >= 118:
         left_w = max(61, int(width * 0.42))
-        right_x, right_w = left_w + 1, width - left_w - 1
-        left_end = ledger_books_card(cv, 0, 0, left_w, v, league, ink, head, ctx)
-        right_end = ledger_bets_card(cv, right_x, 0, right_w, v, league, ink, ctx)
-        right_end = ledger_read_card(cv, right_x, right_end, right_w, v, league, ink)
-        # the match-up under the shorter column
-        if left_end <= right_end:
-            left_end = bet_extras_card(cv, 0, left_end, left_w, ctx, ink, color=ink["card"])
-        else:
-            right_end = bet_extras_card(cv, right_x, right_end, right_w, ctx, ink,
-                                        color=ink["card"])
-        end = max(left_end, right_end)
+        rx, rw = left_w + 1, width - left_w - 1
+        plans = [[[(0, left_w, ["books", "match"]), (rx, rw, ["bets", "read"])]],
+                 [[(0, left_w, ["books", "read"]), (rx, rw, ["bets", "match"])]],
+                 [[(0, left_w, ["books"]), (rx, rw, ["bets", "read"])],
+                  [(0, width, ["match"])]],
+                 [[(0, left_w, ["books"]), (rx, rw, ["bets", "read", "match"])]]]
     else:
         # one under the other, sportst's bets first
-        end = ledger_bets_card(cv, 0, 0, width, v, league, ink, ctx)
-        end = ledger_read_card(cv, 0, end, width, v, league, ink)
-        end = ledger_books_card(cv, 0, end, width, v, league, ink, head, ctx)
-        end = bet_extras_card(cv, 0, end, width, ctx, ink, color=ink["card"])
-    bet_fine_print(cv, 1, end, width - 2, ctx, ink)
+        plans = [[[(0, width, ["bets", "read", "books", "match"])]]]
+    end = bet_pack_fit(cv, plans, cards, room)
+    bet_fine_print(cv, 1, end, width - 2, ctx, ink, room,
+                   ["EDGE RATING  " + bet_rating_note(ctx.get("min_edge", 3.0))],
+                   None if ctx.get("rolled") else ctx.get("started"))
     return cv
 
 
-def ledger_books_card(cv, x, y, w, v, league, ink, head, ctx):
+def ledger_books_card(cv, x, y, w, v, league, ink, head, ctx, fill_to=None, tight=False):
     row = v["row"]
     rows, draw = bet_books_rows(row, league, ink)
     yy = y + 1
@@ -35906,14 +36096,14 @@ def ledger_books_card(cv, x, y, w, v, league, ink, head, ctx):
                          dict(key="ml", head="MONEYLINE",
                              w=bet_col_width(rows, "ml", 16 if draw else 11, 18), align="r",
                               grow=4)], w - 2)
-        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows)
+        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows, head_rule=not tight)
     else:
         cv.put(x + 2, yy, "No sportsbook has posted a line for this game yet.",
                bst(ink["dim"]), x + w - 1)
         yy += 1
     kalshi = bet_kalshi_spans(row, ink)
     if kalshi:
-        yy += 1
+        yy += 0 if tight else 1
         cv.spans(x + 2, yy, [("KALSHI  ", bst(ink["books"], None, True))] + kalshi, x + w - 1)
         yy += 1
     moved = bet_line_spans(v, league, ink)
@@ -35923,7 +36113,7 @@ def ledger_books_card(cv, x, y, w, v, league, ink, head, ctx):
         yy += 1
     public = bet_public_rows(row, ink)
     if public:
-        yy += 1
+        yy += 0 if tight else 1
         prow = []
         for label, parts in public:
             cells = {"what": label}
@@ -35934,21 +36124,24 @@ def ledger_books_card(cv, x, y, w, v, league, ink, head, ctx):
             prow.append(cells)
         cols = [dict(key="what", head="THE PUBLIC", w=10),
                 dict(key="a", head="% bets·money", w=15), dict(key="b", head="", w=15)]
-        yy, _, _ = bet_table(cv, x + 1, yy, bet_fit(cols, w - 3), prow)
-    cv.box(x, y, w, yy - y + 1, "light", ink["books_card"],
+        yy, _, _ = bet_table(cv, x + 1, yy, bet_fit(cols, w - 3), prow, head_rule=not tight)
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, "light", ink["books_card"],
            [("THE BOOKS", bst(ink["books"], None, True)), ("  ", None)] + head)
-    return yy + 1
+    return bottom + 1
 
 
-def ledger_read_card(cv, x, y, w, v, league, ink):
+def ledger_read_card(cv, x, y, w, v, league, ink, fill_to=None, tight=False):
     yy = y + 1
     rows = bet_blend_rows(v, league, ink)
+    if tight:
+        rows = [r for r in rows if r != "rule"]
     if rows:
         cols = bet_fit([dict(key="src", head="SOURCE", w=14),
                         dict(key="m", head="MARGIN", w=9, align="r"),
                         dict(key="wt", head="WEIGHT", w=6, align="r", drop=2),
                         dict(key="says", head="WHAT IT SAYS", w=24, grow=40)], w - 3)
-        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows)
+        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows, head_rule=not tight)
     signals = bet_signal_items(v, ink)
     if signals:
         cv.put(x + 2, yy, "SIGNALS", bst(ink["dim"], None, True))
@@ -35958,13 +36151,14 @@ def ledger_read_card(cv, x, y, w, v, league, ink):
     elif not rows:
         cv.spans(x + 2, yy, bet_read_head(v, league, ink), x + w - 1)
         yy += 1
-    cv.box(x, y, w, yy - y + 1, "light", ink["mine_card"],
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, "light", ink["mine_card"],
            [("SPORTST'S READ", bst(ink["mine"], None, True)), ("  ", None)] +
            bet_read_head(v, league, ink))
-    return yy + 1
+    return bottom + 1
 
 
-def ledger_bets_card(cv, x, y, w, v, league, ink, ctx):
+def ledger_bets_card(cv, x, y, w, v, league, ink, ctx, fill_to=None):
     yy = y + 1
     rows, flat = bet_bet_rows(v, league, ink, ink["mine"], ctx.get("min_edge", 3.0))
     if rows:
@@ -35992,15 +36186,13 @@ def ledger_bets_card(cv, x, y, w, v, league, ink, ctx):
     if why:
         yy = bet_flow(cv, x + 2, yy, [("why      ", bst(ink["muted"], None, True))] + why,
                       x + w - 1, 9)
-    for part in bet_wrap(bet_rating_note(ctx.get("min_edge", 3.0)), w - 16):
-        cv.spans(x + 2, yy, [("EDGE RATING " if yy == y + 1 or part.startswith("★")
-                              else " " * 12, bst(ink["dim"], None, True)),
-                             (part, bst(ink["muted"]))], x + w - 1)
-        yy += 1
-    cv.box(x, y, w, yy - y + 1, "light", ink["mine"],
+    # 8.14.1: what the edge rating means is in the fine print under the
+    # cards (where it fits) and the i pop-up
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, "light", ink["mine"],
            [("SPORTST'S BETS", bst(ink["mine"], None, True)),
             ("  what sportst would bet on this game, best first", bst(ink["muted"]))])
-    return yy + 1
+    return bottom + 1
 
 
 # -- 2. the Face-off -----------------------------------------------------------
@@ -36043,48 +36235,63 @@ def faceoff_games(views, league, width, height, sel, scroll, ctx):
             ("–", bst(ink["muted"]))
         cells["_value"] = index
         rows.append(cells)
-    table_w = bet_table_width(cols)
-    table_cv = BetCanvas(width, 0, ink, grows=True)
-    x = 1 + max(0, (width - 2 - table_w) // 2)
-    _, _, places = bet_table(table_cv, x, 0, cols, rows, sep="│", group_sep="┃",
-                             group_cross="╋", groups=faceoff_bands(ink), sel=sel,
-                             sel_paper=ink["sel"], zone="game")
-    head_rows = places.get(0, table_cv.height)
-    detail = faceoff_detail(views[sel] if views else None, league, width, ctx, ink)
     room = height - 1
-    want = len(views) + head_rows + 2
-    share = int(room * bet_detail_share(room))
-    list_h = clamp(want, min(room, 8), max(min(room, 8), room - min(detail.height, share)))
-    bet_list_card(cv, 1, list_h, table_cv, head_rows, places, len(rows), sel, scroll, ink,
-                  "light", ink["rule"])
-    bet_detail_window(cv, 1 + list_h, height - 1 - list_h, detail, scroll, ink)
+    if ctx.get("rolled") and views:
+        # 8.14.1: the slate rolled up into a line, the cards under it
+        bet_slate_bar(cv, 1, views, sel, league, ink)
+        top = 2
+    else:
+        table_w = bet_table_width(cols)
+        table_cv = BetCanvas(width, 0, ink, grows=True)
+        x = 1 + max(0, (width - 2 - table_w) // 2)
+        _, _, places = bet_table(table_cv, x, 0, cols, rows, sep="│", group_sep="┃",
+                                 group_cross="╋", groups=faceoff_bands(ink), sel=sel,
+                                 sel_paper=ink["sel"], zone="game")
+        head_rows = places.get(0, table_cv.height)
+        list_h = bet_slate_height(len(rows), head_rows, room)
+        title = [("THE SLATE", bst(ink["title"], None, True)),
+                 ("  the books on the left, sportst on the right", bst(ink["muted"]))]
+        bet_slate_card(cv, 1, list_h, table_cv, head_rows, places, len(rows), sel, scroll,
+                       ink, "light", ink["rule"], title, ctx)
+        top = 1 + list_h
+    detail = faceoff_detail(views[sel] if views else None, league, width, ctx, ink,
+                            height - top)
+    bet_detail_window(cv, top, height - top, detail, scroll, ink)
     return cv
 
 
-def faceoff_detail(v, league, width, ctx, ink):
-    """The Face-off's two cards for the game picked: the books' side on the
-    left (every book, their pick, the line's move, Kalshi, the public) and
+def faceoff_detail(v, league, width, ctx, ink, room=None):
+    """The Face-off's cards for the game picked: the books' side on the left
+    (every book, their pick, the line's move, Kalshi, the public),
     sportst's on the right (its bet in a card of its own, its read and what
-    it is built from, the signals)."""
+    it is built from, the signals) and THE MATCH-UP. 8.14.1: laid out by
+    bet_pack in whichever arrangement takes the fewest rows, so they fit the
+    `room` under the slate; one under the other on a narrow screen."""
     cv = BetCanvas(width, 0, ink, grows=True)
     if v is None:
         return cv
+
+    def cards(tight):
+        return {
+            "books": BetCard(lambda c, x, y, w, f=None: faceoff_books_card(
+                c, x, y, w, v, league, ink, f, tight), ink),
+            "mine": BetCard(lambda c, x, y, w, f=None: faceoff_mine_card(
+                c, x, y, w, v, league, ink, ctx, f, tight), ink),
+            "match": BetCard(lambda c, x, y, w, f=None: bet_extras_card(
+                c, x, y, w, ctx, ink, color=ink["rule"], fill_to=f, tight=tight), ink)}
     if width >= 118:
         left_w = max(52, int(width * 0.44))
-        right_x, right_w = left_w + 1, width - left_w - 1
-        left_end = faceoff_books_card(cv, 0, 0, left_w, v, league, ink)
-        right_end = faceoff_mine_card(cv, right_x, 0, right_w, v, league, ink, ctx)
-        if left_end <= right_end:
-            left_end = bet_extras_card(cv, 0, left_end, left_w, ctx, ink, color=ink["rule"])
-        else:
-            right_end = bet_extras_card(cv, right_x, right_end, right_w, ctx, ink,
-                                        color=ink["rule"])
-        end = max(left_end, right_end)
+        rx, rw = left_w + 1, width - left_w - 1
+        plans = [[[(0, left_w, ["books", "match"]), (rx, rw, ["mine"])]],
+                 [[(0, left_w, ["books"]), (rx, rw, ["mine", "match"])]],
+                 [[(0, left_w, ["books"]), (rx, rw, ["mine"])], [(0, width, ["match"])]]]
     else:
-        end = faceoff_mine_card(cv, 0, 0, width, v, league, ink, ctx)
-        end = faceoff_books_card(cv, 0, end, width, v, league, ink)
-        end = bet_extras_card(cv, 0, end, width, ctx, ink, color=ink["rule"])
-    bet_fine_print(cv, 1, end, width - 2, ctx, ink)
+        plans = [[[(0, width, ["mine", "books", "match"])]]]
+    end = bet_pack_fit(cv, plans, cards, room)
+    bet_fine_print(cv, 1, end, width - 2, ctx, ink, room,
+                   ["EDGE RATING  " + bet_rating_note(ctx.get("min_edge", 3.0)),
+                    "WINNER  each side's own pick to win, with its chance"],
+                   None if ctx.get("rolled") else ctx.get("started"))
     return cv
 
 
@@ -36106,7 +36313,7 @@ def bet_books_pick(v, league):
     return " · ".join(parts)
 
 
-def faceoff_books_card(cv, x, y, w, v, league, ink):
+def faceoff_books_card(cv, x, y, w, v, league, ink, fill_to=None, tight=False):
     row, event = v["row"], v["event"]
     rows, draw = bet_books_rows(row, league, ink, color=ink["on_books"])
     yy = y + 1
@@ -36117,12 +36324,12 @@ def faceoff_books_card(cv, x, y, w, v, league, ink):
                         dict(key="ml", head="MONEYLINE",
                              w=bet_col_width(rows, "ml", 16 if draw else 11, 18), align="r",
                              grow=4)], w - 4)
-        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows)
+        yy, _, _ = bet_table(cv, x + 1, yy, cols, rows, head_rule=not tight)
     else:
         cv.put(x + 2, yy, "No sportsbook has posted a line for this game yet.",
                bst(ink["dim"]), x + w - 1)
         yy += 1
-    yy += 1
+    yy += 0 if tight else 1
     label = bst(ink["books"], None, True)
     pick = bet_books_pick(v, league)
     if pick:
@@ -36139,7 +36346,7 @@ def faceoff_books_card(cv, x, y, w, v, league, ink):
         yy += 1
     public = bet_public_rows(row, ink)
     if public:
-        yy += 1
+        yy += 0 if tight else 1
         cv.spans(x + 2, yy, [("THE PUBLIC       ", label),
                              ("% of bets · % of money", bst(ink["muted"]))], x + w - 1)
         yy += 1
@@ -36154,11 +36361,12 @@ def faceoff_books_card(cv, x, y, w, v, league, ink):
             yy += 1
     title = [("◀ THE BOOKS ON ", bst(ink["books"], None, True))] + \
         bet_matchup(event, league, ink, plain=True) + [(f"  {v['time']}", bst(ink["dim"]))]
-    cv.box(x, y, w, yy - y + 1, "light", ink["books"], title)
-    return yy + 1
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, "light", ink["books"], title)
+    return bottom + 1
 
 
-def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx):
+def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx, fill_to=None, tight=False):
     event, row = v["event"], v["row"]
     mine = ink["mine"]
     yy = y + 1
@@ -36202,7 +36410,7 @@ def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx):
         yy = bet_flow(cv, x + 4, yy, [("no edge ", bst(ink["muted"]))] + flat, x + w - 3, 8)
     cv.box(x + 2, inner_y, w - 4, yy - inner_y + 1, "heavy", mine,
            [("SPORTST'S BET", bst(mine, None, True))], paper=ink["mine_tint"])
-    yy += 2
+    yy += 1 if tight else 2
     # its read
     cv.spans(x + 3, yy, [("SPORTST'S READ  ", bst(mine, None, True))] +
              bet_read_head(v, league, ink), x + w - 2)
@@ -36215,7 +36423,7 @@ def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx):
                         dict(key="m", head="MARGIN", w=9, align="r"),
                         dict(key="wt", head="WEIGHT", w=6, align="r", drop=2),
                         dict(key="says", head="WHAT IT SAYS", w=20, grow=40)], w - 5)
-        yy, _, _ = bet_table(cv, x + 2, yy, cols, rows)
+        yy, _, _ = bet_table(cv, x + 2, yy, cols, rows, head_rule=not tight)
     signals = bet_signal_items(v, ink)
     if signals:
         cv.put(x + 3, yy, "SIGNALS", bst(ink["dim"], None, True))
@@ -36229,19 +36437,13 @@ def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx):
             for text, style in signals:
                 cv.put(x + 13, yy, "•", bst(mine))
                 yy = bet_flow(cv, x + 15, yy, [(text, style)], x + w - 2)
-    yy += 1
-    for label, text in (("EDGE RATING ", bet_rating_note(ctx.get("min_edge", 3.0))),
-                        ("WINNER      ", "each side's own pick to win, with its chance")):
-        parts = bet_wrap(text, w - 18)
-        for k, part in enumerate(parts):
-            cv.spans(x + 3, yy, [(label if not k else " " * len(label),
-                                  bst(ink["dim"], None, True)), (part, bst(ink["muted"]))],
-                     x + w - 2)
-            yy += 1
+    # 8.14.1: what EDGE RATING and WINNER mean is in the fine print under
+    # the cards (where it fits) and the i pop-up
     title = [("SPORTST ON ", bst(mine, None, True))] + \
         bet_matchup(event, league, ink, plain=True) + [(" ▶", bst(mine, None, True))]
-    cv.box(x, y, w, yy - y + 1, "light", mine, title)
-    return yy + 1
+    bottom = max(yy, (fill_to or 0) - 1)
+    cv.box(x, y, w, bottom - y + 1, "light", mine, title)
+    return bottom + 1
 
 
 # -- 3. the Bet slips ----------------------------------------------------------
@@ -40082,10 +40284,18 @@ def info_betting(league):
            (" $ asks Kim for the week's three best bets." if league in BET_LEAGUES else
             " Ask Kim ($) covers the leagues with betting lines, so not this one.")),
         ("Ledger", "one ruled table, the books' columns and sportst's under their own "
-                   "bands, sportst's tinted; the detail in square cards under it"),
-        ("Face-off", "the books on the left, the game in the middle, sportst on the right; "
-                     "under it SPORTST ON the game: its bet in a heavy frame, its read, "
-                     "then the books' side"),
+                   "bands, sportst's tinted, seven games at a time; the game picked in "
+                   "square cards under it, side by side so they fit the screen"),
+        ("Face-off", "the books on the left, the game in the middle, sportst on the right, "
+                     "seven games at a time; under it the books' side beside SPORTST ON "
+                     "the game (its bet in a heavy frame, its read), then the match-up"),
+        ("space", "the Ledger and the Face-off: THE SLATE rolled up into one line (the "
+                  "game picked; j / k still go from game to game), so the cards under it "
+                  "have the screen; space again rolls it back down. A click on the ▼ at "
+                  "the slate's top right, or on the rolled-up line, does the same"),
+        ("games 1-7 of 24", "the slate's bottom edge: the games it shows (j / k, the page "
+                            "keys or the wheel go on to the rest) and, on the left, how "
+                            "many have already started"),
         ("Bet slips", "each of sportst's bets on a slip card, four across where they fit; "
                       "then every game on a ruled board"),
         ("Stadium board", "the picked game on a scoreboard - MARKET, the game and SPORTST'S "
@@ -40546,7 +40756,10 @@ def info_clubhouse(app):
                      "page, each under its league's name on a square bar as wide as the "
                      "rail, with your teams' games starred at the top of theirs, or the "
                      "live wire while the league on screen has a game on (and five "
-                     "minutes after). Your teams themselves are "
+                     "minutes after), each item a card: its tag (▲ UPSET ALERT, BIG "
+                     "NIGHT, GOAL ...) on a square bar in its own colour, the story under "
+                     "it and the score with the clock at the right; the finals and the "
+                     "games to come a game to a row. Your teams themselves are "
                      "the Overview's cards."),
         ("the header", "The screen, the league and its week or day, the games live now "
                        "and the time."),
@@ -40932,6 +41145,7 @@ def base_styles():
         "upsetstar": (ESPN_GOLD_BRIGHT, tint, curses.A_BOLD),
         "upsetsel": (orange, SEL_BG, curses.A_BOLD),
         "upsetbar": ("#140800", orange, curses.A_BOLD),
+        "wirebarupset": (orange, tint, curses.A_BOLD),      # 8.14.1: the rail's wire
         "livechip": ("#FFFFFF", "#D7263D", curses.A_BOLD),
         "livechipoff": ("#FF5A6A", None, curses.A_BOLD),
         "livedot": ("#FF3B4E", None, curses.A_BOLD),
@@ -41081,6 +41295,13 @@ def apply_scheme(name):
         "wiremajor": ("#FFFFFF", "#B3261E", bold),
         "wirefinal": (scheme["normal"], shade(scheme["muted"], 0.62), bold),
         "wiretag": (scheme["bright"], shade(scheme["border"], 0.55), bold),
+        # 8.14.1: the same tags as the rail's square bars - the tag's colour
+        # on a soft tint of it (the upset's own in base_styles)
+        "wirebargoal": (scheme["bright"], shade(scheme["bright"], 0.22), bold),
+        "wirebarpp": ("#FF9E3D", shade("#FF9E3D", 0.24), bold),
+        "wirebarmajor": ("#FF6B5E", shade("#B3261E", 0.42), bold),
+        "wirebarfinal": (scheme["normal"], shade(scheme["muted"], 0.34), bold),
+        "wirebartag": (scheme["bright"], shade(scheme["border"], 0.42), bold),
         # rounded shapes (Kitty, Ghostty, WezTerm): a key on the bottom line, the app's name
         "keycap": (scheme["accent"], shade(scheme["border"], 0.30), bold),
         "appchip": (scheme["tabsel_fg"], scheme["tabsel_bg"], bold),
@@ -41158,6 +41379,12 @@ PLAIN_ATTRS = {
     "wiremajor": curses.A_REVERSE | curses.A_BOLD,
     "wirefinal": curses.A_REVERSE,
     "wiretag": curses.A_REVERSE | curses.A_BOLD,
+    "wirebarupset": curses.A_REVERSE | curses.A_BOLD,
+    "wirebargoal": curses.A_REVERSE | curses.A_BOLD,
+    "wirebarpp": curses.A_REVERSE | curses.A_BOLD,
+    "wirebarmajor": curses.A_REVERSE | curses.A_BOLD,
+    "wirebarfinal": curses.A_REVERSE,
+    "wirebartag": curses.A_REVERSE | curses.A_BOLD,
 }
 
 
@@ -41889,6 +42116,9 @@ HELP_TEXT = [
     ("", ""),
     ("Betting tab", ""),
     ("j / k, J / K", "pick a game / scroll its detail; on the results, scroll them"),
+    ("space", "the Ledger and the Face-off: roll THE SLATE (seven games at a time) up "
+              "into one line, so the game's cards have the screen, and back down; a "
+              "click on its ▼ or ▲ does the same (8.14.1)"),
     ("Y", "the Betting style, for every sport and league (8.13.0): the Ledger (one "
           "ruled table, the books' columns beside sportst's), the Face-off (the books "
           "on the left, sportst on the right), Bet slips (each of sportst's bets a "
@@ -56629,6 +56859,170 @@ def wire_chip(league, event, facts=None, upset=None):
     return line
 
 
+WIRE_BARS = {"upsetbar": "wirebarupset", "wiregoal": "wirebargoal", "wirepp": "wirebarpp",
+             "wiremajor": "wirebarmajor", "wirefinal": "wirebarfinal",
+             "wiretag": "wirebartag"}       # a wire tag's chip -> its bar in the rail
+
+
+def wire_tag_kind(style):
+    """A wire tag's chip style ('(wiretag' a rounded one) as a WIRE_BARS key,
+    else None."""
+    name = (style or "").lstrip("(") if isinstance(style, str) else ""
+    return name if name in WIRE_BARS else None
+
+
+def wire_bar_row(text, kind, width):
+    """A wire tag as the rail's square bar, as wide as the rail: a lamp in
+    the tag's colour at its left, the tag in it on a soft tint of it."""
+    style = WIRE_BARS[kind]
+    label = (" " + text)[:max(0, width - 1)]
+    return Line([("▌", style), (label.ljust(max(0, width - 1)), style)])
+
+
+def wire_score_at(spans):
+    """Where wire_score's five spans ('COL', ' 2', '  ', 'CBJ', ' 1', its
+    spaces no-break ones) start in `spans`, else None."""
+    for i in range(1, len(spans) - 3):
+        text = spans[i][0]
+        if text.startswith(NBSP) and text.strip(NBSP) and \
+                spans[i + 1][0] and not spans[i + 1][0].strip(NBSP) and \
+                spans[i + 3][0].startswith(NBSP) and spans[i - 1][0].strip():
+            return i - 1
+    return None
+
+
+def wire_strip(spans):
+    """Spans without the blank ones at either end."""
+    spans = list(spans)
+    while spans and not spans[0][0].strip():
+        spans.pop(0)
+    while spans and not spans[-1][0].strip():
+        spans.pop()
+    if spans:
+        spans[0] = (spans[0][0].lstrip(), spans[0][1])
+        spans[-1] = (spans[-1][0].rstrip(), spans[-1][1])
+    return spans
+
+
+def wire_text_rows(spans, width):
+    """Spans wrapped a space in from the rail's edge; the upset's own orange
+    (upsetsoft) as plain text under its bar."""
+    spans = [(text, "normal" if style == "upsetsoft" else style)
+             for text, style in wire_strip(spans)]
+    if not spans:
+        return []
+    return [Line([(" ", "normal")] + list(row)) for row in wrap_words(Line(spans), width - 1)]
+
+
+def wire_ends_row(left, right, width):
+    """`left` (spans) a space in, `right` (text) against the rail's right
+    edge, on one row where both fit (a score's two spaces made one if that
+    does it), else two."""
+    left = list(left)
+    if not right:
+        return [Line([(" ", "normal")] + left)]
+    right = right.replace(NBSP, " ")[:width]
+    squeezed = [(text.replace(NBSP * 2, NBSP), style) for text, style in left]
+    for gap, spans in ((2, left), (1, left), (1, squeezed)):
+        used = sum(len(t) for t, _ in spans)
+        if 1 + used + gap + len(right) <= width:
+            return [Line([(" ", "normal")] + spans +
+                         [(" " * (width - 1 - used - len(right)), "normal"), (right, "muted")])]
+    return [Line([(" ", "normal")] + left),
+            Line([(" " * (width - len(right)), "normal"), (right, "muted")])]
+
+
+def wire_clock_row(rows, clock, width):
+    """A clock (a goal's '12:34 2nd') against the rail's right edge: on the
+    last row of the story where it fits, else on a row of its own."""
+    clock = clock.replace(NBSP, " ")[:width]
+    if rows:
+        used = sum(len(t) for t, _ in rows[-1])
+        if used + 2 + len(clock) <= width:
+            rows[-1] = Line(list(rows[-1]) + [(" " * (width - used - len(clock)), "normal"),
+                                              (clock, "muted")])
+            return rows
+    rows.append(Line([(" " * (width - len(clock)), "normal"), (clock, "muted")]))
+    return rows
+
+
+def rail_wire_rows(line, width):
+    """8.14.1: one item of the live wire as a card in the rail (the
+    Clubhouse layout): its tag on a square bar as wide as the rail - a lamp
+    in the tag's colour at its left, the tag in it on a soft tint of it -
+    then the story a space in, wrapped, and the score with the clock against
+    the right edge; a game being played starts at its score (an upset in it
+    on a bar of its own above); the finals and the games to come a game to a
+    row under theirs. Lines, each at most `width` wide."""
+    spans = [(text, style) for text, style in line]
+    if not spans or width < 12:
+        return [Line(spans)]
+    lead = None
+    if wire_tag_kind(spans[0][1]):
+        lead = (spans[0][0].strip(), wire_tag_kind(spans[0][1]))
+        spans = spans[1:]
+    rows = []
+    if getattr(line, "wire_list", False):
+        # the finals, the games still to come: a game to a row
+        if lead:
+            rows.append(wire_bar_row(lead[0], lead[1], width))
+        games, current = [], []
+        for text, style in spans:
+            if text.strip() == "·" and style == "muted":
+                games.append(current)
+                current = []
+            else:
+                current.append((text, style))
+        games.append(current)
+        for game in games:
+            game = wire_strip(game)
+            if not game:
+                continue
+            right = ""
+            if len(game) > 1 and game[-1][1] in ("muted", "dim"):
+                right = game[-1][0].strip(" " + NBSP)
+                game = wire_strip(game[:-1])
+            rows.extend(wire_ends_row(game, right, width))
+        return rows
+    # an upset inside the item (a game being played, a final) takes the bar
+    tag, story = lead, []
+    upset = next((i for i, (_, style) in enumerate(spans)
+                  if wire_tag_kind(style) == "upsetbar"), None)
+    if upset is not None:
+        text = spans[upset][0].strip()
+        if lead and lead[1] != "upsetbar":
+            text = f"{text} · {lead[0]}"
+        tag, story, spans = (text, "upsetbar"), spans[upset + 1:], spans[:upset]
+    if tag:
+        rows.append(wire_bar_row(tag[0], tag[1], width))
+    at = wire_score_at(spans)
+    if at is None:
+        # no score (a puck drop, a fight): the story, its clock at the right
+        body, clock = wire_strip(spans), ""
+        if (len(body) > 1 and body[-1][1] == "muted" and
+                (body[-2][0].endswith("  ") or spans[-1][0].startswith("  "))):
+            clock, body = body[-1][0].strip(" " + NBSP), body[:-1]
+        text = wire_text_rows(body, width) + wire_text_rows(story, width)
+        rows.extend(wire_clock_row(text, clock, width) if clock else text)
+        return rows
+    score, body, after = spans[at:at + 5], spans[:at], spans[at + 5:]
+    clock = ""
+    if after and after[0][1] == "muted":
+        clock, after = after[0][0].strip(" " + NBSP), after[1:]
+    if lead:
+        # the news: what happened, then the score it left
+        for part in (body, story, after):
+            rows.extend(wire_text_rows(part, width))
+        rows.extend(wire_ends_row(score, clock, width))
+    else:
+        # a game being played: its score, then what else is on (a power
+        # play, a run, the ball)
+        rows.extend(wire_text_rows(story, width))
+        rows.extend(wire_ends_row(score, clock, width))
+        rows.extend(wire_text_rows(after, width))
+    return rows
+
+
 def wire_slate_lines(league, events):
     """The tail of a lap: tonight's finals, then what is still to come."""
     out = []
@@ -56646,6 +57040,7 @@ def wire_slate_lines(league, events):
                 line.add(f" {tail.split('/', 1)[1]}", "muted")
             # 8.0.0: one game is not split over two of the rail's rows
             line[start:] = [(text.replace(" ", NBSP), style) for text, style in line[start:]]
+        line.wire_list = True           # 8.14.1: the rail draws it a game to a row
         out.append(line)
     later = [e for e in events if e["state"] == "pre"]
     if later:
@@ -56657,6 +57052,7 @@ def wire_slate_lines(league, events):
             wire_team(line, league, event["away"]).add(" at ", "muted")
             wire_team(line, league, event["home"]).add(f" {short_clock(event)}", "dim")
             line[start:] = [(text.replace(" ", NBSP), style) for text, style in line[start:]]
+        line.wire_list = True
         out.append(line)
     return out
 
@@ -58120,10 +58516,19 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
     if total is not None:
         line = Line().add(f"  total {projected:.1f}  ", "normal")
         step = 3 if sport_of(league) == "football" else 5
-        for mark in (total - step, total, total + step):
-            over = 1 - norm_cdf((mark - projected) / tsigma)
-            line.add(f"over {mark:g} ", "muted").add(f"{over * 100:.0f}%  ", "bold" if
-                                                     mark == total else "dim")
+        marks = [total - step, total, total + step]
+        chances = {mark: 1 - norm_cdf((mark - projected) / tsigma) for mark in marks}
+
+        def size(kept):
+            return len(line.text) + sum(len(f"over {m:g} {chances[m] * 100:.0f}%  ")
+                                        for m in kept) - 2
+        # 8.14.1: where the line would be cut, the marks either side of the
+        # posted total give way (the higher first), not a number cut in two
+        while len(marks) > 1 and size(marks) > width:
+            marks.remove(marks[-1] if marks[-1] != total else marks[0])
+        for mark in marks:
+            line.add(f"over {mark:g} ", "muted").add(f"{chances[mark] * 100:.0f}%  ", "bold"
+                                                     if mark == total else "dim")
         # beside the cover line when both fit (6.21.0)
         if spread is not None and len(lines[-1].text) + 2 + len(line.text.rstrip()) <= width:
             joined = Line()
@@ -62016,8 +62421,10 @@ INFO_GAME_DAY = [
     ("NHL LIVE", "the live wire, in every league: while the league has a game on, a "
                  "crawl runs right to left above the BottomLine (college: the ranked "
                  "games and your teams'). First the news, newest first, then every game "
-                 "on, tonight's finals and what is still to come. News stays on it for "
-                 "fifteen minutes. It moves one cell at a time, nine a second, on a "
+                 "on, tonight's finals and what is still to come. In the Clubhouse "
+                 "rail (THE WIRE) each item is a card instead: its tag on a square bar "
+                 "in its colour, the story, then the score and the clock. News stays on "
+                 "it for fifteen minutes. It moves one cell at a time, nine a second, on a "
                  "steady beat of its own (7.5.0), and CRT mode's typewriter, trails "
                  "and flash leave it be, so it reads smoothly. Click an item to open its "
                  "game; Settings → Game day turns it off"),
@@ -73875,6 +74282,7 @@ class App:
         self.bet_scroll = dict(BET_SCROLL)      # the styles' places (list, detail ...)
         self._bet_showing = "games"     # what the Betting tab drew last
         self._bet_has = (False, False)  # (games to come, results) it had to show
+        self.bet_rolled = False         # 8.14.1: space - the Ledger's / Face-off's slate rolled up
         self.stats_sort = {}        # league -> stat key
         self.stats_view = {}        # league -> "All" or a stat group
         self._groups_cache = (None, None, {})
@@ -74571,7 +74979,7 @@ class App:
             hint, hint_short = [("   V", key), (" the games to come", muted)], \
                 [("   V", key), (" games", muted)]
         ctx = {"ink": ink, "style": style, "min_edge": self.min_edge(), "span": span,
-               "sort": self.bet_sort,
+               "sort": self.bet_sort, "rolled": self.bet_rolled and style in SLATE_STYLES,
                "caption": bet_caption_alts(title, mode, filt, counts, counts_short, hint,
                                            hint_short)}
         if view == "games" and rows:
@@ -74630,45 +75038,62 @@ class App:
 
     def bet_detail_extras(self, row, width, hidden):
         """The game picked's extra blocks for the styles' detail - the tale of
-        the tape, the odds of each score or margin - and the notes under it."""
+        the tape, the odds of each score or margin - and the notes under it.
+        8.14.1: odds_at(w), the odds drawn w wide (the Ledger's and the
+        Face-off's match-up card, beside the tape where it is wide), and
+        started, how many games have (the slate's bottom edge)."""
         event = row["event"]
         # as wide as the narrower column the match-up card can land in
         pane = max(40, min(76, int(width * 0.42) - 4)) if width >= 118 else \
             max(30, min(76, width - 4))
-        tape, odds = [], []
+        tape, make = [], None
+        posted = row.get("line") or {}
         if self.league in ("nhl", "ahl"):
             standings = self.load_standings()
             tape = tale_of_tape(event, hockey_table(standings.data, self.league)
                                 if standings.data else [], self.league, pane)
-            odds = score_odds_lines(row.get("model"), event, self.league, pane,
-                                    (row.get("line") or {}).get("total"))
-        elif self.league == "chky":
-            odds = score_odds_lines(row.get("model"), event, self.league, pane,
-                                    (row.get("line") or {}).get("total"))
         elif sport_of(self.league) in ("basketball", "football") and \
                 not is_olympic(self.league):
             standings = self.load_standings()
             tape = bball_tape(event, basketball_table(standings.data, self.league)
                               if standings.data else [], self.league, pane)
-            posted = row.get("line") or {}
-            odds = margin_odds_lines(row.get("model"), event, self.league, pane,
-                                     posted.get("spread"), posted.get("total"))
-        notes = []
+        if self.league in ("nhl", "ahl", "chky"):
+            def make(w):
+                return score_odds_lines(row.get("model"), event, self.league, w,
+                                        posted.get("total"))
+        elif sport_of(self.league) in ("basketball", "football") and \
+                not is_olympic(self.league):
+            def make(w):
+                return margin_odds_lines(row.get("model"), event, self.league, w,
+                                         posted.get("spread"), posted.get("total"))
+        made = {}
+
+        def odds_at(w):
+            if make is None:
+                return []
+            if w not in made:
+                made[w] = [trim_line(line) for line in make(w)]
+            return made[w]
+
+        odds = odds_at(pane)
+        notes, started = [], ""
         if hidden:
-            notes.append(f"{hidden} game{'s' if hidden != 1 else ''} already started" +
-                         (" · V shows how the finished ones did" if self._bet_has[1] else ""))
+            started = (f"{hidden} game{'s' if hidden != 1 else ''} already started" +
+                       (" · V shows how the finished ones did" if self._bet_has[1] else ""))
+            notes.append(started)
         notes.append(("B sportsbook · " if self.league in AN_LEAGUES else "") +
                      "s order · M picks only · c / F filter · Y style · " +
                      ("$ ask Kim · " if self.league in BET_LEAGUES else "") + "enter scouting")
         notes.append("Estimates, not guarantees. Stake is an eighth-Kelly size in units of 1% "
                      "of a bankroll. Problem gambling help: 1-800-GAMBLER.")
-        return {"tape": [trim_line(line) for line in tape],
-                "odds": [trim_line(line) for line in odds], "notes": notes}
+        return {"tape": [trim_line(line) for line in tape], "odds": odds, "notes": notes,
+                "odds_at": odds_at, "started": started}
 
     def draw_bet_canvas(self, canvas, top, height, width):
         """A Betting style's canvas on screen, and what the mouse can do on it:
         a click picks a game (twice, or a double click, opens it), the style's
-        name opens the picker, the wheel over a detail scrolls it."""
+        name opens the picker, the wheel over a detail scrolls it; 8.14.1: a
+        click on the slate's ▼ (or its rolled-up line) rolls it up or down."""
         self.draw_lines(canvas.lines(0, height), top, 0, height, width, 0)
         for kind, y, x0, x1, value in canvas.zones:
             if not 0 <= y < height:
@@ -74678,6 +75103,8 @@ class App:
                          lambda i=value: self.click_bet(i, True))
             elif kind == "style":
                 self.hot(top + y, x0, x1, self.open_style_picker)
+            elif kind == "roll":
+                self.hot(top + y, x0, x1, self.toggle_slate_roll)
             elif kind == "wheel":
                 self.wheel(top + y, top + min(height, value), x0, x1, ord("J"), ord("K"))
 
@@ -74723,6 +75150,8 @@ class App:
             scroll["detail"] = max(0, scroll.get("detail", 0) - 1)
         elif key == ord("y"):
             self.open_style_picker()
+        elif key == ord(" "):
+            self.toggle_slate_roll()
         elif key == ord("v"):
             # 8.13.0: the games to come and the day's results, each in the style
             has_rows, has_results = self._bet_has
@@ -74766,6 +75195,25 @@ class App:
         else:
             return False
         return True
+
+    def toggle_slate_roll(self):
+        """8.14.1: space, or a click on the slate's ▼: the Ledger's and the
+        Face-off's slate rolled up into one line (the game picked; j / k still
+        go from game to game), so the game's cards have the screen - or rolled
+        back down. Kept while sportst runs, for every league."""
+        style = bet_style_key(self.config.get("betting_style"))
+        if style not in SLATE_STYLES:
+            self.status_message = ("The Ledger and the Face-off roll their slate up "
+                                   "(space); Y picks the style.")
+            return
+        if self._bet_showing != "games":
+            self.status_message = "The slate rolls up over the games still to start."
+            return
+        self.bet_rolled = not self.bet_rolled
+        self.bet_scroll["detail"] = 0
+        self.status_message = ("The slate rolled up: j / k still pick the game, space "
+                               "rolls it back down." if self.bet_rolled else
+                               "The slate rolled back down.")
 
     def open_book_picker(self):
         if self.league not in AN_LEAGUES:
@@ -76489,9 +76937,13 @@ class App:
                          self.palette("muted"))
                 return
             for line, ident in lap:
-                rows = wrap_words(Line(list(line)), width) or [Line()]
+                # 8.14.1: each item a card - its tag on a square bar, the
+                # story, the score and the clock (rail_wire_rows)
+                rows = rail_wire_rows(line, width) or [Line()]
                 if y + len(rows) > height:
-                    break
+                    if not getattr(line, "wire_list", False) or y + 2 > height:
+                        break
+                    rows = rows[:height - y]        # a list shows what fits
                 for row in rows:
                     self.draw_lines([row], y, 1, 1, width, 0)
                     if ident:
@@ -85502,8 +85954,11 @@ class App:
                     hints += [("c", "conference" if college else "division")]
                 week = self.week_mode and LEAGUES[league]["week_based"]
                 return hints + [("h/l", "week" if week else "day")] + tail
-            hints = [("j/k", "game")] + kim + [("J/K", "detail"), ("enter", "scout"),
-                                               ("z", "game center"), ("y", "style")]
+            hints = [("j/k", "game")] + kim + [("J/K", "detail")]
+            if bet_style_key(self.config.get("betting_style")) in SLATE_STYLES:
+                # 8.14.1: the Ledger's and the Face-off's slate rolls up
+                hints += [("space", "roll down" if self.bet_rolled else "roll up")]
+            hints += [("enter", "scout"), ("z", "game center"), ("y", "style")]
             if has_results:
                 hints += [("v", "results")]                 # 8.13.0
             if league in AN_LEAGUES:
