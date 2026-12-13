@@ -4,7 +4,7 @@
 
 Scores, scouting reports, box scores, game stats, plays with clips of the scoring plays, standings, every team's season stats, team pages, playoff brackets with championship odds, betting lines with sportst's own value picks, and favorites; for F1, NASCAR, golf and tennis, the race weekend session by session, leaderboards and scorecards, draws, calendars, the championships and the rankings. It all comes from free, public sources: ESPN's public APIs, the NHL's and MLB's own APIs, the AHL's HockeyTech feed, MLS's, the NWSL's and the Premier League's own sites, NCAA.com, College Hockey News, the Jolpica F1 database, OpenF1, formula1.com, NASCAR's own feeds, Action Network, Kalshi and Wikipedia. No account, no sign-up, no API key.
 
-It opens on an Overview: a card for each of your favorite teams with a game near, then every league's games today. A rail down the left holds the screens, the leagues in season with how many games each has on, and the day's scores (the live wire while the league on screen has a game on); the older boxed layout is a setting away. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. Around the Leagues (the BottomLine ticker in the boxed layout) and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the wordmark, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
+It opens on an Overview: a card for each of your favorite teams with a game near, then every league's games today. A rail down the left holds the screens, the leagues in season with how many games each has on, and the day's scores, and while the league on screen has a game on the live wire runs along the foot as a marquee; the older boxed layout is a setting away. Z puts any game in the Game Center, a full-screen live scoreboard drawn for its sport. Around the Leagues (the BottomLine ticker in the boxed layout) and a live wire carry the day's scores and news, your teams' scores flash on the bottom line, and the mouse works throughout. In Kitty, Ghostty or WezTerm the wordmark, logos, players' photos, courts, rinks and charts are real pictures; everywhere else they are drawn in text. CRT mode turns it into an old phosphor screen.
 
 One Python file with no dependencies: the standard library only. Free and open source under the MIT License. sportst is an independent hobby project, not affiliated with or endorsed by ESPN, any league, team or network, or any of its data sources; their names and logos belong to their owners, and section 23 credits each of them.
 
@@ -53,7 +53,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Team stats | Playoffs and championship odds | Betting |
 | --- | --- | --- |
-| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: seven games on the slate, then every sportsbook, sportst's bets, its read and the match-up, with an upset alert on The Wire](screenshots/12-betting.png) |
+| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: seven games on the slate, then every sportsbook, sportst's bets, its read and the match-up with the margin odds as bars, and The Wire running along the foot with an upset alert](screenshots/12-betting.png) |
 
 | Ask Kim ($) | Olympics: Event Center | Calendar (C) |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.14.1
+sportst --version               # sportst 8.14.2
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.14.1
+py sportst --version            # sportst 8.14.2
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.14.0 to 8.14.1)
+### Upgrading from an earlier version (for example 8.14.1 to 8.14.2)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.14.1
+sportst --version               # sportst 8.14.2
 ```
 
-4. Optional: clear the cache. Nothing in 8.14.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.14.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -461,7 +461,7 @@ The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 P
 
 ### The Clubhouse layout
 
-sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them; below), the screens with their keys, the leagues in season with how many games each has on now, and under them **Around the Leagues**, the day's scores a league to a page, each under its league's name on a square bar as wide as the rail, or the live wire while the league on screen has a game on. A click on any of it opens that screen, league or game. A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too, and LEAGUE says in season while some are left off. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. **League name turns:** pick another league (the picker, L, the rail, or a game in another league) and the wordmark turns into the league's name, NFL. in the wordmark's own letters over the same green and white stripes, for three seconds, then turns back. Each time it is one of five turns picked at random, never the same twice running: a **flip board** (each letter flaps over like a departure board's), a **stripe sweep** (the three stripes run back over the name as tall bands and leave the new one behind), a **reel roll** (each letter rolls up out of sight like a scoreboard's reel and the new ones roll in), a **channel change** (the picture shrinks to a bright line like an old set's between channels, a burst of snow, and the new name opens out of the line) and a **speed streak** (the wordmark speeds off to the right and the new name races in from the left, brakes past its mark and settles). Where the terminal shows no pictures the same five play in text; Settings → Display → League name turns → off keeps the wordmark still. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame.
+sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them; below), the screens with their keys, the leagues in season with how many games each has on now, and under them **Around the Leagues**, the day's scores a league to a page, each under its league's name on a square bar as wide as the rail, whichever league is picked. A click on any of it opens that screen, league or game. A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too, and LEAGUE says in season while some are left off. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. **League name turns:** pick another league (the picker, L, the rail, or a game in another league) and the wordmark turns into the league's name, NFL. in the wordmark's own letters over the same green and white stripes, for three seconds, then turns back. Each time it is one of five turns picked at random, never the same twice running: a **flip board** (each letter flaps over like a departure board's), a **stripe sweep** (the three stripes run back over the name as tall bands and leave the new one behind), a **reel roll** (each letter rolls up out of sight like a scoreboard's reel and the new ones roll in), a **channel change** (the picture shrinks to a bright line like an old set's between channels, a burst of snow, and the new name opens out of the line) and a **speed streak** (the wordmark speeds off to the right and the new name races in from the left, brakes past its mark and settles). Where the terminal shows no pictures the same five play in text; Settings → Display → League name turns → off keeps the wordmark still. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame. Along the foot, under the rail too, **the live wire** runs as a marquee while the league on screen has a game on (below).
 
 Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a strip** of keys along the top, and the BottomLine and the wire go back along the foot. Settings → Display → Layout → Classic gives the boxed layout of 7.x instead: the tab bar in a box across the top, every panel outlined, the BottomLine and the wire along the foot. It changes at once, and I on any screen explains the layout in front of you.
 
@@ -628,11 +628,17 @@ j / k (or h / l, the arrows, the wheel) step through the day's other games; ente
 
 ### Around the Leagues and the BottomLine
 
-In the Clubhouse layout the day's scores are on the rail under AROUND THE LEAGUES: one league a page, each under the league's name on a square bar as wide as the rail, the pages one under another with a new one on top every few seconds, your teams' games at the top of their league's with a ★. In the Classic layout, and when the rail folds into the strip, they are the BottomLine, a sports channel's ticker on the row above the bottom line: one league at a time, a new page every five seconds, your teams first under ★ YOUR TEAMS. A game reads away team first: `KC 24 BUF 21 2:13 4th`, `MSU 10 9 UCLA 28 F` (9 is UCLA's ranking) or `HOU ATL 7:30p`. A click on a game opens it. Settings → Game day → Around the Leagues: auto (the BottomLine on terminals 30 rows or taller; the default), on or off (off hides the rail's too).
+In the Clubhouse layout the day's scores are on the rail under AROUND THE LEAGUES, whichever league is on screen: one league a page, each under the league's name on a square bar as wide as the rail, the pages one under another with a new one on top every few seconds, your teams' games at the top of their league's with a ★. In the Classic layout, and when the rail folds into the strip, they are the BottomLine, a sports channel's ticker on the row above the bottom line: one league at a time, a new page every five seconds, your teams first under ★ YOUR TEAMS. A game reads away team first: `KC 24 BUF 21 2:13 4th`, `MSU 10 9 UCLA 28 F` (9 is UCLA's ranking) or `HOU ATL 7:30p`. A click on a game opens it. Settings → Game day → Around the Leagues: auto (the BottomLine on terminals 30 rows or taller; the default), on or off (off hides the rail's too).
 
 ### The live wire (every league)
 
-While the league on screen has a game on, and for five minutes after, the wire takes the rail's lower part under THE WIRE, newest first, each item a card: its tag (▲ UPSET ALERT, BIG NIGHT, GOAL, FINAL ...) on a square bar as wide as the rail in the tag's own colour, the story under it, then the score with the clock at the right; a game being played starts at its score, and the night's finals and the games still to come are a game to a row. In the Classic layout, or with the rail folded, it is a crawl right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time:
+While the league on screen has a game on, and for five minutes after, the wire runs along the app's last row as a marquee, under the rail too: right to left, a cell at a time at a steady nine a second, behind THE WIRE and the league's name. Each tag (▲ UPSET ALERT, BIG NIGHT, GOAL, FINAL ...) is a square bar in the tag's own colour, then come the story, the score (the teams in their colours, the side ahead in bold) and the clock; the games being played run under one ON NOW bar, a dot apart, with a diamond between the rest:
+
+```
+ THE WIRE  CBB   ▌ ▲ UPSET ALERT  Missouri leads #24 Nebraska   MIZ 67  NEB 64  2:34 2nd    ◆    ▌ ON NOW   MIZ 67  NEB 64  2:34 2nd   ·   KU 22  CONN 33  3:11 1st
+```
+
+The rail keeps Around the Leagues meanwhile. In the Classic layout the wire is a crawl right to left above the BottomLine behind an NHL LIVE (CBB LIVE, NFL LIVE ...) bug, a cell at a time (with the rail folded it runs there too, in the marquee's look):
 
 ```
  NHL LIVE   GOAL  COL  N. MacKinnon (12), power-play goal, from C. Makar  puts them ahead   COL 2  CBJ 1  12:34 2nd  ◆
@@ -745,7 +751,7 @@ In every style sportst's numbers (its winner, its bet, the edge rating, the stak
 
 The choice is saved. A book's number far from every other book's (another market filed under the game) is left out, so it cannot skew the average or pose as an edge.
 
-**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, the signals against it); then the bets with no edge and the signals for and against. SPORTST'S READ: the projected margin, win chances and score, the four estimates and their weights, the adjustments and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); in basketball and football the tale of the tape and the **margin odds**: the projected margin as a curve with the spread marked, each side's chance to win, and by 1-5, 6-10 or 11 and up (football: 1-3, 4-7, 8 and up), to cover, and to go over at the posted total and five points either side (football: three).
+**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, Kalshi's price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, the signals against it); then the bets with no edge and the signals for and against. SPORTST'S READ: the projected margin, win chances and score, the four estimates and their weights, the adjustments and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in the Ledger and the Face-off as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours (the Report draws the projected margin as a curve with the spread marked, and gives the bands as 1-5, 6-10 or 11 and up; football 1-3, 4-7, 8 and up); then the chance to cover, and to go over at the posted total and five points either side (football: three).
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
@@ -990,7 +996,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo and its track, a golf course drawn from its map in its own pop-up, and **Kim's** original 8-bit portrait;
-- **pictures under the text:** the drive chart, win probability, the game flow, the Betting tab's margin odds, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **pictures under the text:** the drive chart, win probability, the game flow, the Betting tab's margin odds in the Report style, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
@@ -1441,7 +1447,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 | Action | Does |
 | --- | --- |
-| click | a screen, league, game or wire item on the rail or the strip: open it; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; M roster on a team's page: open the roster, and a player in it: his card; a soccer club's overview beside the table: its page; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or the calendar: close it |
+| click | a screen, league or game on the rail or the strip: open it; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; M roster on a team's page: open the roster, and a player in it: his card; a soccer club's overview beside the table: its page; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or the calendar: close it |
 | click again, double-click | open what is picked, as enter would |
 | wheel | move through the list, or scroll the pane under the pointer |
 | shift-drag | select text while the mouse is on |
@@ -1515,7 +1521,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `highlight_player` | `auto` | how the game's highlights play: auto, mpv or ffmpeg (in their card), window or browser |
 | `youtube_clips` | `true` | false: no YouTube for NFL and AHL clips, and no YouTube searches |
 | `ticker` | `auto` | Around the Leagues, the day's scores a league to a page (the Clubhouse rail's; the BottomLine along the foot in Classic): auto (the BottomLine on terminals 30 rows or taller), on or off |
-| `live_wire` | `true` | the crawl over the BottomLine while games are on; false hides it |
+| `live_wire` | `true` | the live wire while games are on (the Clubhouse's marquee along the foot, the Classic layout's crawl over the BottomLine); false hides it |
 | `score_alerts` | `true` | your teams' starts, scores and finals on the bottom line |
 | `score_bell` | `false` | ring the terminal bell with each score alert |
 | `card_cycle_seconds` | `8` | how often your teams' cards on the Overview turn to the next page when they do not all fit: 5, 8, 12, 20 or 30, or 0 for never |

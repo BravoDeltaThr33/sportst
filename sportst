@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.14.1"
+VERSION = "8.14.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -12549,6 +12549,7 @@ class CrtScreen:
         # the cells that move this frame (7.5.0) - a logo's glow, a leader's
         # blinking numbers and photo outline - row -> columns, left be the same
         self.calm = {}
+        self.glow_cost = 0.02       # how long the glow took lately (8.14.2)
 
     # -- on and off ----------------------------------------------------------
 
@@ -12864,8 +12865,11 @@ class CrtScreen:
         if self.boot is None and self.typing is None and self.fits(scr) and \
                 self.glow_changed() and self.glowing():
             self.glow_due = True
+            # 8.14.2: never in a crawl step's own present (draw_wire_only);
+            # the tick sends it where it fits between the steps
             if time.monotonic() - self.glow_at >= CRT_GLOW_EVERY and \
-                    (self.glow_stale or not self.hold_glow):
+                    (self.glow_stale or not self.hold_glow) and \
+                    not getattr(app, "crawl_step", False):
                 self.send_glow(app)
 
     def tick(self, app):
@@ -12922,8 +12926,17 @@ class CrtScreen:
             if self.glow_due and self.boot is None and \
                     (self.glow_stale or not self.hold_glow) and \
                     now - self.glow_at >= CRT_GLOW_EVERY \
-                    and self.fits(scr):
+                    and self.fits(scr) and self.glow_fits(app):
                 self.send_glow(app)
+
+    def glow_fits(self, app):
+        """8.14.2: whether the glow, as long as it took lately, is done
+        before the live wire's crawl steps again (always, without one); a
+        frame held for the step goes first (its own present sends it)."""
+        fits = getattr(app, "frame_fits", None)
+        if fits is None or not app.wire_moving():
+            return True
+        return not getattr(app, "frame_held", False) and fits(self.glow_cost)
 
     def wait_ms(self):
         """How soon tick() has something to do, in milliseconds."""
@@ -13346,7 +13359,15 @@ class CrtScreen:
 
     def send_glow(self, app):
         """Work out the glow from what is on the screen and send it: the
-        bloom, the colour fringes and the soft focus, each at its level."""
+        bloom, the colour fringes and the soft focus, each at its level.
+        8.14.2: how long it took kept (glow_cost, glow_fits)."""
+        began = time.monotonic()
+        try:
+            self._send_glow(app)
+        finally:
+            self.glow_cost = max(time.monotonic() - began, self.glow_cost * 0.9)
+
+    def _send_glow(self, app):
         self.glow_due = self.glow_stale = False
         self.glow_at = time.monotonic()
         geometry = self.glass.geometry if self.glass else None
@@ -24886,11 +24907,27 @@ def season_label(league, year):
     return str(year)
 
 
+_UNPLAYED = {}       # id(payload) -> (payload, its answer), 8.14.2
+
+
 def standings_unplayed(data):
     """The season year of a standings payload in which nobody has played a
-    game yet, or None."""
+    game yet, or None. 8.14.2: the answer kept for the payload (a walk of
+    every team, which the Betting tab asked for twice a frame: a college
+    basketball table took 10 to 40 ms each time)."""
     if not isinstance(data, dict):
         return None
+    kept = _UNPLAYED.get(id(data))
+    if kept is not None and kept[0] is data:
+        return kept[1]
+    answer = _standings_unplayed(data)
+    if len(_UNPLAYED) >= 4:
+        _UNPLAYED.clear()
+    _UNPLAYED[id(data)] = (data, answer)
+    return answer
+
+
+def _standings_unplayed(data):
     groups = []
     walk_standings(dig(data, "content", "standings", default=data) or data, [], groups)
     played = 0
@@ -40516,6 +40553,8 @@ def info_betting(league):
     if sport_of(league) in ("basketball", "football") and not is_olympic(league):
         bands = "1-3, 4-7 and 8 or more" if sport_of(league) == "football" else \
             "1-5, 6-10 and 11 or more"
+        bars = "1-3, 4-7, 8-14 and 15 or more" if sport_of(league) == "football" else \
+            "1-5, 6-10, 11-15 and 16 or more"
         sections.insert(2, (f"{'Football' if sport_of(league) == 'football' else 'Basketball'}"
                             ": the match-up", [
             ("Tale of the tape", "the two teams from the standings: record, points for "
@@ -40524,17 +40563,21 @@ def info_betting(league):
                                  "visitor's road record beside the home team's home "
                                  "record; green is the better of the two. A team with "
                                  "no games yet has none"),
-            ("Margin odds", "a picture of sportst's projected margin as a normal curve "
-                            "(in Kitty, Ghostty and WezTerm a smooth one, shaded, the spread a "
-                            "gold dashed line), in THE MATCH-UP card, the "
-                            "visitor's wins on the left in its "
-                            "colour and the home team's on the right (┊ marks the "
-                            "spread); then each side's chance to win, and to win by "
-                            + bands + ", the favourite's chance to cover, and the "
+            ("Margin odds", "sportst's projected margin, in THE MATCH-UP card. In "
+                            "the Ledger and the Face-off as bars: each side's chance to "
+                            "win, then to win by " + bars + ", a band to a row - the "
+                            "visitor's bars run left from the bands in its colour, the "
+                            "home team's right in its own, the chances beside the "
+                            "bands. In the other styles a picture of it as a normal "
+                            "curve (in Kitty, Ghostty and WezTerm a smooth one, shaded, "
+                            "the spread a gold dashed line), the visitor's wins on the "
+                            "left and the home team's on the right (┊ marks the "
+                            "spread), then each side's chance to win, and to win by "
+                            + bands + ". Last the favourite's chance to cover and the "
                             "chance of the over at the posted total and "
                             + ("three" if sport_of(league) == "football" else "five")
                             + " either side. The bets' own chances come from the model "
-                            "above, not from this picture"),
+                            "above, not from these"),
         ]))
     if league in ("nhl", "ahl"):
         sections.insert(2, ("Hockey: the match-up", [
@@ -40754,13 +40797,18 @@ def info_clubhouse(app):
                      "Settings, Display, Rail leagues can show them all), then the "
                      "day's games under AROUND THE LEAGUES, a league to a "
                      "page, each under its league's name on a square bar as wide as the "
-                     "rail, with your teams' games starred at the top of theirs, or the "
-                     "live wire while the league on screen has a game on (and five "
-                     "minutes after), each item a card: its tag (▲ UPSET ALERT, BIG "
-                     "NIGHT, GOAL ...) on a square bar in its own colour, the story under "
-                     "it and the score with the clock at the right; the finals and the "
-                     "games to come a game to a row. Your teams themselves are "
+                     "rail, with your teams' games starred at the top of theirs, "
+                     "whichever league is picked. Your teams themselves are "
                      "the Overview's cards."),
+        ("the marquee", "The live wire, while the league on screen has a game on (and "
+                        "five minutes after): the app's last row, under the rail too, "
+                        "its items running right to left at a steady pace behind THE "
+                        "WIRE and the league's name - each tag (▲ UPSET ALERT, BIG "
+                        "NIGHT, GOAL ...) on a square bar in its own colour, then the "
+                        "story, the score (the side ahead in bold) and the clock; the "
+                        "games being played under one ON NOW bar, a dot apart, a "
+                        "diamond between the rest. A click on an item opens its game; "
+                        "Settings, Game day, Live wire turns it off."),
         ("the header", "The screen, the league and its week or day, the games live now "
                        "and the time."),
         ("labels", "Each panel's title in capitals above it instead of a box round it; a "
@@ -41975,8 +42023,8 @@ HELP_TEXT = [
                         "(6.22.0)"),
     ("two panes", "each scrolls on its own: j / k, J / K, PgDn, home / end scroll the "
                   "lit one; the wheel scrolls the one under the pointer and lights it"),
-    ("the rail", "Clubhouse layout: a click opens a screen, a league, a game under "
-                 "AROUND THE LEAGUES or a wire item. Its leagues are those in season (P has them all; "
+    ("the rail", "Clubhouse layout: a click opens a screen, a league or a game under "
+                 "AROUND THE LEAGUES. Its leagues are those in season (P has them all; "
                  "Settings, Display, Rail leagues). Another league picked turns its "
                  "wordmark into the league's name for three seconds, one of five turns "
                  "at random (Settings, Display, League name turns)"),
@@ -42166,10 +42214,13 @@ HELP_TEXT = [
     ("j / k  h / l  (Z)", "the day's next / previous game (event); enter opens it"),
     ("R, esc  (Z)", "refresh now · close (Q or Z close it too)"),
     ("Around the Leagues", "the Clubhouse rail's: every league's games today, a "
-                           "league to a page under its name, ★ yours first"),
+                           "league to a page under its name, ★ yours first, whichever "
+                           "league is picked"),
     ("BottomLine", "the same as a ticker over the bottom line (Classic layout, or the "
                    "rail folded)"),
-    ("Live wire", "every league while games are on: a crawl over the BottomLine - "
+    ("Live wire", "every league while games are on: in the Clubhouse a marquee "
+                  "along the app's foot, under the rail too (over the BottomLine when "
+                  "the rail folds), in the Classic layout a crawl over the BottomLine - "
                   "goals and power plays, runs and big nights, touchdowns, runs "
                   "scored, upsets, finals; click one to open its game. It moves one "
                   "cell at a time at a steady pace (7.5.0)"),
@@ -56218,6 +56269,10 @@ WIRE_BEAT = 1.0 / WIRE_SPEED
 WIRE_FRESH = 15 * 60        # how long a goal, a fight or a final stays news
 WIRE_LIFE = {"pp": 120, "en": 180, "start": 300}    # news that goes stale sooner
 WIRE_GAP = "     ◆     "
+# 8.14.2: the Clubhouse's marquee - a diamond between its items, a dot
+# between the games being played (marquee_lap)
+MARQUEE_GAP = "    ◆    "
+MARQUEE_DOT = "   ·   "
 WIRE_MAJORS = {"MAJ": "MAJOR", "MAT": "MATCH PENALTY", "GMI": "GAME MISCONDUCT",
                "PS": "PENALTY SHOT"}
 
@@ -56861,7 +56916,7 @@ def wire_chip(league, event, facts=None, upset=None):
 
 WIRE_BARS = {"upsetbar": "wirebarupset", "wiregoal": "wirebargoal", "wirepp": "wirebarpp",
              "wiremajor": "wirebarmajor", "wirefinal": "wirebarfinal",
-             "wiretag": "wirebartag"}       # a wire tag's chip -> its bar in the rail
+             "wiretag": "wirebartag"}       # a wire tag's chip -> its square bar
 
 
 def wire_tag_kind(style):
@@ -56869,26 +56924,6 @@ def wire_tag_kind(style):
     else None."""
     name = (style or "").lstrip("(") if isinstance(style, str) else ""
     return name if name in WIRE_BARS else None
-
-
-def wire_bar_row(text, kind, width):
-    """A wire tag as the rail's square bar, as wide as the rail: a lamp in
-    the tag's colour at its left, the tag in it on a soft tint of it."""
-    style = WIRE_BARS[kind]
-    label = (" " + text)[:max(0, width - 1)]
-    return Line([("▌", style), (label.ljust(max(0, width - 1)), style)])
-
-
-def wire_score_at(spans):
-    """Where wire_score's five spans ('COL', ' 2', '  ', 'CBJ', ' 1', its
-    spaces no-break ones) start in `spans`, else None."""
-    for i in range(1, len(spans) - 3):
-        text = spans[i][0]
-        if text.startswith(NBSP) and text.strip(NBSP) and \
-                spans[i + 1][0] and not spans[i + 1][0].strip(NBSP) and \
-                spans[i + 3][0].startswith(NBSP) and spans[i - 1][0].strip():
-            return i - 1
-    return None
 
 
 def wire_strip(spans):
@@ -56904,123 +56939,62 @@ def wire_strip(spans):
     return spans
 
 
-def wire_text_rows(spans, width):
-    """Spans wrapped a space in from the rail's edge; the upset's own orange
-    (upsetsoft) as plain text under its bar."""
-    spans = [(text, "normal" if style == "upsetsoft" else style)
-             for text, style in wire_strip(spans)]
-    if not spans:
-        return []
-    return [Line([(" ", "normal")] + list(row)) for row in wrap_words(Line(spans), width - 1)]
-
-
-def wire_ends_row(left, right, width):
-    """`left` (spans) a space in, `right` (text) against the rail's right
-    edge, on one row where both fit (a score's two spaces made one if that
-    does it), else two."""
-    left = list(left)
-    if not right:
-        return [Line([(" ", "normal")] + left)]
-    right = right.replace(NBSP, " ")[:width]
-    squeezed = [(text.replace(NBSP * 2, NBSP), style) for text, style in left]
-    for gap, spans in ((2, left), (1, left), (1, squeezed)):
-        used = sum(len(t) for t, _ in spans)
-        if 1 + used + gap + len(right) <= width:
-            return [Line([(" ", "normal")] + spans +
-                         [(" " * (width - 1 - used - len(right)), "normal"), (right, "muted")])]
-    return [Line([(" ", "normal")] + left),
-            Line([(" " * (width - len(right)), "normal"), (right, "muted")])]
-
-
-def wire_clock_row(rows, clock, width):
-    """A clock (a goal's '12:34 2nd') against the rail's right edge: on the
-    last row of the story where it fits, else on a row of its own."""
-    clock = clock.replace(NBSP, " ")[:width]
-    if rows:
-        used = sum(len(t) for t, _ in rows[-1])
-        if used + 2 + len(clock) <= width:
-            rows[-1] = Line(list(rows[-1]) + [(" " * (width - used - len(clock)), "normal"),
-                                              (clock, "muted")])
-            return rows
-    rows.append(Line([(" " * (width - len(clock)), "normal"), (clock, "muted")]))
-    return rows
-
-
-def rail_wire_rows(line, width):
-    """8.14.1: one item of the live wire as a card in the rail (the
-    Clubhouse layout): its tag on a square bar as wide as the rail - a lamp
-    in the tag's colour at its left, the tag in it on a soft tint of it -
-    then the story a space in, wrapped, and the score with the clock against
-    the right edge; a game being played starts at its score (an upset in it
-    on a bar of its own above); the finals and the games to come a game to a
-    row under theirs. Lines, each at most `width` wide."""
-    spans = [(text, style) for text, style in line]
-    if not spans or width < 12:
-        return [Line(spans)]
-    lead = None
-    if wire_tag_kind(spans[0][1]):
-        lead = (spans[0][0].strip(), wire_tag_kind(spans[0][1]))
-        spans = spans[1:]
-    rows = []
-    if getattr(line, "wire_list", False):
-        # the finals, the games still to come: a game to a row
-        if lead:
-            rows.append(wire_bar_row(lead[0], lead[1], width))
-        games, current = [], []
-        for text, style in spans:
-            if text.strip() == "·" and style == "muted":
-                games.append(current)
-                current = []
-            else:
-                current.append((text, style))
-        games.append(current)
-        for game in games:
-            game = wire_strip(game)
-            if not game:
+def marquee_spans(line):
+    """8.14.2: one item of the live wire as the Clubhouse's marquee runs it
+    along the app's foot, on one line: each tag (▲ UPSET ALERT, BIG NIGHT,
+    GOAL, POWER PLAY, FINALS ...) a square bar - a lamp (▌) in the tag's
+    colour, the tag in bold on a soft tint of it (WIRE_BARS), never a
+    rounded chip, which the edge would cut into a lone cap - then the story,
+    the score with the teams in their colours and the side ahead in bold,
+    and the clock, quiet; the no-break spaces plain ones."""
+    out = []
+    for text, style in line:
+        kind = wire_tag_kind(style)
+        if kind:
+            label = text.strip()
+            if not label:
                 continue
-            right = ""
-            if len(game) > 1 and game[-1][1] in ("muted", "dim"):
-                right = game[-1][0].strip(" " + NBSP)
-                game = wire_strip(game[:-1])
-            rows.extend(wire_ends_row(game, right, width))
-        return rows
-    # an upset inside the item (a game being played, a final) takes the bar
-    tag, story = lead, []
-    upset = next((i for i, (_, style) in enumerate(spans)
-                  if wire_tag_kind(style) == "upsetbar"), None)
-    if upset is not None:
-        text = spans[upset][0].strip()
-        if lead and lead[1] != "upsetbar":
-            text = f"{text} · {lead[0]}"
-        tag, story, spans = (text, "upsetbar"), spans[upset + 1:], spans[:upset]
-    if tag:
-        rows.append(wire_bar_row(tag[0], tag[1], width))
-    at = wire_score_at(spans)
-    if at is None:
-        # no score (a puck drop, a fight): the story, its clock at the right
-        body, clock = wire_strip(spans), ""
-        if (len(body) > 1 and body[-1][1] == "muted" and
-                (body[-2][0].endswith("  ") or spans[-1][0].startswith("  "))):
-            clock, body = body[-1][0].strip(" " + NBSP), body[:-1]
-        text = wire_text_rows(body, width) + wire_text_rows(story, width)
-        rows.extend(wire_clock_row(text, clock, width) if clock else text)
-        return rows
-    score, body, after = spans[at:at + 5], spans[:at], spans[at + 5:]
-    clock = ""
-    if after and after[0][1] == "muted":
-        clock, after = after[0][0].strip(" " + NBSP), after[1:]
-    if lead:
-        # the news: what happened, then the score it left
-        for part in (body, story, after):
-            rows.extend(wire_text_rows(part, width))
-        rows.extend(wire_ends_row(score, clock, width))
-    else:
-        # a game being played: its score, then what else is on (a power
-        # play, a run, the ball)
-        rows.extend(wire_text_rows(story, width))
-        rows.extend(wire_ends_row(score, clock, width))
-        rows.extend(wire_text_rows(after, width))
-    return rows
+            if out and not out[-1][0].endswith(" "):
+                out.append((" ", "normal"))
+            out.append(("▌", WIRE_BARS[kind]))
+            out.append((f" {label} ", WIRE_BARS[kind]))
+            continue
+        text = text.replace(NBSP, " ")
+        if text:
+            out.append((text, style))
+    return wire_strip(out)
+
+
+def marquee_bug(league):
+    """8.14.2: the marquee's bug, still at its left while the items run in
+    under it: THE WIRE on the bar the rail's section names have, then the
+    league's short name."""
+    short = LEAGUE_SHORT.get(league) or str(league or "").upper()
+    return [(" THE WIRE ", "tabsel"), (f" {short} ", "wiretag")]
+
+
+def marquee_playing(line, ident):
+    """Whether an item of a lap is a game being played (wire_chip's): one
+    with a game to open that starts at its score, not at a tag."""
+    return ident is not None and bool(line) and not wire_tag_kind(line[0][1])
+
+
+def marquee_lap(lap):
+    """8.14.2: one lap of the wire (App.wire_lap's (line, ident) items) as
+    the marquee's segments, (Line, ident): each item on one line
+    (marquee_spans) and the gap after it - a diamond between items, and the
+    games being played under one ON NOW bar, a dot apart."""
+    items = [(marquee_spans(line), ident, marquee_playing(line, ident))
+             for line, ident in lap]
+    items = [item for item in items if item[0]]
+    out = []
+    for index, (spans, ident, playing) in enumerate(items):
+        if playing and not (index and items[index - 1][2]):
+            spans = [("▌", "wirebartag"), (" ON NOW ", "wirebartag"), ("  ", "normal")] + spans
+        dot = playing and index + 1 < len(items) and items[index + 1][2]
+        gap = (MARQUEE_DOT, "muted") if dot else (MARQUEE_GAP, "border")
+        out.append((Line(list(spans) + [gap]), ident))
+    return out
 
 
 def wire_slate_lines(league, events):
@@ -57040,7 +57014,7 @@ def wire_slate_lines(league, events):
                 line.add(f" {tail.split('/', 1)[1]}", "muted")
             # 8.0.0: one game is not split over two of the rail's rows
             line[start:] = [(text.replace(" ", NBSP), style) for text, style in line[start:]]
-        line.wire_list = True           # 8.14.1: the rail draws it a game to a row
+        line.wire_list = True           # a list of games (8.14.1)
         out.append(line)
     later = [e for e in events if e["state"] == "pre"]
     if later:
@@ -58505,7 +58479,92 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
             part = chance(lo, hi) if sign > 0 else chance(-hi, -lo)
             line.add(f"  by {label} {part * 100:.0f}%", "dim")
         lines.append(fit_line(line, width))
+    lines.extend(margin_bets_lines(model, event, league, width, spread, total))
+    return [fit_line(line, width) for line in lines]
+
+
+# 8.14.2: the bands the margin bars count a win by, by sport
+MARGIN_BANDS = {
+    "football": ((0.5, 3.5, "1-3"), (3.5, 7.5, "4-7"), (7.5, 14.5, "8-14"),
+                 (14.5, 1e9, "15+")),
+    "basketball": ((0.5, 5.5, "1-5"), (5.5, 10.5, "6-10"), (10.5, 15.5, "11-15"),
+                   (15.5, 1e9, "16+")),
+}
+
+
+def margin_bars_lines(model, event, league, width, spread=None, total=None):
+    """8.14.2: the margin odds as bars, for the Ledger's and the Face-off's
+    match-up card - each side's chance to win, then to win by so much, a
+    band to a row: the visitor's bars run left from the bands and the home
+    side's right, each in its own colours, the chances beside the bands -
+    then the spread's and the total's chances. Text alone (no picture), so
+    it draws the same in every terminal and at any size."""
+    if not model or model.get("margin") is None or not model.get("proj"):
+        return []
+    sigma = MODEL.get(league, MODEL["nfl"])["sigma"]
+    margin = model["margin"]
+    away, home = event["away"], event["home"]
+
+    def chance(lo, hi):
+        return norm_cdf((hi - margin) / sigma) - norm_cdf((lo - margin) / sigma)
+
+    leader, by = (home, margin) if margin >= 0 else (away, -margin)
+    said = next((text for text in (f"  sportst has {leader['abbr']} by {by:.1f}",
+                                   f"  {leader['abbr']} by {by:.1f}")
+                 if len("Margin odds" + text) <= width), "")
+    lines = [heading("Margin odds").add(said, "muted")]
+    bands = MARGIN_BANDS["football" if sport_of(league) == "football" else "basketball"]
+    rows = [(f"by {label}", chance(-hi, -lo), chance(lo, hi)) for lo, hi, label in bands]
+    label_w = max(len(name) for name, _, _ in rows + [("to win", 0, 0)])
+    # each side's bar: what is left of the width, up to 22 cells
+    half = clamp((width - label_w - 16) // 2, 3, 22)
+    peak = max(max(a, h) for _, a, h in rows) or 1
+    away_ink = THEME.style(league, away, fallback="accent")
+    home_ink = THEME.style(league, home, fallback="accent")
+
+    def pct(p):
+        return "<1%" if p < 0.005 else f"{p * 100:.0f}%"
+
+    def bar(p, left):
+        # three quarters of the row high, so each band's bar stands apart
+        # from the next; one cell at least for a chance that rounds to one
+        cells = int(round(p / peak * half)) or (1 if p >= 0.005 else 0)
+        return ("▆" * cells).rjust(half) if left else ("▆" * cells).ljust(half)
+
+    def row(left, a, name, h, right, a_style, h_style, name_style):
+        line = Line().add("  ")
+        line.add(left, a_style[0]).add(" ")
+        line.add(f"{a:>4}", a_style[1]).add("  ")
+        line.add(f"{name:<{label_w}}", name_style).add("  ")
+        line.add(f"{h:<4}", h_style[1]).add(" ")
+        line.add(right, h_style[0])
+        return merge_spans(line)
+
+    wa, wh = norm_cdf(-margin / sigma), norm_cdf(margin / sigma)
+    lines.append(row(
+        f"{away['abbr']:>{half}}", pct(wa), "to win", pct(wh), f"{home['abbr']:<{half}}",
+        (THEME.style(league, away, bold=True, fallback="accent"),
+         "bold" if wa >= wh else "normal"),
+        (THEME.style(league, home, bold=True, fallback="accent"),
+         "bold" if wh >= wa else "normal"), "muted"))
+    for name, a, h in rows:
+        lines.append(row(bar(a, True), pct(a), name, pct(h), bar(h, False),
+                         (away_ink, "bold" if a > h else "normal"),
+                         (home_ink, "bold" if h > a else "normal"), "muted"))
+    lines.extend(margin_bets_lines(model, event, league, width, spread, total))
+    return [fit_line(line, width) for line in lines]
+
+
+def margin_bets_lines(model, event, league, width, spread=None, total=None):
+    """The margin odds' last lines (8.14.2: the curve's and the bars'
+    alike): the posted spread's chance to cover, and the total's chance to
+    go over it and the marks either side, by sportst's projection."""
+    cfg = MODEL.get(league, MODEL["nfl"])
+    sigma, tsigma = cfg["sigma"], cfg["tsigma"]
+    margin = model["margin"]
+    lines = []
     if spread is not None:
+        cover = -spread                               # the home margin it takes
         covers = 1 - norm_cdf((cover - margin) / sigma)
         side = "home" if spread <= 0 else "away"
         number = spread if side == "home" else -spread
@@ -58537,7 +58596,7 @@ def margin_odds_lines(model, event, league, width, spread=None, total=None):
             lines[-1] = joined
         else:
             lines.append(fit_line(line, width))
-    return [fit_line(line, width) for line in lines]
+    return lines
 
 
 def bball_team_stats(summary):
@@ -62422,8 +62481,10 @@ INFO_GAME_DAY = [
                  "crawl runs right to left above the BottomLine (college: the ranked "
                  "games and your teams'). First the news, newest first, then every game "
                  "on, tonight's finals and what is still to come. In the Clubhouse "
-                 "rail (THE WIRE) each item is a card instead: its tag on a square bar "
-                 "in its colour, the story, then the score and the clock. News stays on "
+                 "it is a marquee along the app's last row, under the rail too (THE "
+                 "WIRE and the league at its left): each tag on a square bar in its "
+                 "colour, then the story, the score and the clock, the games on under "
+                 "one ON NOW bar. News stays on "
                  "it for fifteen minutes. It moves one cell at a time, nine a second, on a "
                  "steady beat of its own (7.5.0), and CRT mode's typewriter, trails "
                  "and flash leave it be, so it reads smoothly. Click an item to open its "
@@ -72761,10 +72822,10 @@ SETTING_GROUPS = [
          "help": "How the screen is laid out. Clubhouse: a rail down the left with the "
                  "screens, the leagues in season (how many games are on in each; Rail "
                  "leagues) and "
-                 "AROUND THE LEAGUES (the day's games, a league to a page) or the live "
-                 "wire; a "
+                 "AROUND THE LEAGUES (the day's games, a league to a page); a "
                  "header across the top; each panel's title as a label in capitals "
-                 "instead of a box; a hairline between a list and what is picked in it. "
+                 "instead of a box; a hairline between a list and what is picked in it; "
+                 "the live wire as a marquee along the foot, under the rail too. "
                  "Narrower than 120 columns the rail folds into a strip of keys along "
                  "the top. Classic: the tab bar in a box across the top, every panel "
                  "outlined, the BottomLine and the wire along the foot."},
@@ -72928,7 +72989,9 @@ SETTING_GROUPS = [
                  "put, and the picked one stays in view as you move."},
         {"key": "live_wire", "label": "Live wire", "kind": "bool",
          "help": "While the league you are looking at has games on, a crawl runs "
-                 "across the screen above the BottomLine with what just happened: "
+                 "right to left with what just happened - in the Clubhouse layout a "
+                 "marquee along the app's last row, under the rail too, in the "
+                 "Classic layout (and when the rail folds) above the BottomLine: "
                  "hockey's goals (who, how, the score), power plays, pulled goalies, "
                  "fights and majors; basketball's runs, comebacks, late lead changes, "
                  "close finishes and big nights; football's touchdowns, field goals "
@@ -72944,8 +73007,9 @@ SETTING_GROUPS = [
          "help": "Sound the terminal bell with each score alert."},
         {"key": "score_flash", "label": "Flash your teams' scores", "kind": "bool",
          "help": "When one of your teams scores, a banner flashes in its colours for "
-                 "three seconds where the BottomLine ticker is (the live wire's row, or "
-                 "the bottom line, when the ticker is not shown): TOUCHDOWN ARKANSAS, "
+                 "three seconds where the BottomLine ticker is (the live wire's row - "
+                 "the Clubhouse's marquee - or the bottom line, when the ticker is not "
+                 "shown): TOUCHDOWN ARKANSAS, "
                  "FIELD GOAL TENNESSEE, SAFETY, DETROIT GOAL, ST LOUIS HOME RUN, ST LOUIS "
                  "RUN. "
                  "In basketball only a made three, from the play by play: OKC THREE. "
@@ -74282,6 +74346,7 @@ class App:
         self.bet_scroll = dict(BET_SCROLL)      # the styles' places (list, detail ...)
         self._bet_showing = "games"     # what the Betting tab drew last
         self._bet_has = (False, False)  # (games to come, results) it had to show
+        self._bet_table = None          # 8.14.2: (payload, key, the tape's table)
         self.bet_rolled = False         # 8.14.1: space - the Ledger's / Face-off's slate rolled up
         self.stats_sort = {}        # league -> stat key
         self.stats_view = {}        # league -> "All" or a stat group
@@ -74454,6 +74519,10 @@ class App:
         self.blinks = LeaderBlinks()
         self.final_glow = {"key": None, "glow": None}
         self.frames_drawn = 0
+        # 8.14.2: how long a whole frame takes lately (App.frame_fits), and
+        # whether a key or a click came since the last frame (run)
+        self.frame_cost = 0.05
+        self.keyed = self.frame_held = False
         self.calm = {}                     # screen row -> columns of cells that move
         UNDER["on"] = bool(self.graphics.enabled)
         self.cell = cell_pixels() if self.graphics.enabled else (10.0, 20.0)
@@ -75041,7 +75110,8 @@ class App:
         the tape, the odds of each score or margin - and the notes under it.
         8.14.1: odds_at(w), the odds drawn w wide (the Ledger's and the
         Face-off's match-up card, beside the tape where it is wide), and
-        started, how many games have (the slate's bottom edge)."""
+        started, how many games have (the slate's bottom edge). 8.14.2: the
+        margin odds as bars in those two styles (margin_bars_lines)."""
         event = row["event"]
         # as wide as the narrower column the match-up card can land in
         pane = max(40, min(76, int(width * 0.42) - 4)) if width >= 118 else \
@@ -75050,22 +75120,26 @@ class App:
         posted = row.get("line") or {}
         if self.league in ("nhl", "ahl"):
             standings = self.load_standings()
-            tape = tale_of_tape(event, hockey_table(standings.data, self.league)
-                                if standings.data else [], self.league, pane)
+            tape = tale_of_tape(event, self.bet_table(hockey_table, standings.data),
+                                self.league, pane)
         elif sport_of(self.league) in ("basketball", "football") and \
                 not is_olympic(self.league):
             standings = self.load_standings()
-            tape = bball_tape(event, basketball_table(standings.data, self.league)
-                              if standings.data else [], self.league, pane)
+            tape = bball_tape(event, self.bet_table(basketball_table, standings.data),
+                              self.league, pane)
         if self.league in ("nhl", "ahl", "chky"):
             def make(w):
                 return score_odds_lines(row.get("model"), event, self.league, w,
                                         posted.get("total"))
         elif sport_of(self.league) in ("basketball", "football") and \
                 not is_olympic(self.league):
+            # 8.14.2: as bars in the Ledger and the Face-off
+            odds_lines = margin_bars_lines if bet_style_key(
+                self.config.get("betting_style")) in SLATE_STYLES else margin_odds_lines
+
             def make(w):
-                return margin_odds_lines(row.get("model"), event, self.league, w,
-                                         posted.get("spread"), posted.get("total"))
+                return odds_lines(row.get("model"), event, self.league, w,
+                                  posted.get("spread"), posted.get("total"))
         made = {}
 
         def odds_at(w):
@@ -75088,6 +75162,18 @@ class App:
                      "of a bankroll. Problem gambling help: 1-800-GAMBLER.")
         return {"tape": [trim_line(line) for line in tape], "odds": odds, "notes": notes,
                 "odds_at": odds_at, "started": started}
+
+    def bet_table(self, maker, data):
+        """8.14.2: the standings table the tale of the tape reads (maker:
+        hockey_table or basketball_table), kept for the payload - every
+        team parsed each frame took a college basketball frame 20 to 80 ms."""
+        key = (maker.__name__, self.league)
+        kept = self._bet_table
+        if kept and kept[0] is data and kept[1] == key:
+            return kept[2]
+        table = maker(data, self.league) if data else []
+        self._bet_table = (data, key, table)
+        return table
 
     def draw_bet_canvas(self, canvas, top, height, width):
         """A Betting style's canvas on screen, and what the mouse can do on it:
@@ -76540,18 +76626,19 @@ class App:
         own columns, so its spots sit to the left of them."""
         self.hot(row, start - self.rail_w, end - self.rail_w, action, activate)
 
-    def draw_rail(self, height):
+    def draw_rail(self, height, rows=None):
         """The Clubhouse rail down the left (8.0.0): the wordmark (a picture
         two rows tall where the terminal shows them, 8.0.0; Broadcast
         Stripes since 8.0.0), the
-        screens with their keys, the leagues with their live games, and the
-        live wire while the league on screen has a game on - the BottomLine's
-        pages, your teams' games starred, when it has not. Everything on it
-        but the wordmark is clickable."""
+        screens with their keys, the leagues with their live games, and
+        AROUND THE LEAGUES, the BottomLine's pages, your teams' games
+        starred. Everything on it but the wordmark is clickable. 8.14.2:
+        `rows`, the rows it fills - all of `height` but the marquee's when
+        the live wire runs along the foot - laid out for the whole."""
         margin = self.stdscr.margin
         self.stdscr.margin = self.stdscr.bezel
         try:
-            self._draw_rail(height)
+            self._draw_rail(height if rows is None else rows, height)
         except curses.error:
             pass
         except Exception as exc:  # noqa: BLE001 - the rail is a frame, never a crash
@@ -76560,14 +76647,14 @@ class App:
         finally:
             self.stdscr.margin = margin
 
-    def _draw_rail(self, height):
+    def _draw_rail(self, height, tall=None):
         inner = RAIL_WIDTH - 3          # columns 1 .. RAIL_WIDTH-3, then a space and the hairline
         last = RAIL_WIDTH - 1
         normal = self.palette("normal")
         for row in range(height):
             self.put(row, 0, " " * last, normal)
             self.put(row, last, "│", self.palette("hair"))
-        tight = height < 44
+        tight = (height if tall is None else tall) < 44
         y = 0
         # the wordmark, Broadcast Stripes (8.0.0) - a picture two rows
         # tall where the terminal shows them (8.0.0), else two rows of
@@ -76640,9 +76727,9 @@ class App:
             self.rail_hot(y + row, x, x + half - 1,
                           lambda lg=league: self.rail_league(lg))
         y += (len(shown) + 1) // 2 + 1
-        # the live wire, or the BottomLine (8.0.0: no YOUR TEAMS section
-        # above it and no YOUR TEAMS page in it; your teams are the Overview's
-        # cards, and their games are starred in their league's page)
+        # Around the Leagues, the BottomLine's pages (8.0.0: no YOUR TEAMS
+        # section above it and no YOUR TEAMS page in it; your teams are the
+        # Overview's cards, and their games are starred in their league's page)
         if height - y >= 3:
             self.rail_news(y, height, inner)
 
@@ -76917,42 +77004,12 @@ class App:
         return False
 
     def rail_news(self, top, height, width):
-        """The rail's lower part: the live wire while the league on screen
-        has a game on (and for five minutes after), each item wrapped to the
-        rail; otherwise AROUND THE LEAGUES (BOTTOMLINE before 8.14.0): the
-        ticker's pages one under another, turning every few seconds, a league
-        to a page under its name on a square bar as wide as the rail, your
-        teams' games starred at the top of theirs (no YOUR TEAMS page,
-        8.0.0)."""
-        _, full_width = self.term.getmaxyx()
-        if self.wire_shown(height, full_width):
-            league = self.wire.get("league")
-            self.put(top, 1, "THE WIRE", self.palette("raillabel"))
-            tag = f"{LEAGUE_SHORT.get(league, '')} live"
-            self.put(top, width + 1 - len(tag), tag, self.palette("livered"))
-            y = top + 1
-            lap = self.wire_lap(league) if league else []
-            if not lap:
-                self.put(y, 1, "Waiting for the night's first look…"[:width],
-                         self.palette("muted"))
-                return
-            for line, ident in lap:
-                # 8.14.1: each item a card - its tag on a square bar, the
-                # story, the score and the clock (rail_wire_rows)
-                rows = rail_wire_rows(line, width) or [Line()]
-                if y + len(rows) > height:
-                    if not getattr(line, "wire_list", False) or y + 2 > height:
-                        break
-                    rows = rows[:height - y]        # a list shows what fits
-                for row in rows:
-                    self.draw_lines([row], y, 1, 1, width, 0)
-                    if ident:
-                        self.rail_hot(y, 1, width + 1,
-                                      lambda i=ident, lg=league: self.click_wire(lg, i))
-                    y += 1
-                if y < height:
-                    y += 1
-            return
+        """The rail's lower part, AROUND THE LEAGUES (BOTTOMLINE before
+        8.14.0): the ticker's pages one under another, turning every few
+        seconds, a league to a page under its name on a square bar as wide as
+        the rail, your teams' games starred at the top of theirs (no YOUR
+        TEAMS page, 8.0.0). 8.14.2: whatever league is on screen - the live
+        wire runs along the app's foot instead (App.draw_marquee)."""
         self.put(top, 1, "AROUND THE LEAGUES"[:width], self.palette("raillabel"))
         y = top + 1
         if str(self.config.get("ticker", "auto") or "auto") == "off":
@@ -77561,16 +77618,24 @@ class App:
             return
         if self.center and height >= 10 and width >= 50 and self.rail_w:
             # 8.0.0, the Clubhouse layout: the Game Center beside the rail,
-            # which has the BottomLine and the wire
+            # which has Around the Leagues; 8.14.2: the live wire along the
+            # foot, under both
             self.erase(height, width)
             self.hotspots, self.wheel_zones = [], []
             self.wire["row"] = None
             self._slate_all = True
-            self.draw_center(height - 1, width - 1)
-            self.draw_footer(width - 1, height)
-            self.draw_rail(height)
+            marquee = self.wire_shown(height, width)
+            foot = height - 1 if marquee else height
+            self.draw_center(foot - 1, width - 1)
+            self.draw_footer(width - 1, foot)
+            self.draw_rail(height, foot)
+            if marquee:
+                self.draw_marquee(height - 1)
             if self.next_banner():
-                self.draw_banner(height - 1, width - 1)
+                if marquee:
+                    self.draw_banner(height - 1, 0, across=True)
+                else:
+                    self.draw_banner(height - 1, width - 1)
             if self.show_help or self.show_info:
                 self.hotspots, self.wheel_zones = [], []    # clicks go to the pop-up
                 self._overlay = True
@@ -77605,8 +77670,11 @@ class App:
             self._overlay = True
             self.draw_kim(height, width)
             self._overlay = False
-            self.put(height - 1, 0, " " * (width - 1), self.palette("normal"))
-            self.draw_footer(width - 1, height)
+            # 8.14.2: the bottom line over the marquee where it runs
+            foot = (height - 1 if self.wire.get("full") and self.wire.get("row") is not None
+                    else height)
+            self.put(foot - 1, 0, " " * (width - 1), self.palette("normal"))
+            self.draw_footer(width - 1, foot)
             self.present(full=False)
             return
         self.erase(height, width)
@@ -77625,7 +77693,11 @@ class App:
         # classic one its boxed tab bar
         body_top = (1 if rail else 2) if club else 3
         ticker = not rail and self.ticker_shown(height, width)
-        wire = not rail and self.wire_shown(height, width)
+        # 8.14.2: beside the rail the live wire is a marquee along the app's
+        # last row, under the rail too (draw_marquee); the rail keeps AROUND
+        # THE LEAGUES whatever league is on screen
+        wire = self.wire_shown(height, width)
+        marquee = wire and rail
         self._slate_all = ticker or rail or self.tab_name == "Overview"
         body_height = height - body_top - 1 - (1 if ticker else 0) - (1 if wire else 0)
 
@@ -77656,7 +77728,7 @@ class App:
             self.draw_strip(layout_width)
         else:
             self.draw_tabbar(layout_width)
-        if wire:
+        if wire and not marquee:
             self.draw_wire_safely(height - 2 - (1 if ticker else 0), layout_width)
         if ticker:
             self.draw_ticker(height - 2, layout_width)
@@ -77665,11 +77737,17 @@ class App:
                 self.today_slate()      # score alerts read it even when hidden
             except Exception:  # noqa: BLE001 - alerts are a nicety, never a crash
                 pass
-        self.draw_footer(layout_width, height)
+        foot = height - 1 if marquee else height
+        self.draw_footer(layout_width, foot)
         if rail:
-            self.draw_rail(height)
+            self.draw_rail(height, foot)
+        if marquee:
+            self.draw_marquee(height - 1)
         if self.next_banner():
-            self.draw_banner(self.banner_row(height, ticker, wire), layout_width)
+            if marquee:
+                self.draw_banner(height - 1, 0, across=True)
+            else:
+                self.draw_banner(self.banner_row(height, ticker, wire), layout_width)
         if self.settings_card and self.tab_name != "Settings":
             self.close_settings_card()
         if self.roster and not (self.standings_team or self.stats_team or
@@ -82555,9 +82633,18 @@ class App:
         self.dirty = True
         return self.banner
 
-    def draw_banner(self, row, width):
+    def draw_banner(self, row, width, across=False):
         """The flashing banner across a row: the team's colours and gold in
-        turn, every quarter second."""
+        turn, every quarter second. 8.14.2: `across`, over the marquee, the
+        whole row under the rail too (CRT mode's bezel aside)."""
+        if across:
+            margin = self.stdscr.margin
+            self.stdscr.margin = self.stdscr.bezel
+            try:
+                self.draw_banner(row, self.stdscr.getmaxyx()[1] - 1)
+            finally:
+                self.stdscr.margin = margin
+            return
         banner = self.banner
         if not banner or row is None or row < 0:
             return
@@ -82766,7 +82853,11 @@ class App:
         return lap
 
     def wire_segment(self, line, ident):
-        line = Line(list(line) + [(WIRE_GAP, "border")])
+        if LOOK["clubhouse"]:
+            # 8.14.2: the marquee's look, a diamond after it
+            line = Line(marquee_spans(line) + [(MARQUEE_GAP, "border")])
+        else:
+            line = Line(list(line) + [(WIRE_GAP, "border")])
         return {"line": line, "width": len(line.text), "id": ident}
 
     def wire_breaking(self, items):
@@ -82782,16 +82873,24 @@ class App:
         for offset, item in enumerate(items):
             tape.insert(at + offset, self.wire_segment(item["line"], item["id"]))
 
-    def draw_wire(self, row, width):
+    def draw_wire(self, row, width, full=False):
         """The live wire: the league's night as a crawl, right to left, behind
-        its bug. Each item is a game: a click opens it."""
+        its bug. Each item is a game: a click opens it. 8.14.2: in the
+        Clubhouse layout the marquee's look (marquee_bug, marquee_lap);
+        `full`, drawn across the whole row under the rail (draw_marquee), so
+        its clicks are placed as the rail's are."""
         league = self.wire.get("league")
         if not league:
             return
-        bug = f" {LEAGUES[league]['name']} LIVE "
-        start = len(bug) + 2
+        marquee = LOOK["clubhouse"]
+        if marquee:
+            bug = marquee_bug(league)
+            start = 2 + sum(len(text) for text, _ in bug)
+        else:
+            bug = f" {LEAGUES[league]['name']} LIVE "
+            start = len(bug) + 2
         room = max(0, width - start - 1)
-        self.wire.update(row=row, width=room)
+        self.wire.update(row=row, width=room, full=full)
         tape = self.wire["tape"]
         self.wire_step(time.monotonic())
         while tape and self.wire["pos"] >= tape[0]["width"]:
@@ -82803,11 +82902,20 @@ class App:
             lap = self.wire_lap(league)
             if not lap:
                 break
-            tape.extend(self.wire_segment(line, ident) for line, ident in lap)
+            if marquee:
+                tape.extend({"line": line, "width": len(line.text), "id": ident}
+                            for line, ident in marquee_lap(lap))
+            else:
+                tape.extend(self.wire_segment(line, ident) for line, ident in lap)
         self.put(row, 0, " " * width, self.palette("normal"))
-        self.put_pill(row, 1, bug, "wirebug") if bug.startswith(" ") and bug.endswith(" ") \
-            else self.put(row, 1, bug, self.palette("wirebug"))
+        if marquee:
+            self.put_spans(row, 1, Line(bug))
+        elif bug.startswith(" ") and bug.endswith(" "):
+            self.put_pill(row, 1, bug, "wirebug")
+        else:
+            self.put(row, 1, bug, self.palette("wirebug"))
         self.hotspots = [spot for spot in self.hotspots if spot[0] != row]
+        hot = self.rail_hot if full else self.hot
         x, skip = start, self.wire["pos"]
         for segment in tape:
             if x >= start + room:
@@ -82817,8 +82925,7 @@ class App:
             self.put_spans(row, x, piece)
             used = len(piece.text)
             if segment["id"]:
-                self.hot(row, x, x + used,
-                         lambda ident=segment["id"]: self.click_wire(league, ident))
+                hot(row, x, x + used, lambda ident=segment["id"]: self.click_wire(league, ident))
             x += used
         if not tape:
             self.put(row, start, "Waiting for the night's first look…", self.palette("muted"))
@@ -82836,6 +82943,18 @@ class App:
             self.wire["pos"] += 1
             self.wire["beat"] = beat + WIRE_BEAT if now - beat < WIRE_BEAT else now + WIRE_BEAT
 
+    def frame_fits(self, cost=None):
+        """8.14.2: whether a whole frame ends before the crawl's next step:
+        one as long as the last ones took, and at least half a beat (one
+        far longer than the last now and then: new data), or `cost` seconds
+        (CRT mode's glow); at most most of a beat counts, as a longer one
+        goes just after a step all the same."""
+        beat = self.wire.get("beat")
+        if beat is None:
+            return True
+        cost = max(self.frame_cost, WIRE_BEAT / 2) if cost is None else cost
+        return time.monotonic() + min(cost, WIRE_BEAT * 0.8) + 0.004 < beat
+
     def wire_moving(self):
         """Whether the crawl steps between full frames now: it is on the
         screen and nothing is drawn over it."""
@@ -82844,26 +82963,42 @@ class App:
                  self.kim or self.article or self.crt_card or self.settings_card or
                  self.banner or self.roster or self.course_card)
 
-    def draw_wire_safely(self, row, width):
+    def draw_wire_safely(self, row, width, full=False):
         try:
-            self.draw_wire(row, width)
+            self.draw_wire(row, width, full)
         except curses.error:
             pass
         except Exception:  # noqa: BLE001 - the wire is a nicety, never a crash
             self.wire.update(tape=[], pos=0, row=None)
+
+    def draw_marquee(self, row):
+        """8.14.2: the live wire as the Clubhouse's marquee - the app's last
+        row, across the rail and the screen alike (inside CRT mode's bezel),
+        its items running right to left behind THE WIRE's bug."""
+        margin = self.stdscr.margin
+        self.stdscr.margin = self.stdscr.bezel
+        try:
+            self.draw_wire_safely(row, self.stdscr.getmaxyx()[1] - 1, full=True)
+        finally:
+            self.stdscr.margin = margin
 
     def draw_wire_only(self):
         """One step of the crawl, without drawing the rest of the screen."""
         row = self.wire.get("row")
         if not self.wire_moving():
             return
-        height, width = self.stdscr.getmaxyx()
-        if row >= height - 1:
-            return
-        self.draw_wire_safely(row, width - 1)
+        if self.wire.get("full"):
+            self.draw_marquee(row)
+        else:
+            height, width = self.stdscr.getmaxyx()
+            if row >= height - 1:
+                return
+            self.draw_wire_safely(row, width - 1)
+        self.crawl_step = True              # CRT mode's glow waits (8.14.2)
         try:
             self.present(full=False)
         finally:
+            self.crawl_step = False
             self.end_sync()
 
     def click_wire(self, league, ident):
@@ -86956,8 +87091,29 @@ class App:
                 time.monotonic() >= self.logo_next
             if logo_due and not self.logo_alone():
                 anim_due, logo_due = True, False
-            if self.dirty or kim_due or generation != self.last_generation or \
-                    now - self.last_draw > 1.0 or anim_due:
+            # 8.14.2: while the crawl runs, a frame goes where it ends before
+            # the crawl's next step - just after a step, with the whole beat
+            # to itself, if not sooner - so a long one (the Betting tab's
+            # take about a tenth of a second) holds no step back and the
+            # crawl keeps its pace: one for fresh data (twice a second at
+            # most), the clock (once a second), an animation (a glow, a
+            # blink) or a timer (the auto-refresh, the next page of cards);
+            # a key or a click, Ask Kim and the self test draw at once
+            crawl = not live and self.wire_moving()
+            routine = generation != self.last_generation or now - self.last_draw > 1.0
+            urgent = kim_due or (self.dirty and (self.keyed or self.post is not None))
+            self.keyed = False
+            held = waits = False
+            if crawl and not urgent and (self.dirty or routine or anim_due):
+                if not self.frame_fits():
+                    held = True                 # until just after the step
+                elif not (self.dirty or anim_due) and not (
+                        now - self.last_draw > 1.0 or
+                        (now - self.last_draw > 0.5 and generation != self.last_generation)):
+                    held = waits = True         # fresh data: not yet
+            anim_held = held and anim_due
+            self.frame_held = held              # CRT mode's glow waits for it
+            if not held and (self.dirty or kim_due or routine or anim_due):
                 # a frame fresh data drew (not a key): its changed numbers flash
                 self.crt.fresh = generation != self.last_generation and not self.dirty
                 # a frame only for what moves (a glow, a blink): CRT mode
@@ -86967,18 +87123,20 @@ class App:
                 self.last_generation = generation
                 self.last_draw = now
                 self.dirty = False
+                began = time.monotonic()
                 try:
                     self.draw()
                 except curses.error:
                     pass
                 finally:
                     self.anim_frame = False
+                    self.frame_cost = max(time.monotonic() - began, self.frame_cost * 0.9)
             elif logo_due:
                 try:
                     self.draw_logo_only()
                 except curses.error:
                     pass
-            elif not live and self.wire_moving() and time.monotonic() >= self.wire["beat"]:
+            elif crawl and time.monotonic() >= self.wire["beat"]:
                 try:
                     self.draw_wire_only()      # the crawl steps between full frames
                 except curses.error:
@@ -87011,10 +87169,19 @@ class App:
                     # woken for the crawl's next beat, to the millisecond
                     wait = max(1, min(wait, int((self.wire["beat"] - time.monotonic()) * 1000)
                                       + 1))
+                    if held:
+                        # 8.14.2: and for the frame held for it, when it may
+                        # go: just after the step (or fresh data's half second)
+                        soon = self.last_draw + 0.5 - time.time() if waits else 0
+                        if soon > 0:
+                            wait = max(1, min(wait, int(soon * 1000) + 1))
+                        elif self.frame_fits():
+                            wait = 1
             for due in (self.font_size_due, self.recolour_at[0] if self.recolour_at else None,
-                        None if live else self.anim_next, self.font_family_due,
+                        None if live or anim_held else self.anim_next,
+                        self.font_family_due,
                         None if live else self.card_flip_due,
-                        None if live else self.logo_next):
+                        None if live or anim_held else self.logo_next):
                 if due is not None:
                     wait = max(1, min(wait, int((due - time.monotonic()) * 1000) + 1))
             if self.roster and self.roster.get("due") and not self.roster.get("asked"):
@@ -87034,7 +87201,9 @@ class App:
                 wait = soon if wait is None else min(wait, soon)
             if wait is not None:
                 self.stdscr.timeout(wait)
-            running = self.handle_key(self.stdscr.getch())
+            key = self.stdscr.getch()
+            self.keyed = self.keyed or key != -1    # 8.14.2: draws at once
+            running = self.handle_key(key)
             self.poll_player()
             self.read_ahead()
             self.save_book()
