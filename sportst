@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.14.2"
+VERSION = "8.15.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -951,12 +951,22 @@ WORDMARK_BASE = 31.5            # their baseline, down from the box's top
 WORDMARK_STROKE = 2.9           # their strokes' radius
 WORDMARK_WIDE = 1.12            # how far they are stretched sideways
 WORDMARK_SHEAR = 13.0           # their slant, in degrees
-# its colours are the Clubhouse scheme's in every scheme, for now: the
-# letters in its title's cream, the full stop in its mint, and the stripes
-# mint, cream and a deep mint
+# its colours are the Clubhouse scheme's - the letters in its title's
+# cream, the full stop in its mint, and the stripes mint, cream and a deep
+# mint - in every scheme but the team themes (8.15.0), which have their own
+# (wordmark_colours)
 WORDMARK_INK, WORDMARK_DOT = "#F2F0EA", "#62D3B4"
 WORDMARK_STRIPES = ("#62D3B4", "#E6E4DE", "#2E9C80")
 WORDMARK_PNGS = {}
+
+
+def wordmark_colours(scheme=None):
+    """(ink, dot, stripes) of the rail's wordmark in colour scheme `scheme`
+    (the one on screen by default): a team theme's own (8.15.0), else the
+    Clubhouse's."""
+    entry = SCHEMES.get(scheme or CURRENT_SCHEME["name"]) or {}
+    ink, dot, stripes = entry.get("wordmark") or (WORDMARK_INK, WORDMARK_DOT, WORDMARK_STRIPES)
+    return ink, dot, tuple(stripes)
 
 
 class DistanceField:
@@ -1104,13 +1114,15 @@ def wordmark_letters(r, wide):
             "t": (tw, [t, [(r - 0.6, top), (tw - r, top)]])}
 
 
-def wordmark_png(cell, rows, ink=WORDMARK_INK, dot=WORDMARK_DOT, stripes=WORDMARK_STRIPES,
-                 max_cols=RAIL_WIDTH - 9):
+def wordmark_png(cell, rows, ink=None, dot=None, stripes=None, max_cols=RAIL_WIDTH - 9):
     """(PNG, columns) of the wordmark `rows` cells tall for cells of
     cell = (width, height) pixels and at most `max_cols` wide: its letters in
     `ink`, its full stop in `dot` and its three stripes in `stripes`
-    ("#RRGGBB" each), a pixel in from the left and centred top to bottom on a
-    clear ground. (None, 0) when it cannot be made."""
+    ("#RRGGBB" each; those left out the colour scheme's, wordmark_colours),
+    a pixel in from the left and centred top to bottom on a clear ground.
+    (None, 0) when it cannot be made."""
+    own_ink, own_dot, own_stripes = wordmark_colours()
+    ink, dot, stripes = ink or own_ink, dot or own_dot, stripes or own_stripes
     try:
         cw, ch = max(4.0, float(cell[0])), max(8.0, float(cell[1]))
         rows, max_cols = int(rows), int(max_cols)
@@ -1182,12 +1194,12 @@ def wordmark_png(cell, rows, ink=WORDMARK_INK, dot=WORDMARK_DOT, stripes=WORDMAR
 
 def wordmark_text():
     """The wordmark as two rows of text where pictures are not shown but
-    colour is (8.0.0): sportst. in bold with its full stop in mint,
-    then the first two stripes in sextants, the lower one leaning back. 20
-    columns and 19."""
+    colour is (8.0.0): sportst. in bold with its full stop in mint (a team
+    theme's own colours since 8.15.0, wordmark_colours), then the first two
+    stripes in sextants, the lower one leaning back. 20 columns and 19."""
     level, under = sextant_char(4 | 8), sextant_char(1 | 2)
-    ink, dot, first, second = (value.lstrip("#") for value in
-                               (WORDMARK_INK, WORDMARK_DOT) + WORDMARK_STRIPES[:2])
+    ink, dot, stripes = wordmark_colours()
+    ink, dot, first, second = (value.lstrip("#") for value in (ink, dot) + stripes[:2])
     return [Line([(" ", "normal"), ("sportst", f"@{ink}~b"), (".", f"@{dot}~b"),
                   ("  ", "normal"), (level * 9, f"@{first}")]),
             Line([(" " * 9, "normal"), (under * 9, f"@{second}"), (" ", "normal")])]
@@ -1363,8 +1375,9 @@ class LogoPlates:
         self.height = max(1, int(round(rows * ch)))
         self.oy = (rows * ch - box_h * self.scale) / 2
         self.lean = math.tan(math.radians(WORDMARK_SHEAR))
+        ink, dot, stripes = wordmark_colours()          # 8.15.0: the scheme's
         self.colours = [tuple(v / 255.0 for v in hex_to_rgb(value)) for value in
-                        (WORDMARK_INK, WORDMARK_DOT) + tuple(WORDMARK_STRIPES)]
+                        (ink, dot) + tuple(stripes)]
         self.r = WORDMARK_STROKE
         self.small = wordmark_letters(self.r, WORDMARK_WIDE)
         self.caps = wordmark_caps(self.r, WORDMARK_WIDE)
@@ -1874,7 +1887,7 @@ def logo_turn_sheet(cell, turn, old, new, tint=None):
     tint: CRT mode's (made off the main thread, as the glow sheets are).
     (None, 0, 0) when it cannot be made."""
     try:
-        key = (round(float(cell[0]), 2), round(float(cell[1]), 2))
+        key = (round(float(cell[0]), 2), round(float(cell[1]), 2), wordmark_colours())
         plates = LOGO_PLATES.get(key)
         if plates is None:
             LOGO_PLATES.clear()
@@ -1895,8 +1908,8 @@ def logo_text_cells(label):
     LOGO_TEXT_WIDTH (char, style) cells - the name in bold cream, its full
     stop in mint, two stripes in sextants, the lower one leaning back - and
     the column the upper stripe starts at."""
-    ink, dot, first, second = ("@" + value.lstrip("#") for value in
-                               (WORDMARK_INK, WORDMARK_DOT) + WORDMARK_STRIPES[:2])
+    ink, dot, stripes = wordmark_colours()
+    ink, dot, first, second = ("@" + value.lstrip("#") for value in (ink, dot) + stripes[:2])
     level, under = sextant_char(4 | 8), sextant_char(1 | 2)
     top = [(" ", "normal")] + [(char, ink + "~b") for char in label] + \
         [(".", dot + "~b"), (" ", "normal"), (" ", "normal")]
@@ -1915,8 +1928,8 @@ def text_turn_frames(turn, old, new, fps=LOGO_TURN_FPS):
     width = LOGO_TEXT_WIDTH
     grey, white = "@7A808A", "@F7FAF8~b"
     none = (" ", "normal")
-    ink, dot, first, second = ("@" + value.lstrip("#") for value in
-                               (WORDMARK_INK, WORDMARK_DOT) + WORDMARK_STRIPES[:2])
+    ink, dot, stripes = wordmark_colours()
+    ink, dot, first, second = ("@" + value.lstrip("#") for value in (ink, dot) + stripes[:2])
     level, under = sextant_char(4 | 8), sextant_char(1 | 2)
     shades = [ink, dot, first, second]
     n = max(2, int(round(LOGO_TURN_SECONDS[turn] * fps)))
@@ -41215,8 +41228,12 @@ def base_styles():
 #
 # The app's own colours (text, borders, headings, the cursor bar, the tab
 # bar) come from one scheme; team colours are drawn on top whatever the
-# scheme. Each is a palette in the spirit of a network's sports graphics of
-# the 1970s-90s; sportst is not affiliated with any of them.
+# scheme. The Clubhouse's own; four palettes in the spirit of a network's
+# sports graphics of the 1970s-90s; and (8.15.0) twenty team themes, each in
+# one team's own colours: its main colour on the bars and the cursor's
+# ground, its brightest in the headings, its dark in the ink, and the rail's
+# wordmark in its colours ("wordmark": the letters, the full stop and the
+# three stripes). sportst is not affiliated with any network or team.
 
 SCHEMES = {
     "espn": {
@@ -41268,8 +41285,202 @@ SCHEMES = {
         "tabsel_fg": "#0B0D11", "tabsel_bg": "#62D3B4", "good": "#6FD39A",
         "bad": "#FF6B6B", "background": "#0B0D11",
         "live": "#FF5A5F", "star": "#F4B740"},
+    # 8.15.0: the team themes - twenty, each from its team's own colours
+    # (its brand's, checked against ESPN's for the team)
+    "bears": {
+        "label": "Chicago Bears", "note": "navy and orange",
+        "normal": "#E9ECF1", "dim": "#A5A9B2", "muted": "#6E747F", "bold": "#FFFFFF",
+        "title": "#F3F5F8", "header": "#F37234", "accent": "#F37234",
+        "bright": "#F79C71", "border": "#324567", "subborder": "#481C15",
+        "sel_bg": "#1C2D50", "selbar": "#F37234", "seldim": "#BCBFC7", "tab": "#A5A9B2",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#C83803", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#060D1E", "live": "#FF5A5F", "star": "#F7A14A",
+        "wordmark": ("#F2F4F7", "#F37234", ("#E64100", "#F3F5F8", "#2A4A86"))},
+    "browns": {
+        "label": "Cleveland Browns", "note": "brown and orange",
+        "normal": "#EFE7DC", "dim": "#AEA69C", "muted": "#7A7269", "bold": "#FFFFFF",
+        "title": "#F6EEE3", "header": "#FF6A2B", "accent": "#FF6A2B",
+        "bright": "#FF976B", "border": "#5F4023", "subborder": "#3D2816",
+        "sel_bg": "#3A2410", "selbar": "#FF6A2B", "seldim": "#C4BCB1", "tab": "#AEA69C",
+        "tabsel_fg": "#2A1700", "tabsel_bg": "#FF3C00", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#160F07", "live": "#FF5A5F", "star": "#FFB347",
+        "wordmark": ("#F5F1EA", "#FF6A2B", ("#FF3C00", "#F6EEE3", "#7A4A22"))},
+    "lions": {
+        "label": "Detroit Lions", "note": "Honolulu blue and silver",
+        "normal": "#E5ECF2", "dim": "#A2ABB4", "muted": "#6B7782", "bold": "#FFFFFF",
+        "title": "#F2F6F9", "header": "#3AA5E3", "accent": "#3AA5E3",
+        "bright": "#75C0EB", "border": "#1D4A6E", "subborder": "#3E4B56",
+        "sel_bg": "#0A3352", "selbar": "#3AA5E3", "seldim": "#B8C1C8", "tab": "#A2ABB4",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#0076B6", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#041322", "live": "#FF5A5F", "star": "#F4B740",
+        "wordmark": ("#EFF4F7", "#2E9BDB", ("#0076B6", "#F2F6F9", "#B0B7BC"))},
+    "jaguars": {
+        "label": "Jacksonville Jaguars", "note": "teal, gold and black",
+        "normal": "#E5EEEC", "dim": "#A2ADAD", "muted": "#6B797B", "bold": "#FFFFFF",
+        "title": "#E2B443", "header": "#1FAABD", "accent": "#1FAABD",
+        "bright": "#62C4D1", "border": "#194F5A", "subborder": "#393820",
+        "sel_bg": "#06343C", "selbar": "#1FAABD", "seldim": "#B8C3C2", "tab": "#A2ADAD",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#006778", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#04161A", "live": "#FF5A5F", "star": "#E2B443",
+        "wordmark": ("#EFF5F4", "#D7A22A", ("#00869B", "#D7A22A", "#E5EEEC"))},
+    "raiders": {
+        "label": "Las Vegas Raiders", "note": "silver and black",
+        "normal": "#E4E6E8", "dim": "#A3A4A6", "muted": "#6E7071", "bold": "#FFFFFF",
+        "title": "#FFFFFF", "header": "#B9C0C4", "accent": "#B9C0C4",
+        "bright": "#CED3D6", "border": "#404448", "subborder": "#2B2E30",
+        "sel_bg": "#26292C", "selbar": "#B9C0C4", "seldim": "#B8BABC", "tab": "#A3A4A6",
+        "tabsel_fg": "#000000", "tabsel_bg": "#A5ACAF", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0A0B0C", "live": "#FF5A5F", "star": "#D9DEE1",
+        "wordmark": ("#EFF0F1", "#A5ACAF", ("#A5ACAF", "#FFFFFF", "#5C6266"))},
+    "vikings": {
+        "label": "Minnesota Vikings", "note": "purple and gold",
+        "normal": "#ECE8F3", "dim": "#ABA5B3", "muted": "#767081", "bold": "#FFFFFF",
+        "title": "#C7AEF5", "header": "#FFC62F", "accent": "#FFC62F",
+        "bright": "#FFD76D", "border": "#4F3D71", "subborder": "#634A24",
+        "sel_bg": "#2D174C", "selbar": "#FFC62F", "seldim": "#C0BCC9", "tab": "#ABA5B3",
+        "tabsel_fg": "#FFC62F", "tabsel_bg": "#4F2683", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#120A1F", "live": "#FF5A5F", "star": "#FFC62F",
+        "wordmark": ("#F4F1F8", "#FFC62F", ("#FFC62F", "#F2EEF8", "#7444C2"))},
+    "patriots": {
+        "label": "New England Patriots", "note": "nautical blue, red and silver",
+        "normal": "#E8ECF1", "dim": "#A4A9B2", "muted": "#6D737F", "bold": "#FFFFFF",
+        "title": "#F3F6F9", "header": "#F65A6E", "accent": "#F65A6E",
+        "bright": "#F98C9A", "border": "#334667", "subborder": "#3E4654",
+        "sel_bg": "#14294F", "selbar": "#F65A6E", "seldim": "#BABFC7", "tab": "#A4A9B2",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#C60C30", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#040C1E", "live": "#FF5A5F", "star": "#F4B740",
+        "wordmark": ("#F1F4F7", "#F0475D", ("#C60C30", "#F3F6F9", "#2C4D8A"))},
+    "steelers": {
+        "label": "Pittsburgh Steelers", "note": "black and gold",
+        "normal": "#ECEAE4", "dim": "#A8A8A5", "muted": "#727373", "bold": "#FFFFFF",
+        "title": "#FFFFFF", "header": "#FFB612", "accent": "#FFB612",
+        "bright": "#FFCC59", "border": "#41454B", "subborder": "#3F4447",
+        "sel_bg": "#2C2614", "selbar": "#FFB612", "seldim": "#BFBEBA", "tab": "#A8A8A5",
+        "tabsel_fg": "#101820", "tabsel_bg": "#FFB612", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0B0E12", "live": "#FF5A5F", "star": "#FFB612",
+        "wordmark": ("#F4F2EF", "#FFB612", ("#FFB612", "#FFFFFF", "#A5ACAF"))},
+    "titans": {
+        "label": "Tennessee Titans", "note": "Titans blue, red and white",
+        "normal": "#E7EDF4", "dim": "#A3ACB6", "muted": "#6D7785", "bold": "#FFFFFF",
+        "title": "#F4F7FB", "header": "#5AA4E6", "accent": "#5AA4E6",
+        "bright": "#8CBFEE", "border": "#2C4A6B", "subborder": "#4C101C",
+        "sel_bg": "#12314F", "selbar": "#5AA4E6", "seldim": "#BAC1CB", "tab": "#A3ACB6",
+        "tabsel_fg": "#04101F", "tabsel_bg": "#4495D2", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#051326", "live": "#FF5A5F", "star": "#F4B740",
+        "wordmark": ("#F1F4F8", "#E8333A", ("#4495D2", "#F4F7FB", "#D50A0A"))},
+    "commanders": {
+        "label": "Washington Commanders", "note": "burgundy and gold",
+        "normal": "#F1E9E1", "dim": "#B0A6A0", "muted": "#7C6F6C", "bold": "#FFFFFF",
+        "title": "#F7EFE7", "header": "#FFB612", "accent": "#FFB612",
+        "bright": "#FFCC59", "border": "#623B3B", "subborder": "#67430B",
+        "sel_bg": "#360D0D", "selbar": "#FFB612", "seldim": "#C6BCB6", "tab": "#B0A6A0",
+        "tabsel_fg": "#FFB612", "tabsel_bg": "#5A1414", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#190808", "live": "#FF5A5F", "star": "#FFB612",
+        "wordmark": ("#F7F2ED", "#FFB612", ("#FFB612", "#F7EFE7", "#8A2424"))},
+    "bulls": {
+        "label": "Chicago Bulls", "note": "red and black",
+        "normal": "#EEE9E7", "dim": "#AAA6A5", "muted": "#747170", "bold": "#FFFFFF",
+        "title": "#FFFFFF", "header": "#F7476A", "accent": "#F7476A",
+        "bright": "#F97E97", "border": "#553F44", "subborder": "#383637",
+        "sel_bg": "#3A0E18", "selbar": "#F7476A", "seldim": "#C1BCBB", "tab": "#AAA6A5",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#CE1141", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0C0A0B", "live": "#FF7A3D", "star": "#F4B740",
+        "wordmark": ("#F5F2F1", "#F2385B", ("#CE1141", "#FFFFFF", "#5A5A5A"))},
+    "heat": {
+        "label": "Miami Heat", "note": "red, yellow and black",
+        "normal": "#F2EAE3", "dim": "#ADA6A2", "muted": "#76706D", "bold": "#FFFFFF",
+        "title": "#FFFFFF", "header": "#F9A01B", "accent": "#F9A01B",
+        "bright": "#FBBC5F", "border": "#62383F", "subborder": "#5D3C0F",
+        "sel_bg": "#3A0A14", "selbar": "#F9A01B", "seldim": "#C4BDB7", "tab": "#ADA6A2",
+        "tabsel_fg": "#FFB43C", "tabsel_bg": "#98002E", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0D0909", "live": "#FF5A5F", "star": "#F9A01B",
+        "wordmark": ("#F7F2EE", "#F9A01B", ("#C8102E", "#F9A01B", "#F2EAE3"))},
+    "bucks": {
+        "label": "Milwaukee Bucks", "note": "Good Land green and Cream City cream",
+        "normal": "#EEE6D4", "dim": "#A8A898", "muted": "#717668", "bold": "#FFFFFF",
+        "title": "#EEE1C6", "header": "#4CB872", "accent": "#4CB872",
+        "bright": "#82CD9C", "border": "#2A4F37", "subborder": "#043749",
+        "sel_bg": "#032C13", "selbar": "#4CB872", "seldim": "#C0BCAC", "tab": "#A8A898",
+        "tabsel_fg": "#EEE1C6", "tabsel_bg": "#00471B", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#06160C", "live": "#FF5A5F", "star": "#EEC86A",
+        "wordmark": ("#F5F0E5", "#EEE1C6", ("#EEE1C6", "#1B7A3E", "#0077C0"))},
+    "thunder": {
+        "label": "Oklahoma City Thunder", "note": "Thunder blue, sunset and yellow",
+        "normal": "#E6EDF6", "dim": "#A2ACB7", "muted": "#6C7785", "bold": "#FFFFFF",
+        "title": "#FF6B4A", "header": "#35A2E3", "accent": "#35A2E3",
+        "bright": "#72BEEB", "border": "#2A4A69", "subborder": "#542124",
+        "sel_bg": "#0E2E52", "selbar": "#35A2E3", "seldim": "#B9C1CC", "tab": "#A2ACB7",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#007AC1", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#041324", "live": "#FF5A5F", "star": "#FDBB30",
+        "wordmark": ("#F0F4FA", "#FDBB30", ("#007AC1", "#EF3B24", "#FDBB30"))},
+    "ducks": {
+        "label": "Anaheim Ducks", "note": "orange, gold and black",
+        "normal": "#F1E9E1", "dim": "#ADA6A0", "muted": "#76716D", "bold": "#FFFFFF",
+        "title": "#C9A96B", "header": "#FC6A2A", "accent": "#FC6A2A",
+        "bright": "#FD976A", "border": "#514138", "subborder": "#473B26",
+        "sel_bg": "#33200F", "selbar": "#FC6A2A", "seldim": "#C3BDB6", "tab": "#ADA6A0",
+        "tabsel_fg": "#111111", "tabsel_bg": "#FC4C02", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0D0B0A", "live": "#FF5A5F", "star": "#C9A96B",
+        "wordmark": ("#F7F2ED", "#FC6A2A", ("#FC4C02", "#B9975B", "#F1E9E1"))},
+    "sabres": {
+        "label": "Buffalo Sabres", "note": "royal blue and gold",
+        "normal": "#E7ECF5", "dim": "#A3A9B5", "muted": "#6C7381", "bold": "#FFFFFF",
+        "title": "#F2F5FA", "header": "#FFB81C", "accent": "#FFB81C",
+        "bright": "#FFCD60", "border": "#2E4472", "subborder": "#59461E",
+        "sel_bg": "#021C4E", "selbar": "#FFB81C", "seldim": "#BABFCA", "tab": "#A3A9B5",
+        "tabsel_fg": "#FFB81C", "tabsel_bg": "#003087", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#040C1F", "live": "#FF5A5F", "star": "#FFB81C",
+        "wordmark": ("#F1F4F9", "#FFB81C", ("#FFB81C", "#F2F5FA", "#2A5BC2"))},
+    "blackhawks": {
+        "label": "Chicago Blackhawks", "note": "red, black and white",
+        "normal": "#F0E9E6", "dim": "#ACA6A4", "muted": "#75716F", "bold": "#FFFFFF",
+        "title": "#FFFFFF", "header": "#F4465C", "accent": "#F4465C",
+        "bright": "#F77E8D", "border": "#573D42", "subborder": "#5F4E07",
+        "sel_bg": "#3A0D14", "selbar": "#F4465C", "seldim": "#C3BCBA", "tab": "#ACA6A4",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#CF0A2C", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0D0A0A", "live": "#FF8A3D", "star": "#FFD100",
+        "wordmark": ("#F6F2F0", "#EE3149", ("#CF0A2C", "#FFFFFF", "#FFD100"))},
+    "avalanche": {
+        "label": "Colorado Avalanche", "note": "burgundy, steel blue and silver",
+        "normal": "#E9E8EE", "dim": "#AAA6AC", "muted": "#777178", "bold": "#FFFFFF",
+        "title": "#D5D9DC", "header": "#5094CE", "accent": "#5094CE",
+        "bright": "#84B4DD", "border": "#5C3D52", "subborder": "#464247",
+        "sel_bg": "#361522", "selbar": "#5094CE", "seldim": "#BFBCC2", "tab": "#AAA6AC",
+        "tabsel_fg": "#FFFFFF", "tabsel_bg": "#6F263D", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#160C13", "live": "#FF5A5F", "star": "#F4B740",
+        "wordmark": ("#F2F1F5", "#5094CE", ("#8A2E4C", "#E9E8EE", "#236192"))},
+    "kraken": {
+        "label": "Seattle Kraken", "note": "deep sea blue and ice blue",
+        "normal": "#E3F1F2", "dim": "#A0AFB3", "muted": "#6B7A80", "bold": "#FFFFFF",
+        "title": "#F2FAFA", "header": "#99D9D9", "accent": "#99D9D9",
+        "bright": "#B8E4E4", "border": "#2B4B5A", "subborder": "#264453",
+        "sel_bg": "#0F2E40", "selbar": "#99D9D9", "seldim": "#B6C5C8", "tab": "#A0AFB3",
+        "tabsel_fg": "#001628", "tabsel_bg": "#99D9D9", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#04141F", "live": "#FF4D5E", "star": "#F4B740",
+        "wordmark": ("#EEF7F7", "#E9072B", ("#99D9D9", "#355464", "#E9072B"))},
+    "goldenknights": {
+        "label": "Vegas Golden Knights", "note": "steel grey, gold and red",
+        "normal": "#EAE7E0", "dim": "#A8A7A2", "muted": "#737371", "bold": "#FFFFFF",
+        "title": "#F3F1EC", "header": "#C4A66A", "accent": "#C4A66A",
+        "bright": "#D6C197", "border": "#404847", "subborder": "#4D111C",
+        "sel_bg": "#283033", "selbar": "#C4A66A", "seldim": "#BEBCB7", "tab": "#A8A7A2",
+        "tabsel_fg": "#0B0E0F", "tabsel_bg": "#B4975A", "good": "#6FD39A", "bad": "#FF6B6B",
+        "background": "#0E1112", "live": "#FF5A5F", "star": "#C4A66A",
+        "wordmark": ("#F2F1EC", "#C8102E", ("#B4975A", "#F3F1EC", "#C8102E"))},
 }
-SCHEME_ORDER = ["clubhouse", "espn", "abc", "cbs", "nbc"]
+# 8.15.0: the list Settings shows (enter on Colour scheme), under headings;
+# h / l step through them in this order
+SCHEME_GROUPS = (
+    ("", ("clubhouse",)),
+    ("RETRO BROADCASTS", ("espn", "abc", "cbs", "nbc")),
+    ("NFL TEAMS", ("bears", "browns", "lions", "jaguars", "raiders", "vikings",
+                   "patriots", "steelers", "titans", "commanders")),
+    ("NBA TEAMS", ("bulls", "heat", "bucks", "thunder")),
+    ("NHL TEAMS", ("ducks", "sabres", "blackhawks", "avalanche", "kraken",
+                   "goldenknights")),
+)
+SCHEME_ORDER = [key for _, keys in SCHEME_GROUPS for key in keys]
+TEAM_SCHEMES = [key for head, keys in SCHEME_GROUPS if head.endswith("TEAMS") for key in keys]
 CURRENT_SCHEME = {"name": "espn"}
 
 
@@ -41372,6 +41583,12 @@ apply_scheme(DEFAULT_CONFIG["color_scheme"])
 
 def scheme_background(name):
     return (SCHEMES.get(str(name or "").lower()) or SCHEMES["espn"])["background"]
+
+
+def scheme_swatch(name):
+    """Three colours that stand for colour scheme `name` in its list (8.15.0):
+    its title's racing stripes - a team theme's are its wordmark's."""
+    return tuple(LOGO_COLORS.get(str(name or "").lower(), LOGO_COLORS["espn"])[1][:3])
 
 PLAIN_ATTRS = {
     "label": curses.A_BOLD,
@@ -42260,6 +42477,10 @@ HELP_TEXT = [
     ("Terminal font", "h / l the font before / after: Kitty and Tilix switch to it a "
                       "moment later; enter lists every one installed; R the terminal's "
                       "own (Ghostty: only new windows, so enter copies the line)"),
+    ("Colour scheme", "enter lists every scheme under its heading (the retro "
+                      "broadcasts, the NFL, NBA and NHL team themes): j / k shows each "
+                      "on the app, enter keeps it, esc puts yours back; h / l step "
+                      "through them without the list"),
     ("tab, shift-tab", "the next / previous group"),
     ("esc", "close the card; every change is saved as you go"),
     ("", ""),
@@ -42533,13 +42754,17 @@ class ScrollMap(dict):
 class Popup:
     """A menu drawn over the screen: the league picker and the Olympic event
     picker. Items are dicts with a label, a detail, and what to do when
-    chosen; an item with no action is a heading."""
+    chosen; an item with no action is a heading. An item's "swatch" (8.15.0)
+    is a few "#RRGGBB" colours shown between its label and its detail;
+    `preview` (8.15.0), when set, is called with the action of the item the
+    cursor moves to, and with None when the menu closes without a pick."""
 
-    def __init__(self, title, items, on_pick, cursor=0, hint="", keys=None):
+    def __init__(self, title, items, on_pick, cursor=0, hint="", keys=None, preview=None):
         self.title = title
         self.items = items
         self.on_pick = on_pick
         self.keys = keys or {}      # {key code: what it does}, closing the menu
+        self.preview = preview
         self.filter = ""
         self.hint = hint
         self.cursor = cursor
@@ -44301,6 +44526,48 @@ LOGO_COLORS = {
             ["#FDB913", "#F7941D", "#00A3C4"], "#22163A"),
     "clubhouse": (["#FFFFFF", "#EFEDE7", "#C4F2E4", "#62D3B4", "#2E9C80"],
                   ["#62D3B4", "#E6E4DE", "#2C333F"], "#141A22"),
+    # 8.15.0: the team themes - white, then their headings' colour into
+    # their main one; their wordmark's stripes; a shadow of their main
+    "bears": (["#FFFFFF", "#FAC0A4", "#F37234", "#D05629", "#962A02"],
+              ["#E64100", "#F3F5F8", "#2A4A86"], "#401A16"),
+    "browns": (["#FFFFFF", "#FFBCA0", "#FF6A2B", "#FF5926", "#BF2D00"],
+               ["#FF3C00", "#F6EEE3", "#7A4A22"], "#5C1C05"),
+    "lions": (["#FFFFFF", "#A6D6F2", "#3AA5E3", "#268BC1", "#005888"],
+              ["#0076B6", "#F2F6F9", "#B0B7BC"], "#03314E"),
+    "jaguars": (["#FFFFFF", "#9AD9E1", "#1FAABD", "#267E8C", "#004D5A"],
+                ["#00869B", "#D7A22A", "#E5EEEC"], "#032E36"),
+    "raiders": (["#FFFFFF", "#E0E3E4", "#B9C0C4", "#A5ACAF", "#7C8183"],
+                ["#A5ACAF", "#FFFFFF", "#5C6266"], "#383B3D"),
+    "vikings": (["#FFFFFF", "#FFE5A1", "#FFC62F", "#694796", "#3B1C62"],
+                ["#FFC62F", "#F2EEF8", "#7444C2"], "#24123D"),
+    "patriots": (["#FFFFFF", "#FBB5BE", "#F65A6E", "#CF304F", "#940924"],
+                 ["#C60C30", "#F3F6F9", "#2C4D8A"], "#3E0C23"),
+    "steelers": (["#FFFFFF", "#FFDE94", "#FFB612", "#FFB612", "#BF880E"],
+                 ["#FFB612", "#FFFFFF", "#A5ACAF"], "#544012"),
+    "titans": (["#FFFFFF", "#B5D6F4", "#5AA4E6", "#60A5D9", "#33709E"],
+               ["#4495D2", "#F4F7FB", "#D50A0A"], "#183A5A"),
+    "commanders": (["#FFFFFF", "#FFDE94", "#FFB612", "#733737", "#440F0F"],
+                   ["#FFB612", "#F7EFE7", "#8A2424"], "#2C0C0C"),
+    "bulls": (["#FFFFFF", "#FBACBC", "#F7476A", "#D5355E", "#9A0D31"],
+              ["#CE1141", "#FFFFFF", "#5A5A5A"], "#460C1B"),
+    "heat": (["#FFFFFF", "#FCD498", "#F9A01B", "#A7264D", "#720022"],
+             ["#C8102E", "#F9A01B", "#F2EAE3"], "#370614"),
+    "bucks": (["#FFFFFF", "#AEDFC0", "#4CB872", "#26633D", "#003514"],
+              ["#EEE1C6", "#1B7A3E", "#0077C0"], "#042510"),
+    "thunder": (["#FFFFFF", "#A4D5F2", "#35A2E3", "#268ECA", "#005C91"],
+                ["#007AC1", "#EF3B24", "#FDBB30"], "#033253"),
+    "ducks": (["#FFFFFF", "#FEBC9F", "#FC6A2A", "#FC6728", "#BD3902"],
+              ["#FC4C02", "#B9975B", "#F1E9E1"], "#551E08"),
+    "sabres": (["#FFFFFF", "#FFDF99", "#FFB81C", "#264F99", "#002465"],
+               ["#FFB81C", "#F2F5FA", "#2A5BC2"], "#03173E"),
+    "blackhawks": (["#FFFFFF", "#FAACB6", "#F4465C", "#D62F4C", "#9B0821"],
+                   ["#CF0A2C", "#FFFFFF", "#FFD100"], "#470A14"),
+    "avalanche": (["#FFFFFF", "#B0CFE9", "#5094CE", "#85475A", "#531C2E"],
+                  ["#8A2E4C", "#E9E8EE", "#236192"], "#311420"),
+    "kraken": (["#FFFFFF", "#D1EEEE", "#99D9D9", "#99D9D9", "#73A3A3"],
+               ["#99D9D9", "#355464", "#E9072B"], "#314F57"),
+    "goldenknights": (["#FFFFFF", "#E4D7BC", "#C4A66A", "#B4975A", "#877144"],
+                      ["#B4975A", "#F3F1EC", "#C8102E"], "#403928"),
 }
 
 
@@ -61183,6 +61450,27 @@ TODAY_BANDS = {
     "abc": ("#FFD100", "#2B5FD9"),          # yellow, blue
     "cbs": ("#4D9BFF", "#D7DEE8"),          # royal blue, silver
     "nbc": ("#FDB913", "#00A3C4"),          # gold, peacock teal
+    # 8.15.0: the team themes, each its two own colours (a dark one lifted)
+    "bears": ("#F37234", "#4C78C8"),
+    "browns": ("#FF6A2B", "#B07A4A"),
+    "lions": ("#2E9BDB", "#B0B7BC"),
+    "jaguars": ("#1FAABD", "#D7A22A"),
+    "raiders": ("#A5ACAF", "#E4E6E8"),
+    "vikings": ("#8A5CD8", "#FFC62F"),
+    "patriots": ("#F0475D", "#5B7FC0"),
+    "steelers": ("#FFB612", "#A5ACAF"),
+    "titans": ("#4495D2", "#E8333A"),
+    "commanders": ("#B03A3A", "#FFB612"),
+    "bulls": ("#F2385B", "#B8B2B0"),
+    "heat": ("#D2263E", "#F9A01B"),
+    "bucks": ("#2E9A55", "#EEE1C6"),
+    "thunder": ("#2A97DA", "#EF3B24"),
+    "ducks": ("#FC6A2A", "#B9975B"),
+    "sabres": ("#3D6FD6", "#FFB81C"),
+    "blackhawks": ("#EE3149", "#E8DED8"),
+    "avalanche": ("#A83A5E", "#5094CE"),
+    "kraken": ("#99D9D9", "#68A2B9"),
+    "goldenknights": ("#C4A66A", "#5E6E72"),
 }
 TODAY_BAND_PART = 0.06              # each band this far from the background to its colour
 TODAY_BAND_SHADES = (0.035, 0.07)   # a one-colour tube's: its phosphor this bright
@@ -72853,13 +73141,17 @@ SETTING_GROUPS = [
         {"key": "color_scheme", "label": "Colour scheme", "kind": "choice",
          "choices": lambda: [(k, SCHEMES[k]["label"]) for k in SCHEME_ORDER],
          "help": "The app's own colours: Clubhouse (cream and mint on near-black ink, "
-                 "red for what is live, gold for your teams, grey hairlines), Retro ESPN "
-                 "(red, gold, cream on black), Retro "
-                 "ABC Sports (yellow on deep blue), Retro CBS Sports (royal blue and "
-                 "silver) or Retro NBC Sports (gold, orange and peacock teal). Each "
-                 "outlines the boxes inside a section in a second colour of its own "
-                 "(gold, yellow, silver, purple), so the parts stand apart from the "
-                 "whole. Team colours are drawn on top of any of them."},
+                 "red for what is live, gold for your teams); four retro broadcasts "
+                 "(Retro ESPN, ABC Sports, CBS Sports and NBC Sports); or one of twenty "
+                 "team themes, each in a team's own colours - the bars, the picked row, "
+                 "the headings, the ink and the rail's wordmark: the NFL's Bears, "
+                 "Browns, Lions, Jaguars, Raiders, Vikings, Patriots, Steelers, Titans "
+                 "and Commanders, the NBA's Bulls, Heat, Bucks and Thunder, the NHL's "
+                 "Ducks, Sabres, Blackhawks, Avalanche, Kraken and Golden Knights. "
+                 "enter lists them under those headings and shows each on the app as "
+                 "you move (enter keeps it, esc puts yours back); h / l step through "
+                 "them. A background left at a scheme's own follows the new one. Team "
+                 "colours are drawn on top of any of them."},
         {"key": "team_colors", "label": "Team colours", "kind": "bool",
          "help": "Draw team names, panes and logos in each team's own colours."},
         {"key": "color_floor", "label": "Colour legibility floor", "kind": "float",
@@ -74170,6 +74462,11 @@ def info_settings():
                          "only; Save settings now keeps it"),
             ("next start", "used the next time sportst opens"),
             ("██", "a swatch of the colour"),
+            ("Colour scheme's list", "enter on Colour scheme: every scheme under its "
+                                     "heading, each with three of its colours and what "
+                                     "they are; the app behind shows the one picked as "
+                                     "you move (enter keeps it, esc or a click outside "
+                                     "puts yours back)"),
             ("under the list", "the picked setting explained, with its default, its "
                                "config.json name, when it takes effect and its keys")]
     sections = [("This screen", entries), ("A group's card", card)]
@@ -76760,7 +77057,8 @@ class App:
         png, cols = wordmark_png(self.cell, WORDMARK_ROWS)
         if not png or not 0 < cols <= RAIL_WIDTH - 9:
             return None
-        image_id = self.graphics.place(("wordmark", tuple(self.cell)), png, cols, WORDMARK_ROWS)
+        image_id = self.graphics.place(("wordmark", tuple(self.cell), wordmark_colours()), png,
+                                       cols, WORDMARK_ROWS)
         return image_cells(image_id, cols, WORDMARK_ROWS) if image_id else None
 
     # -- the wordmark's turn into a league's name (8.12.0) ----------------------
@@ -76869,7 +77167,8 @@ class App:
             if way == "out" and turn["start"] is None:
                 ways[way] = (None, None)
                 continue
-            key = ("logoturn", turn["turn"], old, new, cell, self.crt_phosphor)
+            key = ("logoturn", turn["turn"], old, new, cell, self.crt_phosphor,
+                   wordmark_colours())
 
             def make(old=old, new=new, name=turn["turn"]):
                 sheet = logo_turn_sheet(cell, name, old, new, tint)
@@ -77217,6 +77516,10 @@ class App:
             self.anim_next = due
 
     def draw(self):
+        # 8.15.0: the colour schemes' list's trial ends with the list, however
+        # it closed
+        if self.scheme_trial is not None and self.popup is not self.scheme_trial:
+            self.try_scheme(None)
         # 8.13.0: the colour pairs (or slots) all taken: a new screen gets them
         # back, and the same screen again (a long list scrolled) every few
         # seconds while what it shows at once fits in them - one that needs
@@ -79252,6 +79555,21 @@ class App:
 
     def handle_popup_key(self, key):
         popup = self.popup
+        before = popup.chosen()
+        try:
+            return self._popup_key(popup, key)
+        finally:
+            # 8.15.0: a menu that shows its choice on the app (the colour
+            # schemes) is told where the cursor went, or that it closed
+            if popup.preview:
+                if self.popup is popup:
+                    after = popup.chosen()
+                    if after is not before:
+                        popup.preview(after["action"] if after else None)
+                else:
+                    popup.preview(None)
+
+    def _popup_key(self, popup, key):
         if key in popup.keys:
             self.popup = None
             popup.keys[key]()
@@ -79303,7 +79621,11 @@ class App:
         popup = self.popup
         items = popup.visible()
         label_col = min(40, max([len(i["label"]) for i in items if i.get("action")] + [10]) + 4)
-        longest = max([label_col + len(i.get("detail", "")) + 2 for i in items] +
+        # 8.15.0: a swatch of colours after the label (the colour schemes)
+        swatch_w = max([2 * len(i.get("swatch") or ()) + 2 for i in items] + [0]) \
+            if self.palette.enabled else 0
+        swatch_w = swatch_w if swatch_w > 2 else 0
+        longest = max([label_col + swatch_w + len(i.get("detail", "")) + 2 for i in items] +
                       [len(popup.title) + 6, len(popup.hint) + 4])
         box_width = clamp(longest + 4, 36, width - 4)
         box_height = clamp(len(items) + 5, 7, height - 2)
@@ -79339,8 +79661,17 @@ class App:
             self.put(y, left + 2, " " * inner, self.palette(base))
             self.put(y, left + 2, line[:inner], self.palette("selbar" if chosen else
                                                              ("bold" if current else base)))
-            if detail and len(line) < inner:
-                self.put(y, left + 2 + len(line), detail[: inner - len(line)],
+            used = len(line)
+            if swatch_w and item.get("swatch") and used + swatch_w <= inner:
+                ground = (SCHEMES.get(CURRENT_SCHEME["name"]) or {}).get("sel_bg", "") \
+                    if chosen else ""
+                for n, colour in enumerate(item["swatch"]):
+                    token = "=" + str(colour).lstrip("#") + (":" + ground.lstrip("#")
+                                                             if ground else "")
+                    self.put(y, left + 2 + used + 2 * n, "▆▆", self.palette(token))
+                used += swatch_w
+            if detail and used < inner:
+                self.put(y, left + 2 + used, detail[: inner - used],
                          self.palette("seldim" if chosen else "dim"))
         self.draw_scrollbar(top + 1, left + box_width - 2, view, len(items), popup.offset)
         footer = popup.hint
@@ -84241,11 +84572,14 @@ class App:
             self.status_message = f"Saved to {home_path(self.args.config)}."
         return True
 
-    def rebuild_palette(self):
+    def rebuild_palette(self, background=None):
+        """A new Palette for the settings as they stand - with `background`
+        in place of the saved one while the colour schemes' list shows
+        another (8.15.0, try_scheme)."""
         self.palette = Palette(enabled=not self.args.no_color,
                                floor=float(self.config.get("color_floor", 0.62)),
                                true_color=not self.args.no_true_color,
-                               background=self.config.get("background", APP_BG),
+                               background=background or self.config.get("background", APP_BG),
                                crt=self.crt_phosphor)
         if not self.palette.image_pair_base:
             self.graphics.clear()
@@ -84325,6 +84659,7 @@ class App:
     def set_setting(self, spec, value):
         key = spec["key"]
         if key == "color_scheme":
+            self.scheme_trial = None     # 8.15.0: picked in its list - the trial is over
             # a background left at the old scheme's own follows the new one
             before = scheme_background(self.config.get("color_scheme", "espn"))
             if str(self.config.get("background", APP_BG)).upper() == before.upper():
@@ -84347,6 +84682,8 @@ class App:
             self.run_setting_action(spec["key"])
         elif kind == "bool":
             self.set_setting(spec, not value)
+        elif kind == "choice" and spec["key"] == "color_scheme":
+            self.open_scheme_list(spec, value)        # 8.15.0
         elif kind == "choice":
             choices = spec_choices(spec)
             items = [{"label": label, "detail": "current" if str(option) == str(value)
@@ -84379,6 +84716,58 @@ class App:
                 self.set_setting(spec, coerce_setting(spec, text))
             except ValueError as exc:
                 self.status_message = f"⚠ {exc}."
+
+    # -- the colour schemes' list (8.15.0) ---------------------------------------
+
+    scheme_trial = None         # the list while it shows its pick on the app
+
+    def open_scheme_list(self, spec, value):
+        """Colour scheme's choices in a list under headings (SCHEME_GROUPS:
+        the Clubhouse, the retro broadcasts, the NFL's, NBA's and NHL's
+        teams), each with a swatch of its colours and what they are. Moving
+        through it shows each on the whole app behind it (try_scheme); enter
+        or a click keeps it, esc or a click outside puts the saved one back."""
+        items, cursor = [], 0
+        default = setting_default(spec)
+        for head, keys in SCHEME_GROUPS:
+            if head:
+                items.append({"label": head, "detail": ""})
+            for key in keys:
+                scheme = SCHEMES[key]
+                note = scheme.get("note", "")
+                if key == str(value):
+                    cursor, note = len(items), note + " · current"
+                elif key == default:
+                    note += " · default"
+                items.append({"label": scheme["label"], "detail": note,
+                              "swatch": scheme_swatch(key), "action": ("choice", key)})
+        popup = Popup(spec["label"], items,
+                      lambda picked, spec=spec: self.set_setting(spec, picked[1]), cursor,
+                      "j / k shows each · enter keeps it · esc puts it back",
+                      preview=lambda action: self.try_scheme(action[1] if action else None))
+        self.scheme_trial = popup
+        self.popup = popup
+
+    def try_scheme(self, name=None):
+        """The colour schemes' list's preview (8.15.0): the whole app in
+        scheme `name` while the list is open - and on its background, where
+        the saved background is the saved scheme's own, as picking it would
+        (set_setting) - with nothing saved. None puts the saved scheme back
+        and ends the trial; with no trial on, None does nothing."""
+        if name is None and self.scheme_trial is None:
+            return
+        saved = str(self.config.get("color_scheme") or DEFAULT_CONFIG["color_scheme"])
+        background = self.config.get("background", APP_BG)
+        if name is None:
+            self.scheme_trial = None
+            name = saved
+        elif name not in SCHEMES:
+            return
+        elif str(background).upper() == scheme_background(saved).upper():
+            background = scheme_background(name)
+        apply_scheme(name)
+        self.rebuild_palette(background)
+        self.dirty = True
 
     def confirm(self, question):
         answer = self.prompt(f"{question} type yes: ")
@@ -85880,6 +86269,10 @@ class App:
             return [("←→↑↓", "day / week"), ("[ ]", "month"), ("n/N", "game day"),
                     ("f", "your team"), ("t", "today"), ("enter", "go"), ("esc", "close")]
         if self.popup:
+            if self.popup.preview:
+                # 8.15.0: the colour schemes' list, each shown as the cursor moves
+                return [("j/k", "try one"), ("enter", "keep it"), ("/", "filter"),
+                        ("esc", "put it back")]
             return [("j/k", "move"), ("enter", "pick"), ("/", "filter"), ("esc", "close")]
         if getattr(self, "course_card", None):
             if "odds" in self.course_card:

@@ -138,7 +138,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs), every round's results, both championships with the points still to race for, the circuit or track of the weekend and who has won there (an F1 circuit's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
-- **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, four retro broadcast colour schemes beside the Clubhouse's, meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
+- **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, the Clubhouse's own colours, four retro broadcast colour schemes or twenty team themes in a team's own colours, meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
 - **Settings** change every option while the app runs and show how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
 
 ## 2. Install
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.14.2
+sportst --version               # sportst 8.15.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.14.2
+py sportst --version            # sportst 8.15.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.14.1 to 8.14.2)
+### Upgrading from an earlier version (for example 8.14.2 to 8.15.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.14.2
+sportst --version               # sportst 8.15.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.14.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.15.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -602,7 +602,7 @@ Each also has a **Betting** tab of Kalshi's open markets as chances (the next ra
 
 On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). Enter, space or a second click opens a title's card.
 
-A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), League bands on Today (the faint bands behind the Overview's Today list), the Colour scheme, Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
+A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), League bands on Today (the faint bands behind the Overview's Today list), the Colour scheme (enter lists them all under their headings, and the app behind the list shows each one as you move to it), Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
 ### The Game Center (Z, on any game)
 
@@ -1029,7 +1029,7 @@ The segments are the sextant logos' characters (Symbols for Legacy Computing); w
 
 ### Colour schemes
 
-The app's own colours (titles, headings, borders, the cursor bar, the tab bar, the Overview's title) come from the Clubhouse scheme or one of four in the spirit of a network's sports graphics from the 1970s to the 90s; team colours are drawn on top.
+The app's own colours (titles, headings, borders, the cursor bar, the tab bar, the Overview's title) come from the Clubhouse scheme, one of four in the spirit of a network's sports graphics from the 1970s to the 90s, or one of twenty team themes; team colours are drawn on top.
 
 | Scheme | `color_scheme` | |
 | --- | --- | --- |
@@ -1039,7 +1039,32 @@ The app's own colours (titles, headings, borders, the cursor bar, the tab bar, t
 | Retro NBC Sports | `nbc` | gold headings, orange titles, peacock-teal borders and active tab (the boxes inside them in peacock purple), a purple cursor bar, on ink (#0A0A10) |
 | Clubhouse | `clubhouse` | cream text and mint labels on near-black ink (#0B0D11), red for what is live, gold for your teams, grey hairlines; the default |
 
-Settings → Display → Colour scheme steps through them with h / l, repainting as you go. The schemes are colour palettes only; sportst is not affiliated with any network.
+The team themes are each in one team's own colours: its main colour on the bars (the active tab, the rail's Around the Leagues bar), its brightest in the headings and the picked row's mark, its dark in the ink, the picked row's ground and the hairlines, the Today list's bands in its two colours, and the rail's wordmark (the letters, the full stop and the three stripes) in its colours. Red still means live (orange in the Bulls' and the Blackhawks', whose own red is everywhere) and gold your teams.
+
+| Theme | `color_scheme` | League | Colours |
+| --- | --- | --- | --- |
+| Chicago Bears | `bears` | NFL | navy and orange |
+| Cleveland Browns | `browns` | NFL | brown and orange |
+| Detroit Lions | `lions` | NFL | Honolulu blue and silver |
+| Jacksonville Jaguars | `jaguars` | NFL | teal, gold and black |
+| Las Vegas Raiders | `raiders` | NFL | silver and black |
+| Minnesota Vikings | `vikings` | NFL | purple and gold |
+| New England Patriots | `patriots` | NFL | nautical blue, red and silver |
+| Pittsburgh Steelers | `steelers` | NFL | black and gold |
+| Tennessee Titans | `titans` | NFL | Titans blue, red and white |
+| Washington Commanders | `commanders` | NFL | burgundy and gold |
+| Chicago Bulls | `bulls` | NBA | red and black |
+| Miami Heat | `heat` | NBA | red, yellow and black |
+| Milwaukee Bucks | `bucks` | NBA | Good Land green and Cream City cream |
+| Oklahoma City Thunder | `thunder` | NBA | Thunder blue, sunset and yellow |
+| Anaheim Ducks | `ducks` | NHL | orange, gold and black |
+| Buffalo Sabres | `sabres` | NHL | royal blue and gold |
+| Chicago Blackhawks | `blackhawks` | NHL | red, black and white |
+| Colorado Avalanche | `avalanche` | NHL | burgundy, steel blue and silver |
+| Seattle Kraken | `kraken` | NHL | deep sea blue and ice blue |
+| Vegas Golden Knights | `goldenknights` | NHL | steel grey, gold and red |
+
+Settings → Display → Colour scheme steps through them with h / l, repainting as you go. enter lists them under their headings (the retro broadcasts, then the NFL, NBA and NHL teams), each with three of its colours and what they are, and the app behind the list shows the one picked as you move, so you can try them before keeping one (section 16). A background left at a scheme's own follows the new one. The schemes are colour palettes only; sportst is not affiliated with any network or team.
 
 ### CRT mode
 
@@ -1408,6 +1433,7 @@ In a group's card:
 | enter, space | change it: switch it, list the choices, or type a value (an action: do it; CRT effects: open its card) |
 | `h` `l`, ← → | step a value down / up, or the previous / next choice |
 | `R` | back to its default (capital R only) |
+| enter on Colour scheme | list every scheme: `j` `k` show each on the app, enter keeps it, esc (or a click outside) puts yours back, `/` filters |
 | tab, shift-tab | the next / previous group |
 | esc, `Q` | close the card (a click outside it too) |
 
@@ -1482,7 +1508,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `rail_leagues` | `season` | the rail's League list: season (the leagues in season, any with a game today and the one on screen) or all |
 | `logo_turns` | `true` | picking another league turns the rail's wordmark into its name for three seconds, by one of five turns at random; false keeps it still |
 | `today_bands` | `true` | faint bands behind the Overview's Today list in the colour scheme's two colours, turning over wherever the league changes; false removes them |
-| `color_scheme` | `clubhouse` | clubhouse, espn, abc, cbs or nbc (section 14) |
+| `color_scheme` | `clubhouse` | clubhouse, espn, abc, cbs, nbc, or a team theme: bears, browns, lions, jaguars, raiders, vikings, patriots, steelers, titans, commanders, bulls, heat, bucks, thunder, ducks, sabres, blackhawks, avalanche, kraken or goldenknights (section 14) |
 | `team_colors` | `true` | false turns team colouring off |
 | `color_floor` | `0.62` | the legibility floor for dark team colours |
 | `team_color_overrides` | `{}` | pin any team to any hex, per league |
@@ -1787,7 +1813,7 @@ The rest of every screenshot - the courts, rinks, diamonds and charts, Kim and t
 
 ### Not affiliated with anyone
 
-sportst is an independent hobby project, made for fun and given away free. It is not affiliated with, endorsed by or sponsored by ESPN, ABC, CBS, NBC, Disney, the NFL, the NCAA, the College Football Playoff, the NBA, the WNBA, the NHL, the AHL, Major League Baseball, Major League Soccer, the NWSL, the Premier League, Formula 1, NASCAR, the PGA Tour, the ATP, the WTA, the International Olympic Committee, Wilson, any team, conference or network, or any of the data sources in section 20 (Action Network, Kalshi, HockeyTech, NCAA.com, College Hockey News, Jolpica, OpenF1, OpenStreetMap, YouTube, Wikipedia and the rest). Team, league, network and company names, logos and colours are trademarks of their owners and are used only to say which team, league or source something is. The ESPN, ABC, CBS and NBC colour schemes are tributes to the look of classic sports broadcasts, not those networks' own designs.
+sportst is an independent hobby project, made for fun and given away free. It is not affiliated with, endorsed by or sponsored by ESPN, ABC, CBS, NBC, Disney, the NFL, the NCAA, the College Football Playoff, the NBA, the WNBA, the NHL, the AHL, Major League Baseball, Major League Soccer, the NWSL, the Premier League, Formula 1, NASCAR, the PGA Tour, the ATP, the WTA, the International Olympic Committee, Wilson, any team, conference or network, or any of the data sources in section 20 (Action Network, Kalshi, HockeyTech, NCAA.com, College Hockey News, Jolpica, OpenF1, OpenStreetMap, YouTube, Wikipedia and the rest). Team, league, network and company names, logos and colours are trademarks of their owners and are used only to say which team, league or source something is. The ESPN, ABC, CBS and NBC colour schemes are tributes to the look of classic sports broadcasts, not those networks' own designs, and the team themes are colour palettes in a team's colours, not the team's own designs.
 
 ### The data is theirs
 
