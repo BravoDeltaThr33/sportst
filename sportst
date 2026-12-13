@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.17.0"
+VERSION = "8.18.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -846,6 +846,10 @@ DEFAULT_CONFIG = {
     # Best price shops the exchanges (Kalshi, Polymarket US) too
     "betting_edge_warn": 6.0,
     "betting_exchanges": True,
+    # 8.18.0: an edge past the warning checked against the news (explain_edge);
+    # the wind at the start from Open-Meteo's forecast (game_weather)
+    "betting_news": True,
+    "betting_weather": True,
     "betting_sources": True,
     # 8.12.1: sportst's read of every game still to start, in each league in
     # season with lines, kept while it runs (App.read_ahead)
@@ -6994,6 +6998,9 @@ def parse_event(event):
         "home": home,
         "venue": clean(dig(comp, "venue", "fullName", default="")),
         "venue_city": clean(dig(comp, "venue", "address", "city", default="")),
+        # 8.18.0: its state (a US one's two letters) or country, for the weather
+        "venue_state": clean(dig(comp, "venue", "address", "state", default="") or
+                             dig(comp, "venue", "address", "country", default="") or ""),
         "neutral": bool(comp.get("neutralSite")),
         "indoor": bool(dig(comp, "venue", "indoor", default=False)),
         "broadcast": ", ".join(dict.fromkeys(clean(b) for b in broadcasts if b)),
@@ -7400,6 +7407,8 @@ class BettingSettings:
         self.edge_warn = 6.0        # 8.16.0: an edge past this (%) is flagged, not rated
         self.exchanges = True       # 8.16.0: Best price shops Kalshi and Polymarket too
         self.track = {}             # 8.16.0: {league: the track record rate_bet reads}
+        self.news = True            # 8.18.0: a big edge checked against the news
+        self.weather = True         # 8.18.0: Open-Meteo's forecast at the venue
 
     def configure(self, config):
         def number(key, default):
@@ -7420,6 +7429,8 @@ class BettingSettings:
         self.history_days = int(number("line_history_days", 21))
         self.edge_warn = clamp(number("betting_edge_warn", 6.0), 2.0, 25.0)
         self.exchanges = bool(config.get("betting_exchanges", True))
+        self.news = bool(config.get("betting_news", True))
+        self.weather = bool(config.get("betting_weather", True))
 
 
 BETTING = BettingSettings()
@@ -7866,7 +7877,7 @@ class LineBook:
                 self.games[key] = theirs
                 continue
             # 8.16.0: the newer fair line, the earlier first pick, a close
-            for field, newer in (("fair", True), ("first", False)):
+            for field, newer in (("fair", True), ("first", False), ("snap", False)):
                 own, other = mine.get(field), theirs.get(field)
                 if isinstance(other, dict) and (not isinstance(own, dict) or (
                         (other.get("t") or 0) > (own.get("t") or 0)) == newer):
@@ -7979,6 +7990,14 @@ class LineBook:
         if read.get("pick") and not entry.get("first"):
             entry["first"] = {"t": read.get("t") or int(time.time()), "pick": read["pick"]}
             self.dirty = True
+        # 8.18.0: the news as sportst first saw it, for game_news to tell what
+        # has broken since; the read itself is kept without it
+        snap = read.get("snap")
+        if snap is not None:
+            read = {key: value for key, value in read.items() if key != "snap"}
+            if not entry.get("snap") and isinstance(snap, dict):
+                entry["snap"] = snap
+                self.dirty = True
         if same_read(entry.get("read"), read):
             return
         entry["read"] = read
@@ -14194,7 +14213,7 @@ def closing_line_for(event, board=None):
 # advice on it. The results lay the day's (or week's) finished games out as
 # a scorecard and a table grouped by what sportst advised.
 
-READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p")
+READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p", "why")
 # 8.12.1: the result as a badge, one width, its colour the ground; 8.12.3: a
 # pill with rounded ends where the terminal draws them (a "(" style), and
 # the half results of a quarter line and a game called off
@@ -14242,6 +14261,13 @@ def read_of(row):
     fair = fair_close(model.get("fair"))
     if fair:
         read["fair"] = fair             # 8.16.0: the fair line it read from
+    # 8.18.0: the news it read with, and what it saw of the news (kept once,
+    # at the game's first read: LineBook.keep_read)
+    news = [item["text"] for item in model.get("news") or []][:NEWS_SHOWN]
+    if news:
+        read["news"] = news
+    if row.get("snap"):
+        read["snap"] = row["snap"]
     return read
 
 
@@ -14267,7 +14293,10 @@ def same_read(old, new):
 # step, READ_STEP seconds apart, from READ_START seconds after launch; a look
 # whose data is still coming is tried again in READ_LOAD seconds, for at most
 # READ_WAIT; ESPN's game file is read for the READ_SUMMARIES soonest games
-READ_AHEAD_HOURS = 18
+READ_AHEAD_HOURS = 36
+# 8.18.0: football's lines open a week ahead - its reads look as far, so the
+# first comes near the open (READ_AHEAD_HOURS was 18 for every league)
+READ_AHEAD = {"nfl": 7 * 24, "cfb": 7 * 24}
 READ_EVERY = 30 * 60
 READ_SOON = 5 * 60
 READ_SOON_HOURS = 2
@@ -14276,6 +14305,7 @@ READ_START = 20.0
 READ_LOAD = 10.0
 READ_WAIT = 90.0
 READ_SUMMARIES = 80
+READ_CLI_SUMMARIES = 40     # 8.18.0: sportst --read's game files a league, the soonest
 # a look reads games for at most READ_BUDGET seconds at a time (about 1 ms a
 # game), the rest READ_NEXT seconds later, so the screen never waits on it
 READ_BUDGET = 0.03
@@ -14330,12 +14360,27 @@ def betting_row(event, league, game, markets, table, summary, mode, top, min_edg
     candidates = bet_places(books, mode, top, BETTING.exchanges) or \
         ([espn] if espn and mode in ("avg", "best") else [])
     public = game["public"] if game else {}
+    # 8.18.0: the news on the game since sportst first read it (the line
+    # book's entry, extra["entry"]), and what it sees of it now
+    extra = dict(extra or {})
+    report = extra.get("injuries")
+    if "news" not in extra:
+        seen = (extra.get("entry") or {}).get("snap")
+        extra["news"] = game_news(event, league, summary, report, seen) \
+            if BETTING.news else []
+    # the first look is taken once the game file is in, and the injury
+    # report where the league has one: a look missing either would make
+    # everything listed in it look new
+    snap = news_snapshot(event, league, summary, report) \
+        if summary and (report is not None or league not in INJURY_LEAGUES) else None
     model = project_game(event, league, table, market, summary, kalshi, books.get("Open"),
                          public, fair=fair, extra=extra)
     bets = bet_options(event, league, model, [c for c in candidates if c],
                        "one" if len(candidates) == 1 else "best", min_edge)
     pick = best_pick(bets)
-    return {"event": event, "line": shown, "market": market, "books": books,
+    if pick:
+        pick["why"] = pick_why(pick, model)          # 8.18.0
+    return {"event": event, "line": shown, "market": market, "books": books, "snap": snap,
             "espn_line": espn, "model": model, "bets": bets, "pick": pick,
             "best": bets[0] if bets else None, "kalshi": kalshi, "fair": fair,
             "public": public, "loading": False,
@@ -14497,7 +14542,8 @@ def track_entry(entry):
     league, "k": its day, "r": result, "u": units, "s": staked, "b": the
     pick's kind, "c": the pick against the close (clv), "f": the first
     pick's, "p": the read's chance of its side, "q": the close's, "w":
-    whether that side won} - None while it is not graded."""
+    whether that side won, "y": why the pick was made (8.18.0, pick_why)} -
+    None while it is not graded."""
     graded = (entry or {}).get("graded")
     if not isinstance(graded, dict) or not graded.get("result"):
         return None
@@ -14511,6 +14557,10 @@ def track_entry(entry):
     for key, short in (("clv", "c"), ("first_clv", "f"), ("q", "q"), ("called", "w")):
         if graded.get(key) is not None:
             out[short] = graded[key]
+    # 8.18.0: why the pick was made (pick_why), for the record by why
+    why = (read.get("pick") or {}).get("why")
+    if why and graded["result"] != "pass":
+        out["y"] = why
     lean = read.get("lean") or {}
     if lean.get("p") is not None:
         out["p"] = lean["p"]
@@ -14598,11 +14648,38 @@ def track_texts(numbers):
     return out
 
 
+def track_why(records, league=None):
+    """sportst's picks against the close by why each was made (8.18.0,
+    WHY_WORDS): 'at the open +1.2% (40) · after news +3.0% (6) · other
+    -0.8% (60)' - '' until a graded pick says why."""
+    groups = {}
+    for record in records:
+        if not isinstance(record, dict) or (league and record.get("l") != league) or \
+                record.get("c") is None or result_key(record.get("r")) not in \
+                ("won", "lost", "push"):
+            continue
+        groups.setdefault(record.get("y") or "", []).append(float(record["c"]))
+    if not any(groups.get(why) for why in WHY_WORDS):
+        return ""
+    parts = []
+    for why in list(WHY_WORDS) + [""]:
+        values = groups.get(why)
+        if values:
+            parts.append(f"{WHY_WORDS.get(why, 'other')} "
+                         f"{edge_text(sum(values) / len(values))} ({len(values)})")
+    return " · ".join(parts)
+
+
 def track_report(records, league):
     """sportst's track record for the i pop-up and --bets (8.16.0): [(label,
-    text)] - the league's in full, then each other league's picks in a line."""
+    text)] - the league's in full (8.18.0: with its picks against the close
+    by why each was made, track_why), then each other league's picks in a
+    line."""
     numbers = track_numbers(records, league)
     out = track_texts(numbers)
+    why = track_why(records, league)
+    if why:
+        out.append(("By why", why + " against the close"))
     if not out:
         out.append(("", "Nothing graded in this league yet: sportst keeps its read of each "
                         "game and grades it once the game is final."))
@@ -34135,16 +34212,40 @@ def _last_games(summary, team_id):
     return []
 
 
-def rest_days(summary, team, event):
+def rest_days(summary, team, event, schedule=None):
+    """Days since a team's last game before this one: the last of its last
+    five in ESPN's game file - 8.18.0: or a later one on the schedule read
+    (`schedule`: {team id: [start, epoch seconds]}; a game tonight before
+    tomorrow's, which the game file does not list until it is over)."""
     start = parse_iso(event.get("date"))
     latest = None
     for game in _last_games(summary, team.get("id")):
         when = parse_iso(game.get("gameDate"))
         if when and start and when < start and (latest is None or when > latest):
             latest = when
+    if start:
+        for stamp in (schedule or {}).get(str(team.get("id")), ()):
+            when = datetime.fromtimestamp(stamp, timezone.utc)
+            if when < start - timedelta(hours=1) and (latest is None or when > latest):
+                latest = when
     if not latest or not start:
         return None
     return (start - latest).total_seconds() / 86400
+
+
+def team_schedule(events):
+    """Each team's starts among the games read (8.18.0, for rest_days):
+    {team id: [epoch seconds]}."""
+    out = {}
+    for event in events or []:
+        when = parse_iso(event.get("date"))
+        if not when or event.get("void"):
+            continue
+        for side in ("away", "home"):
+            ident = str((event.get(side) or {}).get("id") or "")
+            if ident:
+                out.setdefault(ident, []).append(when.timestamp())
+    return out
 
 
 def recent_margin(summary, team):
@@ -34156,33 +34257,6 @@ def recent_margin(summary, team):
             continue
         margins.append(hs - aw if home_id == str(team.get("id")) else aw - hs)
     return sum(margins) / len(margins) if margins else None
-
-
-def weather_total_adjust(summary, league, event=None):
-    if sport_of(league) != "football" or (event or {}).get("indoor"):
-        return 0.0, ""
-    weather = dig(summary, "gameInfo", "weather", default=None) or {}
-    if not weather:
-        return 0.0, ""
-    gust = _num(weather.get("gust")) or 0
-    wind = _num(weather.get("windSpeed")) or 0
-    temp = _num(weather.get("temperature"))
-    rain = _num(weather.get("precipitation")) or 0
-    adjust, notes = 0.0, []
-    blow = max(wind, gust * 0.75)
-    if blow >= 18:
-        adjust -= 3.0
-        notes.append(f"wind {int(blow)} mph")
-    elif blow >= 13:
-        adjust -= 1.5
-        notes.append(f"wind {int(blow)} mph")
-    if temp is not None and temp <= 25:
-        adjust -= 1.0
-        notes.append(f"{int(temp)}°F")
-    if rain >= 60:
-        adjust -= 1.0
-        notes.append(f"{int(rain)}% rain")
-    return adjust, ", ".join(notes)
 
 
 # -- sportst's projection ----------------------------------------------------
@@ -34214,7 +34288,7 @@ def _games_played(row):
     return sum(numbers) if numbers else 0
 
 
-def game_adjustments(event, league, summary, a_sc, h_sc, out):
+def game_adjustments(event, league, summary, a_sc, h_sc, out, schedule=None):
     """What the reads that know only a team's season cannot (the ratings,
     the season numbers): a season leader injured, rest, recent form - the
     home margin's change, each noted in out['adjust'] (and each side's days
@@ -34228,10 +34302,13 @@ def game_adjustments(event, league, summary, a_sc, h_sc, out):
             more = f" +{len(names) - 2} more" if len(names) > 2 else ""
             out["adjust"].append((f"{team['abbr']} without {', '.join(names[:2])}{more}",
                                   sign * cost))
-        days = rest_days(summary, team, event)
+        days = rest_days(summary, team, event, schedule)
         if days is not None:
             out.setdefault("rest", {})[side] = days
-            if days < 1.6 and cfg["b2b"]:
+        # 8.18.0: where the line's move for rest is fitted (REST_MOVES) it is
+        # a move still to come (expected_moves), not a change to the reads
+        if days is not None and league not in REST_MOVES:
+            if days < B2B_DAYS and cfg["b2b"]:
                 adjust += sign * cfg["b2b"]
                 out["adjust"].append((f"{team['abbr']} on a back-to-back", sign * cfg["b2b"]))
             elif days < 5.5 and cfg["short"]:
@@ -34249,6 +34326,730 @@ def game_adjustments(event, league, summary, a_sc, h_sc, out):
                 out["adjust"].append((f"{team['abbr']} form, last 5 {recent:+.1f}",
                                       -sign * drift))
     return adjust
+
+
+# -- 8.18.0: beating the close ------------------------------------------------
+#
+# A line opens soft and is bet into shape by the close: a bet beats the close
+# when it is made before the market moves to where it ends. 8.16.0 weighted
+# sportst's reads by how far lines move toward them; 8.18.0 adds what else
+# moves a line between the open and the close, fitted on past games'
+# Action Network openers and closing consensus:
+#   rest - the NFL's line moved 0.23 points toward the side with a day's more
+#     rest (2024-26, 560 games, +/- 0.07; a week at most counted); a back-to-
+#     back cost its side 0.9 points in the NBA (341 games, +/- 0.25) and 4.7
+#     points of win chance in the NHL (453, +/- 0.5 - the backup goalie);
+#   the wind - outdoor football's total fell 0.35 points a mph over 10 (the
+#     wind nflverse logged at 278 games, +/- 0.09); baseball's rose 0.010 runs
+#     a mph blowing out toward the outfield (the parks' own reports, 1,943
+#     games of 2025, +/- 0.002; in from it, fell). College football takes the
+#     NFL's (no openers for it could be had);
+#   news - a season leader ruled out after sportst first read the game,
+#     priced as injury_hits prices him.
+# The cold, a referee crew's record (the NFL's, 2010-26, out of sample),
+# travel and recent form moved no line, and every close priced the rest and
+# the wind fully: none of those count. What is still to come of each move is
+# added to sportst's line (move_left), all of it OPEN_HOURS or more before
+# the start, none at the start - so sportst's line stays where it expects
+# the close. An edge past the warning bar is checked against the news
+# (explain_edge) before it is flagged.
+REST_MOVES = {"nfl": ("days", 0.23, 7.0), "nba": ("b2b", 0.9), "nhl": ("chance", 0.047)}
+WIND_MOVES = {"nfl": ("over", -0.35, 10.0), "cfb": ("over", -0.35, 10.0),
+              "mlb": ("out", 0.010, 0.0)}
+B2B_DAYS = 1.6          # rest shorter than this (days) is a back-to-back
+GUST_SHARE = 0.7        # a forecast with only gusts: the wind is about this much of them
+NEWS_HOURS = 36         # an injury note this fresh can be news where sportst saw no earlier one
+NEWS_SHOWN = 3          # the news items a kept read holds
+STALE_SHARE = 0.5       # explain_edge: a book's price alone off the fair line by this much
+                        # of the warning bar is a stale line, if it is no better than
+                        # the market's at the open
+EXPLAINED_MOST = 2.0    # ... and an edge it explains no more than this many warning
+                        # bars: further off is a market the book has stopped minding
+MOVED_AGAINST = 0.03    # ... the market's chance of the bet down this much since the open
+# 8.18.0: ESPN's injury report, league-wide - where it lists more than its
+# game files do (men's college basketball's and college football's are empty)
+INJURY_LEAGUES = {"nfl", "nba", "wnba", "nhl", "mlb"}
+INJURY_TTL = 600        # asked for again after this; INJURY_SOON_TTL near a start
+INJURY_SOON_TTL = 300
+# 8.18.0: the weather at the start, for the leagues whose wind is fitted -
+# Open-Meteo's hourly forecast (free, keyless; non-commercial use, CC BY 4.0;
+# about 10,000 requests a day an address, answering HTTP 429 past it) at the
+# venue, found on Open-Meteo's geocoder by its city and state and kept in
+# PLACES_PATH; baseball's from MLB's own game weather once a park posts it,
+# with the park's bearing to centre field
+OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_GEO = "https://geocoding-api.open-meteo.com/v1/search"
+# Open-Meteo's licence (CC BY 4.0) asks for its name next to its data
+OPEN_METEO_CREDIT = "Open-Meteo.com"
+PLACES_PATH = os.path.join(CACHE_DIR, "places.json")
+WEATHER_TTL = 3 * 3600
+WEATHER_SOON_TTL = 3600     # within WEATHER_SOON_HOURS of the start
+WEATHER_SOON_HOURS = 12
+WEATHER_RETRY = 3 * 3600    # after a failure
+WEATHER_AHEAD = 72          # hours: the weather counts (and is asked for) this near the start
+WEATHER_DAYS = 4            # the forecast's days asked for: today and WEATHER_AHEAD's
+MLB_PARKS = "https://statsapi.mlb.com/api/v1/schedule?sportId=1&date={}" \
+    "&hydrate=weather,venue(location,fieldInfo)"
+# MLB's game weather says where the wind blows: toward the outfield (out),
+# from it (in), or across - each as a share of its speed blowing straight out
+MLB_WIND = {"out to cf": 1.0, "out to lf": 0.7, "out to rf": 0.7, "in from cf": -1.0,
+            "in from lf": -0.7, "in from rf": -0.7, "l to r": 0.0, "r to l": 0.0,
+            "varies": 0.0, "calm": 0.0, "none": 0.0}
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan",
+    "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri", "MT": "Montana",
+    "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
+    "NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota",
+    "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania",
+    "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee",
+    "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
+    "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming", "PR": "Puerto Rico"}
+_PLACES = {"loaded": False, "data": {}}
+_PLACES_LOCK = threading.Lock()
+
+
+def move_left(full, hours, moved=None):
+    """What is still to come of a line's expected move (8.18.0): all of it
+    OPEN_HOURS or more before the start, none at the start, in a straight
+    line between (as read_weight fades the reads), and no more than the
+    market still has to go that way since the open (`moved`: how far it has
+    gone since, in the move's own units)."""
+    if not full:
+        return 0.0
+    left = full * clamp((hours or 0.0) / OPEN_HOURS, 0.0, 1.0)
+    if moved is not None and moved * full > 0:
+        left = math.copysign(min(abs(left), max(0.0, abs(full) - abs(moved))), full)
+    return left
+
+
+def rest_move(event, league, rest, p_home=None):
+    """The home margin's expected move for rest (8.18.0, REST_MOVES) and its
+    words - (0.0, '') where the league has none fitted or a side's rest is
+    not known. rest: {"away": days, "home": days} (rest_days')."""
+    spec = REST_MOVES.get(league)
+    if not spec or not rest or rest.get("away") is None or rest.get("home") is None:
+        return 0.0, ""
+    away, home = rest["away"], rest["home"]
+    a_abbr, h_abbr = event["away"]["abbr"], event["home"]["abbr"]
+    if spec[0] == "days":
+        diff = clamp(round(home) - round(away), -spec[2], spec[2])
+        if not diff:
+            return 0.0, ""
+        return spec[1] * diff, f"rest: {h_abbr} {round(home):.0f} days, {a_abbr} {round(away):.0f}"
+    tired_away, tired_home = away < B2B_DAYS, home < B2B_DAYS
+    if tired_away == tired_home:
+        return 0.0, ""
+    sign = 1.0 if tired_away else -1.0       # the away side tired: the home margin up
+    words = f"{a_abbr if tired_away else h_abbr} on a back-to-back"
+    if spec[0] == "b2b":
+        return sign * spec[1], words
+    # in win chance (the NHL), moved along the bell curve from the fair one
+    p = clamp(p_home if p_home is not None else 0.5, 0.02, 0.98)
+    shifted = clamp(p + sign * spec[1], 0.01, 0.99)
+    return margin_sigma(league) * (norm_ppf(shifted) - norm_ppf(p)), words
+
+
+def wind_move(league, weather):
+    """A total's expected move for the wind at the start (8.18.0,
+    WIND_MOVES) and its words - (0.0, '') indoors, without the wind, or in
+    a league with none fitted."""
+    spec = WIND_MOVES.get(league)
+    if not spec or not weather or weather.get("indoor"):
+        return 0.0, ""
+    if spec[0] == "over":
+        wind = weather.get("wind")
+        if wind is None and weather.get("gust") is not None:
+            wind = weather["gust"] * GUST_SHARE
+        if wind is None or wind <= spec[2]:
+            return 0.0, ""
+        return spec[1] * (wind - spec[2]), f"wind {wind:.0f} mph"
+    out = weather.get("out")
+    if out is None or abs(out) < 3:
+        return 0.0, ""
+    return spec[1] * out, f"wind {abs(out):.0f} mph {'out' if out > 0 else 'in'}"
+
+
+def pick_place(results, state):
+    """Open-Meteo's geocoder's answer for a venue's city (8.18.0): the one
+    in its US state (ESPN's two letters), else in the country or region
+    ESPN names, else the most populous - None without one."""
+    results = [r for r in results or [] if isinstance(r, dict) and
+               _num(r.get("latitude")) is not None and _num(r.get("longitude")) is not None]
+    if not results:
+        return None
+    full = US_STATES.get(str(state or "").upper())
+    for found in results:
+        if full and found.get("country_code") == "US" and found.get("admin1") == full:
+            return found
+    for found in results:
+        if state and state in (found.get("country"), found.get("admin1")):
+            return found
+    return max(results, key=lambda found: _num(found.get("population")) or 0)
+
+
+def venue_place(city, state, timeout=15):
+    """Where a venue's city is (8.18.0): {"lat", "lon"}, from Open-Meteo's
+    geocoder and kept in PLACES_PATH, so each city is looked up once - {}
+    for one it cannot find."""
+    key = f"{city}|{state}"
+    with _PLACES_LOCK:
+        if not _PLACES["loaded"]:
+            try:
+                with open(PLACES_PATH, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+                _PLACES["data"] = data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                _PLACES["data"] = {}
+            _PLACES["loaded"] = True
+        if isinstance(_PLACES["data"].get(key), dict):
+            return _PLACES["data"][key]
+    query = urllib.parse.urlencode({"name": city, "count": 10, "language": "en",
+                                    "format": "json"})
+    found = pick_place((http_json(f"{OPEN_METEO_GEO}?{query}", timeout) or {}).get("results"),
+                       state)
+    place = {"lat": round(float(found["latitude"]), 3),
+             "lon": round(float(found["longitude"]), 3)} if found else {}
+    with _PLACES_LOCK:
+        _PLACES["data"][key] = place
+        try:
+            os.makedirs(os.path.dirname(PLACES_PATH) or ".", exist_ok=True)
+            temporary = PLACES_PATH + f".{os.getpid()}.tmp"
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump(_PLACES["data"], handle, separators=(",", ":"))
+            os.replace(temporary, PLACES_PATH)
+        except OSError:
+            pass
+    return place
+
+
+def weather_url(place):
+    """Open-Meteo's hourly forecast at a place (8.18.0): the wind, its gusts
+    and direction, the temperature and the chance of rain, WEATHER_DAYS
+    days of it, in mph and °F, on UTC's clock."""
+    query = urllib.parse.urlencode({
+        "latitude": place["lat"], "longitude": place["lon"],
+        "hourly": "temperature_2m,precipitation_probability,wind_speed_10m,"
+                  "wind_gusts_10m,wind_direction_10m",
+        "wind_speed_unit": "mph", "temperature_unit": "fahrenheit", "timezone": "GMT",
+        "forecast_days": WEATHER_DAYS})
+    return f"{OPEN_METEO}?{query}"
+
+
+def place_weather(city, state, timeout=15):
+    """A venue's forecast (8.18.0): its place (venue_place), then Open-Meteo's
+    forecast there - {} for a city the geocoder cannot find."""
+    place = venue_place(city, state, timeout)
+    if not place:
+        return {}
+    return http_json(weather_url(place), timeout)
+
+
+def park_weather(lat, lon, timeout=15):
+    """A ballpark's forecast at its own coordinates (8.18.0)."""
+    return http_json(weather_url({"lat": round(lat, 3), "lon": round(lon, 3)}), timeout)
+
+
+def hour_weather(forecast, when):
+    """The forecast's hour at a game's start (8.18.0): {"wind", "gust", "dir"
+    (where it blows from, degrees), "temp", "rain" (the chance, %), "src"} -
+    None where the forecast does not reach it."""
+    hourly = (forecast or {}).get("hourly") or {}
+    times = hourly.get("time") or []
+    if not when or not isinstance(times, list) or not times:
+        return None
+    stamp = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00")
+    try:
+        index = times.index(stamp)
+    except ValueError:
+        return None
+
+    def at(name):
+        values = hourly.get(name) or []
+        return _num(values[index]) if isinstance(values, list) and index < len(values) \
+            else None
+    out = {"wind": at("wind_speed_10m"), "gust": at("wind_gusts_10m"),
+           "dir": at("wind_direction_10m"), "temp": at("temperature_2m"),
+           "rain": at("precipitation_probability"), "src": OPEN_METEO_CREDIT}
+    return out if out["wind"] is not None else None
+
+
+def mlb_parks(day, timeout=15):
+    """MLB's games of a day with their parks (8.18.0): {"parks": {home team
+    name: [{"lat", "lon", "az" (the bearing from home plate to centre
+    field), "roof", "start", "wx" (MLB's game weather once the park posts
+    it)}]}}."""
+    data = http_json(MLB_PARKS.format(day.isoformat()), timeout)
+    parks = {}
+    for block in (data or {}).get("dates") or []:
+        for game in block.get("games") or []:
+            name = clean(dig(game, "teams", "home", "team", "name", default="") or "")
+            venue = game.get("venue") or {}
+            where = dig(venue, "location", "defaultCoordinates", default={}) or {}
+            parks.setdefault(name, []).append({
+                "lat": _num(where.get("latitude")), "lon": _num(where.get("longitude")),
+                "az": _num(dig(venue, "location", "azimuthAngle", default=None)),
+                "roof": str(dig(venue, "fieldInfo", "roofType", default="") or ""),
+                "start": game.get("gameDate"),
+                "wx": game.get("weather") if isinstance(game.get("weather"), dict) else {}})
+    return {"parks": parks}
+
+
+def game_park(event, parks):
+    """A baseball game's park from mlb_parks' (8.18.0): the home team's game
+    nearest its start - None where MLB's schedule has no such game."""
+    games = ((parks or {}).get("parks") or {}).get(event["home"].get("name")) or []
+    start = parse_iso(event.get("date"))
+    if not games:
+        return None
+
+    def apart(park):
+        when = parse_iso(park.get("start"))
+        return abs((when - start).total_seconds()) if when and start else 0
+    best = min(games, key=apart)
+    return best if apart(best) <= 6 * 3600 else None
+
+
+def game_weather(event, league, summary=None, forecast=None, park=None):
+    """The weather at a game's start that moves its total (8.18.0): {"wind",
+    "gust", "dir", "temp", "rain", "out" (baseball: mph blowing out toward
+    the outfield, in from it below 0), "src", "indoor"} - from MLB's own game
+    weather once the park posts it; else Open-Meteo's forecast at the venue
+    (`forecast`; at a ballpark with its bearing to centre field, and never
+    under a roof that may be shut); else the weather in ESPN's game file
+    (AccuWeather's forecast, football's). None where none says."""
+    if league not in WIND_MOVES:
+        return None
+    if event.get("indoor"):
+        return {"indoor": True, "src": "ESPN"}
+    when = parse_iso(event.get("date"))
+    if when and (when.timestamp() - time.time()) / 3600 > WEATHER_AHEAD:
+        return None         # a forecast that far out says little of the wind at the start
+    if league == "mlb":
+        park = park or {}
+        posted = park.get("wx") or {}
+        if str(posted.get("condition") or "").lower() in ("dome", "roof closed") or \
+                park.get("roof") == "Dome":
+            return {"indoor": True, "src": "MLB"}
+        match = re.match(r"\s*(\d+)\s*mph,\s*(.+?)\s*$", str(posted.get("wind") or ""))
+        where = match.group(2).lower() if match else str(posted.get("wind") or "").lower()
+        if where in MLB_WIND:
+            speed = float(match.group(1)) if match else 0.0
+            return {"wind": speed, "out": speed * MLB_WIND[where],
+                    "temp": _num(posted.get("temp")), "src": "MLB"}
+        hour = hour_weather(forecast, when)
+        if hour and hour.get("dir") is not None and park.get("az") is not None and \
+                park.get("roof") != "Retractable":
+            toward = (hour["dir"] + 180.0) % 360.0
+            hour["out"] = hour["wind"] * math.cos(math.radians(toward - park["az"]))
+            return hour
+        return None
+    hour = hour_weather(forecast, when)
+    if hour:
+        return hour
+    posted = dig(summary, "gameInfo", "weather", default=None) or {}
+    if not isinstance(posted, dict) or not posted:
+        return None
+    out = {"wind": _num(posted.get("windSpeed")), "gust": _num(posted.get("gust")),
+           "temp": _num(posted.get("temperature")), "rain": _num(posted.get("precipitation")),
+           "src": "ESPN"}
+    return out if any(out[key] is not None for key in ("wind", "gust", "temp")) else None
+
+
+def weather_words(weather):
+    """The weather at a start in a few words (8.18.0): 'wind 14 mph (gusts
+    22) · 31°F · 60% rain' - 'indoors', or '' without any."""
+    if not weather:
+        return ""
+    if weather.get("indoor"):
+        return "indoors"
+    parts = []
+    if weather.get("out") is not None and weather.get("wind") is not None:
+        out = weather["out"]
+        parts.append(f"wind {weather['wind']:.0f} mph" + (
+            f", {abs(out):.0f} {'out' if out > 0 else 'in'}" if abs(out) >= 1 else ", across"))
+    elif weather.get("wind") is not None:
+        parts.append(f"wind {weather['wind']:.0f} mph" + (
+            f" (gusts {weather['gust']:.0f})" if weather.get("gust") else ""))
+    elif weather.get("gust") is not None:
+        parts.append(f"gusts {weather['gust']:.0f} mph")
+    if weather.get("temp") is not None:
+        parts.append(f"{weather['temp']:.0f}°F")
+    if weather.get("rain"):
+        parts.append(f"{weather['rain']:.0f}% rain")
+    return " · ".join(parts)
+
+
+def injury_report(league, timeout=15):
+    """ESPN's injury report for a league (8.18.0), kept small: {"teams": {team
+    id: [[name, status, when (epoch seconds), position, note], ...]}} - every
+    player listed as anything but active."""
+    meta = LEAGUES[league]
+    # gzipped: the NFL's runs to 9 MB as plain text, a twentieth of that compressed
+    data = http_json_big(f"https://site.api.espn.com/apis/site/v2/sports/{meta['sport']}/"
+                         f"{meta['path']}/injuries", timeout)
+    teams = {}
+    for block in (data or {}).get("injuries") or []:
+        team_id = str(block.get("id") or "")
+        rows = []
+        for item in block.get("injuries") or []:
+            status = clean(item.get("status") or "")
+            if not status or status.lower() == "active":
+                continue
+            when = parse_iso(item.get("date"))
+            rows.append([clean(dig(item, "athlete", "displayName", default="") or ""), status,
+                         int(when.timestamp()) if when else 0,
+                         clean(dig(item, "athlete", "position", "abbreviation", default="")
+                               or ""), clean(item.get("shortComment") or "")[:160]])
+        if team_id:
+            teams[team_id] = rows
+    return {"teams": teams}
+
+
+def _goalie_games(summary, team_id):
+    """{normalised name: games played} of a team's goalies in ESPN's game
+    file (8.18.0)."""
+    out = {}
+    side = None
+    for key in ("homeTeam", "awayTeam"):
+        block = dig(summary, "goalies", key, default=None) or {}
+        if str(block.get("teamId") or "") == str(team_id):
+            side = block
+    for athlete in (side or {}).get("athletes") or []:
+        games = None
+        for stat in athlete.get("statistics") or []:
+            if stat.get("name") == "games":
+                games = _num(stat.get("displayValue"))
+        name = athlete.get("displayName") or ""
+        if name:
+            out[norm_name(name)] = games or 0
+    return out
+
+
+NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+
+def player_key(name):
+    """A player's name as both of ESPN's forms give it (8.18.0): the injury
+    report's 'Parker Washington' and the game file's 'P. Washington' are
+    both 'p washington' - so news found in one is not new against a first
+    look taken from the other."""
+    words = [word for word in norm_name(name or "").split() if word not in NAME_SUFFIXES]
+    if len(words) < 2:
+        return words[0] if words else ""
+    return f"{words[0][0]} {words[-1]}"
+
+
+def _leader_keys(summary, team_id):
+    """{player_key: category} of a team's season leaders (8.18.0)."""
+    return {player_key(name): category
+            for name, category in _leader_names(summary, team_id).items()}
+
+
+def news_snapshot(event, league, summary, report):
+    """What sportst saw of a game's news when it first read it (8.18.0),
+    kept in the line book: {"t", "inj": {player_key: status} of each side's
+    season leaders listed injured, "prob": {side: probable starter}}."""
+    snap = {"t": int(time.time()), "inj": {}, "prob": {}}
+    teams = (report or {}).get("teams") or {}
+    for side in ("away", "home"):
+        team = event[side]
+        leaders = _leader_keys(summary, team.get("id"))
+        listed = teams.get(str(team.get("id")))
+        if listed is None:
+            listed = [[name, status, 0, position, ""] for status, name, position
+                      in summary_injuries(summary, team.get("id"))]
+        for name, status, *_ in listed:
+            if player_key(name) in leaders:
+                snap["inj"][player_key(name)] = status
+        if team.get("probable"):
+            snap["prob"][side] = team["probable"]
+    return snap
+
+
+def game_news(event, league, summary, report, seen=None, now=None):
+    """What has broken on a game that sportst's reads cannot know (8.18.0),
+    newest first: [{"t", "side", "kind", "text", "cost", "new"}] - a season
+    leader ruled out, doubtful or questionable on ESPN's injury report
+    ("cost": the home margin's change, as injury_hits prices him; "new" -
+    priced as a move - where worse than when sportst first read the game,
+    `seen`, by player_key, one that first look missed but listed before it
+    excepted; else listed in the last NEWS_HOURS, to explain an edge with;
+    "t" 0 where the time is not known); a probable starting
+    pitcher or goalie other than the one sportst first saw; a goalie in net
+    who has played fewer games than his team's other; the game's headlines of
+    a player ruled out (news_tone)."""
+    now = now or time.time()
+    cfg = MODEL.get(league) or {}
+    seen = seen if isinstance(seen, dict) else {}
+    before = None
+    if isinstance(seen.get("inj"), dict):
+        before = {player_key(name): status for name, status in seen["inj"].items()}
+    first_look = _num(seen.get("t")) or 0
+    teams = (report or {}).get("teams") or {}
+    out = []
+    for side in ("away", "home"):
+        team = event[side]
+        sign = 1.0 if side == "away" else -1.0       # the away side hurt: the home margin up
+        leaders = _leader_keys(summary, team.get("id"))
+        listed = teams.get(str(team.get("id")))
+        if listed is None:
+            listed = [[name, status, 0, position, ""] for status, name, position
+                      in summary_injuries(summary, team.get("id"))]
+        for name, status, when, position, note in listed:
+            weight = _injury_weight(status)
+            key = player_key(name)
+            category = leaders.get(key)
+            if not weight or category is None:
+                continue
+            # new: worse than at the first look - though not one that look
+            # missed which was listed before it
+            had = before.get(key) if before is not None else None
+            new = before is not None and _injury_weight(had) < weight and \
+                not (had is None and when and first_look and when < first_look)
+            # else news to explain an edge with, not to price, if fresh
+            if not new and not (when and now - when <= NEWS_HOURS * 3600):
+                continue
+            passer = "pass" in category and position in ("QB", "")
+            value = (cfg.get("qb") if passer and cfg.get("qb") else cfg.get("star")) or 0.0
+            out.append({"t": when or 0, "side": side, "kind": "injury",
+                        "text": f"{team['abbr']} {name} {_status_tag(status)}".strip(),
+                        "cost": sign * value * weight, "new": new})
+        probable = team.get("probable") or ""
+        first = (seen.get("prob") or {}).get(side) if isinstance(seen.get("prob"), dict) \
+            else None
+        if probable and first and norm_name(first) != norm_name(probable):
+            out.append({"t": 0, "side": side, "kind": "starter",
+                        "text": f"{team['abbr']} start {probable}, not {first}", "cost": 0.0,
+                        "new": True})
+        if league in ("nhl", "chky", "ahl") and probable:
+            games = _goalie_games(summary, team.get("id"))
+            mine = games.get(norm_name(probable))
+            most = max(games.values()) if games else None
+            if mine is not None and most and mine < most * 0.6:
+                out.append({"t": 0, "side": side, "kind": "goalie",
+                            "text": f"{team['abbr']} backup {probable} in goal", "cost": 0.0,
+                            "new": False})
+    ids = {str(event["away"].get("id")): "away", str(event["home"].get("id")): "home"}
+    start = parse_iso(event.get("date"))
+    near = start is not None and start.timestamp() - now <= NEWS_HOURS * 3600
+    for article in (dig(summary, "news", "articles", default=[]) or []) if near else []:
+        when = parse_iso(article.get("published") or article.get("lastModified") or "")
+        if not when or now - when.timestamp() > NEWS_HOURS * 3600 or news_tone(article) >= 0:
+            continue
+        sides = {ids.get(str(c.get("teamId") or dig(c, "team", "id", default="")))
+                 for c in article.get("categories") or [] if c.get("type") == "team"}
+        sides.discard(None)
+        if len(sides) != 1:
+            continue
+        out.append({"t": int(when.timestamp()), "side": sides.pop(), "kind": "headline",
+                    "text": clean(article.get("headline") or "")[:90], "cost": 0.0,
+                    "new": False})
+    out.sort(key=lambda item: -(item["t"] or now))    # a time not known: as now
+    return out
+
+
+def expected_moves(event, league, out, fair, open_fair, hours, weather, news):
+    """What still has to come of each move sportst expects in a game's line
+    before the close (8.18.0): [{"market": 'margin' (the home margin: rest,
+    news) or 'total' (the wind), "kind", "full", "left" (move_left's),
+    "words"}]. `out` holds each side's rest (game_adjustments')."""
+    moves = []
+    m_open = (open_fair or {}).get("margin")
+    m_now = (fair or {}).get("margin")
+    moved = m_now - m_open if m_open is not None and m_now is not None else None
+    full, words = rest_move(event, league, out.get("rest"), (fair or {}).get("ph"))
+    if full:
+        moves.append({"market": "margin", "kind": "rest", "full": full,
+                      "left": move_left(full, hours, moved), "words": words})
+    priced = [item for item in news or [] if item.get("new") and item.get("cost")]
+    if priced:
+        full = sum(item["cost"] for item in priced)
+        moves.append({"market": "margin", "kind": "news", "full": full,
+                      "left": move_left(full, hours, moved),
+                      "words": ", ".join(item["text"] for item in priced[:2])})
+    full, words = wind_move(league, weather)
+    if full:
+        t_open = (open_fair or {}).get("mean_total")
+        t_now = (fair or {}).get("mean_total")
+        gone = t_now - t_open if t_open is not None and t_now is not None else None
+        moves.append({"market": "total", "kind": "wind", "full": full,
+                      "left": move_left(full, hours, gone), "words": words})
+    return moves
+
+
+def moves_left(model, market):
+    """The moves still to come in one market of a read (8.18.0), summed."""
+    return sum(move["left"] for move in (model or {}).get("moves") or []
+               if move["market"] == market)
+
+
+def market_chance(model, league, kind, side, number, moves=True):
+    """A bet's chance on the fair line alone (8.18.0) - with the moves still
+    to come (expected_moves) where `moves`, never sportst's reads: what a
+    bet is rated on once news has made the reads stale. None where the fair
+    line cannot price it."""
+    fair = (model or {}).get("fair") or {}
+    shift_m = moves_left(model, "margin") if moves else 0.0
+    shift_t = moves_left(model, "total") if moves else 0.0
+    if kind == "ml":
+        ph = fair.get("ph")
+        if ph is None or side not in ("home", "away"):
+            return None
+        p = move_chance(ph, shift_m / margin_sigma(league, fair.get("spread")))
+        return p if side == "home" else 1 - p
+    if kind == "spread":
+        m_fair = fair.get("margin")
+        if m_fair is None or number is None or side not in ("home", "away"):
+            return None
+        cover = cover_chance({"fair": fair, "margin": m_fair + shift_m, "m_market": m_fair},
+                             league, number if side == "home" else -number)
+        if cover is None:
+            return None
+        return cover if side == "home" else 1 - cover
+    if kind == "total":
+        mean = fair.get("mean_total")
+        if mean is None or side not in ("over", "under"):
+            return None
+        over = over_chance({"total": mean + shift_t}, league, number)
+        if over is None:
+            return None
+        return over if side == "over" else 1 - over
+    return None
+
+
+def fair_words(bet, model):
+    """A book's price against the fair line, in a few words (8.18.0):
+    'BetMGM +7.5; the market +5.5'."""
+    fair = (model or {}).get("fair") or {}
+    book = BOOK_SHORT.get(bet.get("book"), str(bet.get("book") or "")[:8])
+    number = bet.get("line")
+    if bet["kind"] == "spread" and number is not None and fair.get("spread") is not None:
+        theirs = fair["spread"] if bet["side"] == "home" else -fair["spread"]
+        return f"{book} {number:+g}; the market {theirs:+g}"
+    if bet["kind"] == "total" and number is not None and fair.get("total") is not None:
+        return f"{book} {number:g}; the market {fair['total']:g}"
+    ph = fair.get("ph")
+    if bet["kind"] == "ml" and ph is not None and bet["side"] in ("home", "away"):
+        theirs = american_from_prob(ph if bet["side"] == "home" else 1 - ph)
+        if theirs is not None:
+            return f"{book} {money_text(bet.get('price'))}; the market {money_text(theirs)}"
+    return f"{book} {money_text(bet.get('price'))}"
+
+
+def explain_edge(bet, model, league):
+    """Why sportst's edge on a bet is past the Edge warning (8.18.0), and
+    what becomes of the bet: (why, words, edge) -
+    'news': news against the bet's side that sportst's reads cannot know
+      (game_news: an injury, a new starter, a backup goalie, a headline) -
+      the bet goes: the market is still taking the news in, and a book off
+      the market may be the first to have priced it;
+    'stale': the book's price alone is off the fair line by STALE_SHARE of
+      the warning bar or more, though no better than the market's at the
+      open - a line the market has left behind; the bet stands at its edge
+      on the fair line and the moves still to come;
+    'rest', 'wind', 'news' as a move's kind: the edge is the moves still to
+      come (expected_moves), STALE_SHARE of the warning bar or more on the
+      fair line without the reads - the bet stands at that edge;
+    'off': a price further off the fair line than either explains - more
+      than EXPLAINED_MOST warning bars, or better than the market's at the
+      open too: a market the book has stopped minding, or a mistake it will
+      not honour - no bet;
+    'moved': no news found, but the market has moved against it since the
+      open by MOVED_AGAINST or more - no bet;
+    'none': no news found - no bet.
+    `edge` is None where the bet goes."""
+    dec = bet.get("dec")
+    kind, side, number = bet["kind"], bet["side"], bet.get("line")
+    bar = BETTING.edge_warn / 100.0 * STALE_SHARE
+    most = BETTING.edge_warn / 100.0 * EXPLAINED_MOST
+    news = (model or {}).get("news") or []
+    if kind == "total":
+        found = [item for item in news if item["kind"] in ("starter", "goalie") or
+                 (side == "over" and item["kind"] in ("injury", "headline"))]
+    else:
+        found = [item for item in news if item.get("side") == side]
+    if found:
+        return "news", "news: " + found[0]["text"], None
+    if not dec:
+        return "none", "no news found", None
+    bare = market_chance(model, league, kind, side, number, moves=False)
+    moved = market_chance(model, league, kind, side, number)
+    open_fair = (model or {}).get("open_fair")
+    then = market_chance({"fair": open_fair}, league, kind, side, number, moves=False) \
+        if open_fair else None
+    off = False
+    if bare is not None and bare * dec - 1 >= bar:
+        edge = (moved if moved is not None else bare) * dec - 1
+        if then is not None and then * dec - 1 < bar and edge <= most:
+            return "stale", "stale line: " + fair_words(bet, model), edge
+        off = True
+    if moved is not None and bar <= moved * dec - 1 <= most and not off:
+        market = "total" if kind == "total" else "margin"
+        moves = [move for move in (model or {}).get("moves") or []
+                 if move["market"] == market and move["left"]]
+        if moves:
+            biggest = max(moves, key=lambda move: abs(move["left"]))
+            return biggest["kind"], f"{biggest['words']}: still to come", moved * dec - 1
+    if off:
+        return "off", "far off the market: " + fair_words(bet, model), None
+    if then is not None and bare is not None and bare <= then - MOVED_AGAINST:
+        gone = (then - bare) * 100
+        return "moved", f"moved {gone:.0f} pts of chance against it since the open, " \
+            "no news found", None
+    return "none", "no news found", None
+
+
+# 8.18.0: why sportst made a pick, kept with it for the track record
+WHY_WORDS = {"open": "at the open", "news": "after news", "stale": "stale line",
+             "rest": "rest", "wind": "wind"}
+# 8.18.0: why a flagged bet stays flagged (explain_edge's), where room is short:
+# "no bet: " and these fit the Ledger's narrowest bet column (17)
+WARN_SHORT = {"news": "news", "off": "off mkt", "moved": "moved", "none": "no news"}
+
+
+def news_age(when):
+    """How long ago a news item broke (8.18.0): '40m ago' - '' without a
+    time."""
+    if not when:
+        return ""
+    seconds = max(0.0, time.time() - float(when))
+    if seconds < 3600:
+        return f"{max(1, int(seconds // 60))}m ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}h ago"
+    return f"{int(seconds // 86400)}d ago"
+
+
+def pick_why(pick, model):
+    """Why sportst made a pick (8.18.0, WHY_WORDS' keys; '' for none of
+    them): the news or the stale line explain_edge found; else a move still
+    to come that makes half or more of sportst's difference with the fair
+    line (rest, news, the wind); else a read made OPEN_HOURS or more before
+    the start of a line that has not moved since the open."""
+    if not pick or not model:
+        return ""
+    if pick.get("why") in ("stale", "news"):
+        return pick["why"]
+    market = "total" if pick["kind"] == "total" else "margin"
+    fair = model.get("fair") or {}
+    if market == "total":
+        gap = (model.get("total") or 0.0) - (fair.get("mean_total") or model.get("total") or 0.0)
+    else:
+        gap = (model.get("margin") or 0.0) - (fair.get("margin") or model.get("margin") or 0.0)
+    moves = [move for move in model.get("moves") or [] if move["market"] == market and
+             move["left"] * gap > 0]
+    if moves and abs(sum(move["left"] for move in moves)) >= abs(gap) / 2:
+        return max(moves, key=lambda move: abs(move["left"]))["kind"]
+    open_fair = model.get("open_fair") or {}
+    if (model.get("hours") or 0) >= OPEN_HOURS and fair.get("margin") is not None and \
+            open_fair.get("margin") is not None and \
+            abs(fair["margin"] - open_fair["margin"]) < 0.5:
+        return "open"
+    return ""
 
 
 def fair_note(fair, event):
@@ -34270,8 +35071,11 @@ def project_game(event, league, table, line, summary=None, kalshi=None, open_lin
     moves off it toward each read - ESPN's predictor (its predicted margin),
     the league's adjusted ratings, the season numbers - by the weight that
     read has earned on past finals (read_weight), less as the start nears.
-    Where no market prices the game, the reads alone. extra: {"ratings":
-    ratings_table's, "predictor": ESPN's predictor file, "now": the time}."""
+    Where no market prices the game, the reads alone. 8.18.0: then the
+    moves still to come before the close (expected_moves: rest, the wind,
+    news since sportst first read the game). extra: {"ratings":
+    ratings_table's, "predictor": ESPN's predictor file, "now": the time,
+    "weather": game_weather's, "news": game_news'}."""
     if league in DRAW_LEAGUES:
         return project_soccer(event, league, table, line, summary, kalshi, open_line, public,
                               fair, extra)
@@ -34310,7 +35114,7 @@ def project_game(event, league, table, line, summary=None, kalshi=None, open_lin
     # the season numbers, and what they cannot know
     a_row, h_row = find_team_row(table, away), find_team_row(table, home)
     a_sc, h_sc = _scoring(a_row, league, table), _scoring(h_row, league, table)
-    adjust = game_adjustments(event, league, summary, a_sc, h_sc, out)
+    adjust = game_adjustments(event, league, summary, a_sc, h_sc, out, extra.get("schedule"))
 
     # the league's adjusted ratings (8.16.0)
     rating = rating_read(event, league, extra.get("ratings"))
@@ -34329,14 +35133,22 @@ def project_game(event, league, table, line, summary=None, kalshi=None, open_lin
         reads.append(("stats", exp_home - exp_away + adjust,
                       f"{home['abbr']} {exp_home:.1f} - {away['abbr']} {exp_away:.1f}"))
         out["stats_margin"] = exp_home - exp_away
-    weather_adj, weather_note = weather_total_adjust(summary, league, event)
     if stats_total is not None:
-        # the market already prices the forecast: weather moves the season
-        # numbers' total, as injuries and rest move their margin
-        totals.append(("stats", stats_total + weather_adj))
+        totals.append(("stats", stats_total))
     out["stats_total"] = stats_total
-    if weather_note:
-        out["adjust"].append((f"weather: {weather_note}", weather_adj))
+
+    # 8.18.0: what moves the line before the close that the reads cannot
+    # know - rest, the wind at the start, news since sportst's first read -
+    # each the part still to come (expected_moves), off the open's fair line
+    open_fair = fair_market({}, open_line, league) if open_line else None
+    out["open_fair"] = open_fair
+    weather = extra.get("weather")
+    if weather is None and league in WIND_MOVES:
+        weather = game_weather(event, league, summary)
+    out["weather"] = weather
+    out["news"] = list(extra.get("news") or [])
+    out["moves"] = expected_moves(event, league, out, fair, open_fair, hours, weather,
+                                  out["news"]) if fair else []
 
     m_fair = (fair or {}).get("margin")
     if m_fair is not None:
@@ -34345,6 +35157,7 @@ def project_game(event, league, table, line, summary=None, kalshi=None, open_lin
         if scale > 0.9:
             weights = {name: w * 0.9 / scale for name, w in weights.items()}
         margin = m_fair + sum(weights[name] * (value - m_fair) for name, value, _ in reads)
+        margin += moves_left(out, "margin")         # 8.18.0
         out["components"] = [("market", m_fair, fair_note(fair, event))] + reads
         out["weights"] = dict({"market": 1 - sum(weights.values())}, **weights)
         if fair.get("ph") is not None:
@@ -34370,6 +35183,7 @@ def project_game(event, league, table, line, summary=None, kalshi=None, open_lin
     if t_fair is not None:
         weights = {name: read_weight(league, "total", name, hours) for name, _ in totals}
         total = t_fair + sum(weights[name] * (value - t_fair) for name, value in totals)
+        total += moves_left(out, "total")           # 8.18.0
         out["total_weights"] = weights
     elif totals:
         picked = dict(totals)
@@ -34605,7 +35419,12 @@ def rate_bet(bet, event, model, min_edge):
     closing line in the league (track_stars); an edge past the warning bar
     (Settings, Betting, Edge warning) is not rated - an edge that big is
     almost always news the market has and sportst lacks. The reads and
-    signals that agree or disagree are listed, no longer counted."""
+    signals that agree or disagree are listed, no longer counted. 8.18.0:
+    such an edge is checked against the news first (explain_edge, unless
+    Settings, Betting, Check the news is off): news against the bet's side
+    drops it; a stale line, or an edge the moves still to come make alone,
+    is rated on the fair line and those moves, two stars at most; a price
+    further off, or no news found, stays flagged."""
     ev = bet["ev"]
     stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     agree, disagree = [], []
@@ -34647,13 +35466,23 @@ def rate_bet(bet, event, model, min_edge):
     # and longer) is never rated, and its big edge is the bell curve's tail,
     # not news, so it is not flagged either
     bet["warn"] = ev > BETTING.edge_warn / 100.0 and (bet["price"] or 0) < 300
+    capped = False
+    if bet["warn"] and BETTING.news:
+        # 8.18.0: why the edge is that big, and what becomes of the bet
+        why, words, edge = explain_edge(bet, model, model.get("league"))
+        bet["why"], bet["reason"] = why, words
+        if edge is not None and bet.get("dec"):
+            bet["warn"], capped = False, True
+            ev = bet["ev"] = edge
+            bet["p"] = (edge + 1) / bet["dec"]
+            stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     if bet["warn"]:
         stars = 0
     elif stars:
         stars += track_stars(model.get("league"))
     if (bet["price"] or 0) >= 300:
         stars = 0                      # long shots: where a model is least trustworthy
-    elif (bet["price"] or 0) >= 200:
+    elif (bet["price"] or 0) >= 200 or capped:
         stars = min(stars, STAR_CAPPED)
     bet["stars"] = max(0, min(STAR_MAX, stars))
     bet["agree"], bet["disagree"] = agree, disagree
@@ -35019,6 +35848,203 @@ def bet_mode_text(league, book, top, sources=True):
     return f"{book} only"
 
 
+def cli_injuries(league, config, timeout):
+    """ESPN's injury report for a one-shot read (8.18.0, injury_report) -
+    None where it lists nothing worth asking for, Settings, Betting, Check
+    the news or Sportsbook & market feeds is off, or it does not come."""
+    if league not in INJURY_LEAGUES or not BETTING.news or \
+            not config.get("betting_sources", True):
+        return None
+    try:
+        return injury_report(league, timeout)
+    except Exception:  # noqa: BLE001 - the read works without it
+        return None
+
+
+def cli_weather(league, events, timeout):
+    """The weather at each game's start for a one-shot read (8.18.0):
+    {event id: game_weather's} from Open-Meteo's forecast at the venue (and
+    at a ballpark MLB's report) - {} where Settings, Betting, Weather at the
+    start is off; the asking stops at the first failure (Open-Meteo answers
+    HTTP 429 past its daily allowance), ESPN's forecast then serving."""
+    out = {}
+    if league not in WIND_MOVES or not BETTING.weather:
+        return out
+    forecasts, parks, now = {}, {}, time.time()
+    for event in events:
+        start = parse_iso(event.get("date"))
+        if event.get("state") != "pre" or event.get("indoor") or not start or \
+                not 0 < start.timestamp() - now <= WEATHER_AHEAD * 3600:
+            continue
+        try:
+            if league == "mlb":
+                day = start.astimezone().date()
+                if day not in parks:
+                    parks[day] = mlb_parks(day, timeout)
+                park = game_park(event, parks[day])
+                if not park:
+                    continue
+                key = (park.get("lat"), park.get("lon"))
+                if None not in key and key not in forecasts:
+                    forecasts[key] = park_weather(key[0], key[1], timeout)
+                found = game_weather(event, league, None, forecasts.get(key), park)
+            else:
+                key = (event.get("venue_city"), event.get("venue_state"))
+                if not key[0]:
+                    continue
+                if key not in forecasts:
+                    forecasts[key] = place_weather(key[0], key[1], timeout)
+                found = hour_weather(forecasts[key], start)
+        except Exception:  # noqa: BLE001 - ESPN's forecast still serves
+            break
+        if found:
+            out[event["id"]] = found
+    return out
+
+
+def cli_read(config, args, width, timeout):
+    """sportst --read (8.18.0): every game still to start within the
+    look-ahead (READ_AHEAD_HOURS; a week in football) in each league in
+    season with lines - or -L's league - read as the Betting tab reads it
+    (betting_row: the books, the exchanges, the ratings, ESPN's predictor
+    and game file, the injury report, the weather) and kept in the line
+    book, to be graded once it is over: for a cron job, so sportst reads a
+    game near its opening line though the app is closed. A line for each
+    league, then its picks."""
+    leagues = [resolve_league(args.league) or args.league] if args.league else read_leagues()
+    mode = args.book or str(config.get("betting_book", "avg") or "avg")
+    names = {name.lower(): name for _, name, _ in BOOKS}
+    mode = names.get(mode.lower(), mode)
+    top = [n for n in (config.get("betting_top_books") or TOP_BOOKS_DEFAULT)
+           if n in names.values()] or TOP_BOOKS_DEFAULT
+    try:
+        min_edge = max(0.5, float(config.get("betting_min_edge", 3.0)))
+    except (TypeError, ValueError):
+        min_edge = 3.0
+    sources = config.get("betting_sources", True)
+    api, espn = Api(config.get("api_host", "site.api.espn.com")), Espn()
+    book = LineBook()
+    book.track_stars()
+    stamp = strf(datetime.now(), "%a %b %-d, %-I:%M %p")
+    lines = [Line().add(f"sportst --read · {stamp}", "title"), blank()]
+    kalshi_at, open_meteo = 0.0, False
+    for league in leagues:
+        if league not in BETTING_LEAGUES or not BETTING.enabled:
+            lines.append(Line().add(f"{LEAGUE_SHORT.get(league, league):<14}", "header")
+                         .add("no betting lines", "muted"))
+            continue
+        ahead = READ_AHEAD.get(league, READ_AHEAD_HOURS)
+        now, today = time.time(), Date.today()
+        last = (datetime.now() + timedelta(hours=ahead)).date()
+        groups = config.get("cfb_group") if league == "cfb" else LEAGUES[league].get("groups")
+        events, seen, every = [], set(), []
+        for offset in range((last - today).days + 1):
+            day = today + timedelta(days=offset)
+            try:
+                data = fetch_first(api.scoreboard(league, day=day, groups=groups), timeout)
+            except Exception:  # noqa: BLE001 - the other days still read
+                continue
+            parsed = parse_scoreboard(data)
+            attach_lines(parsed, league, book)
+            every += parsed
+            for event in parsed:
+                moment = parse_iso(event.get("date"))
+                if event.get("state") != "pre" or event.get("void") or not moment or \
+                        event["id"] in seen or not now < moment.timestamp() <= now + ahead * 3600:
+                    continue
+                seen.add(event["id"])
+                event["_day"] = day
+                events.append(event)
+        events.sort(key=lambda event: event.get("date") or "")
+        boards = {}
+        if sources and league in AN_LEAGUES:
+            week = LEAGUES[league]["week_based"]
+            for day in sorted({event["_day"] for event in events}):
+                ask = today if week else day
+                if ask not in boards:
+                    try:
+                        boards[ask] = an_board(league, timeout, day=ask)
+                    except Exception:  # noqa: BLE001 - ESPN's line still works
+                        boards[ask] = None
+                boards[day] = boards[ask]
+        markets = None
+        if sources and league in KALSHI_SERIES and events:
+            # Kalshi answers a quick run of requests with HTTP 429
+            time.sleep(max(0.0, READ_KALSHI_GAP - (time.monotonic() - kalshi_at))
+                       if kalshi_at else 0.0)
+            kalshi_at = time.monotonic()
+            try:
+                markets = kalshi_board(league, timeout)
+            except Exception:  # noqa: BLE001 - optional
+                markets = None
+        try:
+            table = team_stats_table(league, timeout,
+                                     extras=bool(config.get("extra_stat_sources", True)))
+        except Exception:  # noqa: BLE001 - the market alone, then
+            table = None
+        ratings = None
+        if sources and league in RATING_NAMES and events:
+            try:
+                ratings = ratings_table(league, timeout)
+            except Exception:  # noqa: BLE001 - the read works without them
+                ratings = None
+        injuries = cli_injuries(league, config, timeout)
+        weather = cli_weather(league, events, timeout)
+        open_meteo = open_meteo or any(found.get("src") == OPEN_METEO_CREDIT
+                                       for found in weather.values())
+        schedule = team_schedule(every)
+        rows, news = [], 0
+        for index, event in enumerate(events):
+            summary = predictor = None
+            if index < READ_CLI_SUMMARIES:
+                try:
+                    summary = fetch_first(espn.summary(league, event["id"]), timeout)
+                    prepare_summary(summary, league)
+                except Exception:  # noqa: BLE001 - the projection works without it
+                    summary = None
+                if sources and league in PREDICTOR_LEAGUES:
+                    try:
+                        predictor = espn_predictor(league, event["id"], timeout)
+                    except Exception:  # noqa: BLE001 - the read works without it
+                        predictor = None
+            board = boards.get(event["_day"])
+            game = match_an_game(event, board) if board else None
+            row = betting_row(event, league, game, markets, table, summary, mode, top,
+                              min_edge, {"ratings": ratings, "predictor": predictor,
+                                         "injuries": injuries,
+                                         "weather": weather.get(event["id"]),
+                                         "entry": book.get(league, event["id"]),
+                                         "schedule": schedule})
+            book.keep_read(league, event, read_of(row))
+            news += 1 if (row.get("model") or {}).get("news") else 0
+            rows.append(row)
+        picks = sorted((r for r in rows if r["pick"]),
+                       key=lambda r: (-r["pick"]["stars"], -r["pick"]["ev"]))
+        text = f"{len(rows)} game{'s' if len(rows) != 1 else ''} read · {len(picks)} " \
+               f"pick{'s' if len(picks) != 1 else ''}"
+        if news:
+            text += f" · news on {news}"
+        if weather:
+            text += f" · weather on {len(weather)}"
+        lines.append(Line().add(f"{LEAGUE_SHORT.get(league, league):<14}", "header")
+                     .add(text, "normal"))
+        for row in picks:
+            event, pick = row["event"], row["pick"]
+            out = Line().add(f"    {event['away']['abbr']} @ {event['home']['abbr']}  ", "normal")
+            out.add(f"{bet_label(pick, event)} {money_text(pick['price'])}", "bold")
+            out.add(f" {BOOK_SHORT.get(pick['book'], pick['book'][:4])}", "dim")
+            out.add(f"  {pick['ev'] * 100:+.1f}%  ", "good").extend_spans(star_spans(pick["stars"]))
+            if pick.get("why"):
+                out.add(f"  {WHY_WORDS.get(pick['why'], pick['why'])}", "accent")
+            lines.append(out)
+    book.save()
+    lines += [blank(), Line().add("Each read is kept in the line book, graded once its game is "
+                                  "final (--bets, the Betting results).", "muted")]
+    if open_meteo:
+        lines.append(Line().add(f"Weather data by {OPEN_METEO_CREDIT} (CC BY 4.0).", "muted"))
+    return lines
+
+
 def cli_bets(league, events, data, args, config, width, timeout, favorites, book=None):
     """The Betting tab as plain text: every upcoming game, then the picks;
     the finished games graded against sportst's kept reads (8.12.0). With a
@@ -35061,6 +36087,9 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
             print(f"{RATING_NAMES[league]} ratings: {exc}", file=sys.stderr)
     if book is not None:
         book.track_stars()
+    # 8.18.0: the injury report and the weather at each start
+    injuries = cli_injuries(league, config, timeout)
+    weather = cli_weather(league, [e for e in events if e["state"] == "pre"][:40], timeout)
     rows = []
     for index, event in enumerate(e for e in events if e["state"] == "pre"):
         game = match_an_game(event, board) if board else None
@@ -35077,7 +36106,12 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
                     predictor = None
         # 8.16.0: the Betting tab's own row (betting_row), as Ask Kim's is
         rows.append(betting_row(event, league, game, markets, table, summary, mode, top,
-                                min_edge, {"ratings": ratings, "predictor": predictor}))
+                                min_edge, {"ratings": ratings, "predictor": predictor,
+                                           "injuries": injuries,
+                                           "weather": weather.get(event["id"]),
+                                           "entry": book.get(league, event["id"])
+                                           if book is not None else None,
+                                           "schedule": team_schedule(events)}))
         if book is not None:
             book.keep_read(league, event, read_of(rows[-1]))     # 8.12.0
     if book is not None:
@@ -35126,20 +36160,35 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
         if line:
             # 8.16.0: where sportst expects the line to close
             out.add(f"  its line {line}", "dim")
+        # 8.18.0: why it was made - what the news check found, else in a word
+        if pick.get("reason"):
+            out.add(f"  {pick['reason']}", "accent")
+        elif pick.get("why"):
+            out.add(f"  {WHY_WORDS.get(pick['why'], pick['why'])}", "accent")
         if pick["agree"]:
             out.add("  for: " + ", ".join(dict.fromkeys(pick["agree"])), "dim")
         if pick["disagree"]:
             out.add("  against: " + ", ".join(dict.fromkeys(pick["disagree"])), "dim")
         lines.append(out)
-    if any((r.get("best") or {}).get("warn") and not r["pick"] for r in rows):
+    flagged = [r for r in rows if (r.get("best") or {}).get("warn") and not r["pick"]]
+    if flagged:
         lines.append(Line().add(f"  news?  an edge over {BETTING.edge_warn:g}% is more often "
                                 "news or a line sportst cannot see than a bargain: no "
                                 "stars, check before betting", "muted"))
+        for row in flagged:
+            # 8.18.0: what the news check found on each
+            event, best = row["event"], row["best"]
+            if best.get("reason"):
+                lines.append(Line().add(f"    {event['away']['abbr']} @ {event['home']['abbr']}"
+                                        f"  {bet_label(best, event)}: {best['reason']}",
+                                        "muted"))
     if results:
         lines += [blank(), title, blank()] + results
     if book is not None:
         lines += [blank()] + track_lines(book.records(), league, width)    # 8.16.0
     lines.append(blank())
+    if any(found.get("src") == OPEN_METEO_CREDIT for found in weather.values()):
+        lines.append(Line().add(f"Weather data by {OPEN_METEO_CREDIT} (CC BY 4.0).", "muted"))
     lines.append(Line().add("Estimates, not guarantees. Problem gambling help: 1-800-GAMBLER.",
                             "muted"))
     return lines
@@ -36632,6 +37681,8 @@ def bet_view(row, league, show_book=False):
     best = row.get("best")
     # 8.16.0: no pick, its best bet past the edge warning - flagged, to check
     v["warn"] = edge_text(best["ev"]) if not pick and best and best.get("warn") else None
+    # 8.18.0: why it stays flagged (explain_edge's), in a word or two
+    v["warn_why"] = WARN_SHORT.get(best.get("why")) if v["warn"] else None
     if pick:
         v["bet"] = bet_parts(pick, event, show_book)
         v["edge"] = edge_text(pick["ev"])
@@ -37311,6 +38362,26 @@ def bet_blend_rows(v, league, ink, color=None):
             rows.append({"src": ("± adjust", bst(ink["muted"])),
                          "m": (f"{value:+.1f}", bst(ink["upset"])),
                          "says": (text, bst(ink["dim"]))})
+    # 8.18.0: the moves sportst expects before the close, what is still to come
+    for move in model.get("moves") or []:
+        what = "total" if move["market"] == "total" else "line"
+        who = "" if move["market"] == "total" else \
+            f"{(event['home'] if move['full'] > 0 else event['away'])['abbr']} "
+        rows.append({"src": ("→ to close", bst(ink["muted"])),
+                     "m": (f"{move['left']:+.1f}", bst(ink["upset"])),
+                     "says": (f"{move['words']}: the {what} moves {who}{abs(move['full']):.1f} "
+                              f"by the close, {abs(move['left']):.1f} still to come",
+                              bst(ink["dim"]))})
+    weather = weather_words(model.get("weather"))
+    if weather and weather != "indoors":
+        rows.append({"src": ("weather", bst(ink["muted"])), "m": ("", bst(ink["dim"])),
+                     "says": (f"{weather} at the start ({model['weather'].get('src', '')})",
+                              bst(ink["dim"]))})
+    for item in (model.get("news") or [])[:NEWS_SHOWN]:
+        age = news_age(item.get("t"))
+        rows.append({"src": ("news", bst(ink["upset"])), "m": ("", bst(ink["dim"])),
+                     "says": (f"{item['text']} · {age}" if age else item["text"],
+                              bst(ink["text"]))})
     margin = model.get("margin") or 0.0
     who = event["home"] if margin >= 0 else event["away"]
     total = f" · total {model['total']:.1f}" if model.get("total") is not None else ""
@@ -37419,8 +38490,11 @@ def bet_pass_note(bet, min_edge=3.0):
     if bet.get("stars"):
         return "also clears the bar"
     if bet.get("warn"):
-        # 8.16.0: an edge that big is news sportst lacks, not a bargain
-        return f"edge over {BETTING.edge_warn:g}%: check the news"
+        # 8.16.0: an edge that big is news sportst lacks, not a bargain;
+        # 8.18.0: what the news check found
+        return bet.get("reason") or f"edge over {BETTING.edge_warn:g}%: check the news"
+    if bet.get("reason"):
+        return bet["reason"]            # 8.18.0: news or a stale line, rated on the market
     if (bet.get("price") or 0) >= 300:
         return "+300 or longer"
     if bet["ev"] < min_edge / 100.0:
@@ -37431,7 +38505,14 @@ def bet_pass_note(bet, min_edge=3.0):
 def bet_why_spans(v, ink):
     pick = (v.get("row") or {}).get("pick") or {}
     out = []
+    # 8.18.0: why sportst made the pick - what explained an edge past the
+    # warning (a stale line, a move still to come), else its why
+    said = pick.get("reason") or WHY_WORDS.get(pick.get("why") or "", "")
+    if said:
+        out.append((said, bst(ink["accent"])))
     if pick.get("agree"):
+        if out:
+            out.append(("   ", None))
         out.append(("for: " + ", ".join(dict.fromkeys(pick["agree"])), bst(ink["good"])))
     if pick.get("disagree"):
         if out:
@@ -37582,8 +38663,9 @@ def bet_game_cells(v, league, ink, books_color=None, mine_color=None, plain_book
         cells["stars"] = ("–", quiet)
         cells["stake"] = ("–", quiet)
         if v.get("warn"):
-            # 8.16.0: an edge past the warning - news to check, not a bet
-            cells["bet"] = ("no bet: news?", bst(ink["upset"]))
+            # 8.16.0: an edge past the warning - news to check, not a bet;
+            # 8.18.0: what the news check found
+            cells["bet"] = (f"no bet: {v.get('warn_why') or 'news?'}", bst(ink["upset"]))
             cells["edge"] = (v["warn"], bst(ink["upset"]))
     return cells
 
@@ -41898,7 +42980,9 @@ def info_track(app, league):
            "a winning record alone is mostly luck until it runs to hundreds of bets. A "
            "league's picks earn an edge-rating star once 200 of them have beaten the close "
            "by one standard error, two by two, and lose one once 50 have lost to it by "
-           "two.")] + track_report(records, league))
+           "two. By why (8.18.0): the picks against the close by why each was made - at "
+           "the open (a line that had not moved yet), after news, a stale line, or a "
+           "move still to come for rest or the wind.")] + track_report(records, league))
 
 
 def info_betting(league):
@@ -41993,9 +43077,17 @@ def info_betting(league):
          "warning): 3%, 4% and 5%. Up to two more for sportst's record in the league - "
          "one once 200 picks have beaten the closing line by one standard error, two by "
          "two - and one off once 50 have lost to it by two. An edge past the warning bar "
-         "is flagged 'check the news', not rated: one that big is nearly always news "
-         "sportst lacks. Moneylines of +300 or longer are never picked or flagged; a "
-         "price of +200 or more stops at two (8.16.0: the signals no longer count)"),
+         "is checked against the news first (8.18.0; Settings, Betting, Check the news): "
+         "news against the bet's side that sportst's reads cannot know drops the bet "
+         "('news: ...'); a stale line (a book still where the market opened, the market "
+         "since moved on), or an edge the moves still to come make alone (rest, the "
+         "wind, news already priced), is rated on the fair line and those moves alone, "
+         "two stars at most, up to twice the warning bar; a price further off than that, "
+         "or better than the market's even at the open, is flagged 'off the market'; "
+         "with no news found it is flagged 'no news found' (or 'moved, no news', the "
+         "market having moved against it since the open), not rated: an edge that big "
+         "is nearly always news sportst lacks. Moneylines of +300 or longer are never picked or flagged; a price of "
+         "+200 or more stops at two (8.16.0: the signals no longer count)"),
         ("STAKE", "a suggested bet size in units, where 1u is 1% of your bankroll: one "
          "eighth of the Kelly-criterion stake, capped at 2u. Kelly is the bet size "
          "that grows a bankroll fastest when the edge is real; an eighth of it allows "
@@ -42021,11 +43113,15 @@ def info_betting(league):
         ("SPORTST'S BETS", "every bet on the game sportst finds an edge in: its own bet "
          "first, then the others, each with the book, sportst's chance, the edge, the "
          "edge rating and the stake, and why it is not the bet (+300 or longer, the edge "
-         "under the value bar, an edge past the warning bar - 'check the news')"),
+         "under the value bar, an edge past the warning bar and what the news check "
+         "found: 'stale line: BetMGM +7.5; the market +5.5', 'news: BUF Josh Allen "
+         "(out)', 'far off the market: FD +108; the market -160', 'no news found')"),
         ("no edge", "the bets with no edge, on one line; their prices are in the books' "
                     "table"),
-        ("why", "the reads and signals for and against sportst's bet: shown, not counted "
-                "in its rating (8.16.0)"),
+        ("why", "why sportst made its bet (8.18.0: what explained an edge over the "
+                "warning - a stale line, a move still to come - else at the open, after "
+                "news, rest or the wind), then the reads and signals for and against it: "
+                "shown, not counted in its rating (8.16.0)"),
         ("BAL by 2.2", "sportst's projected winning margin, both win chances, and the "
          "projected score"),
         ("Fair line 90%", "where sportst starts (8.16.0): the books' consensus with the "
@@ -42049,8 +43145,26 @@ def info_betting(league):
          "or the NFL, so near the start they count for little or nothing and the edge "
          "is in the price)"),
         ("±", "adjustments to the ratings and season stats: a season leader injured (a "
-         "starting QB about 4 points), back-to-backs, short weeks, byes, recent form, "
-         "and wind, cold or rain for outdoor football totals"),
+         "starting QB about 4 points), recent form, and outside the NFL, the NBA and the "
+         "NHL back-to-backs, short weeks and byes"),
+        ("→ to close", "(8.18.0) a move sportst expects in the line before the close that "
+         "its reads cannot know, fitted on how far past lines moved from the open to the "
+         "close: rest (the NFL's line 0.23 points toward the side with a day's more, a "
+         "back-to-back 0.9 points in the NBA and 4.7 points of win chance in the NHL), "
+         "the wind at the start (outdoor football's total 0.35 points lower a mph over "
+         "10, baseball's 0.01 runs higher a mph blowing out) and news since sportst "
+         "first read the game (a season leader ruled out). Only what is still to come "
+         "counts: all of it 12 hours or more before the start, none at it, and never "
+         "more than the line still has to go since the open. The cold, referees, travel "
+         "and form moved no line, so they do not count"),
+        ("weather", "(8.18.0) the forecast at the start of an outdoor football or baseball "
+         "game within three days of it: Open-Meteo's at the venue (Settings, Betting, "
+         "Weather at the start), at a ballpark MLB's own report once the park posts it, "
+         "else ESPN's (AccuWeather's)"),
+        ("news", "(8.18.0) what has broken on the game, newest first: a season leader "
+         "newly ruled out, doubtful or questionable on ESPN's injury report, a probable "
+         "starting pitcher or goalie other than the one sportst first saw, a backup "
+         "goalie in net, a headline of a player ruled out - and how long ago"),
         ("Total", "sportst's projected total: the fair total moved toward the reads' "
          "totals by their weights"),
         ("SIGNALS", "market evidence: line moves since the open, sharp money (money % "
@@ -42122,10 +43236,12 @@ def info_betting(league):
            "the start - the bet it rated highest, at the number, price and stake it "
            "named, and the side it gave the better chance - and grades it as a "
            "sportsbook settles a bet: had you placed that bet, did it win or lose. While "
-           "sportst runs it reads every game still to start in the next 18 hours, in "
-           "each league in season with lines, as this tab would, Betting open or not "
-           "(8.12.1; Settings, Betting, Read every game). A read is never made after the "
-           "start, so a game sportst had not read by then has nothing to grade."),
+           "sportst runs it reads every game still to start in the next 36 hours - a "
+           "week in football, whose lines open that far ahead (8.18.0) - in each league "
+           "in season with lines, as this tab would, Betting open or not (8.12.1; "
+           "Settings, Betting, Read every game); sportst --read does the same from a "
+           "cron job while the app is closed. A read is never made after the start, so "
+           "a game sportst had not read by then has nothing to grade."),
         ("SPORTST", "its bets won-lost (and pushed), the units they won or lost at the "
                     "stakes it advised (1u = 1% of a bankroll), the return on those "
                     "stakes, the winners it called and its record over the line history "
@@ -44100,7 +45216,8 @@ HELP_TEXT = [
           "against the closing line (8.16.0); with no game "
           "left to start they show on their own. sportst reads every game still to "
           "start in each league in season while it runs, Betting open or not (8.12.1; "
-          "Settings, Betting, Read every game)"),
+          "Settings, Betting, Read every game), and sportst --read does it with the "
+          "app closed, for a cron job (8.18.0)"),
     ("B", "lines from: top-3 average (each bet at whichever of the three pays most), "
           "best price (the Kalshi and Polymarket exchanges too), or one sportsbook"),
     ("s", "best bets first, ranked / start-time order"),
@@ -75091,20 +76208,39 @@ SETTING_GROUPS = [
                  "to two more for a record of beating the closing line in the league."},
         {"key": "betting_edge_warn", "label": "Edge warning", "kind": "float",
          "min": 2.0, "max": 25.0, "step": 0.5, "unit": " %",
-         "help": "An edge bigger than this is flagged 'check the news' instead of "
-                 "rated: one that big almost always means news the market has and "
-                 "sportst does not (a player ruled out), not a bargain. A price of "
-                 "+300 or longer is never rated, nor flagged."},
+         "help": "An edge bigger than this is checked against the news (Check the "
+                 "news) and flagged instead of rated where nothing explains it: one "
+                 "that big almost always means news the market has and sportst does "
+                 "not (a player ruled out), not a bargain. A price of +300 or longer "
+                 "is never rated, nor flagged."},
+        {"key": "betting_news", "label": "Check the news", "kind": "bool",
+         "help": "An edge past the Edge warning is checked against the news before it "
+                 "is flagged: ESPN's injury report, the probable starting pitchers and "
+                 "goalies, the game's headlines, and how far the market has moved since "
+                 "the open. News against the bet's side drops the bet; a stale line (a "
+                 "book still where the market opened), or an edge the moves still to "
+                 "come make alone (rest, the wind, news), is rated on the market and "
+                 "those moves (two stars at most); a price further off, or no news "
+                 "found, stays flagged - the reason shown either way. News since "
+                 "sportst first read a game also moves its line. Off: such an edge is "
+                 "only flagged."},
+        {"key": "betting_weather", "label": "Weather at the start", "kind": "bool",
+         "help": "The wind at the start of outdoor football and baseball games within "
+                 "three days, from Open-Meteo's free forecast at the venue "
+                 "(non-commercial use; and from MLB's own report at a ballpark once it "
+                 "posts it): the wind moves a total between the open and the close. "
+                 "Off: ESPN's forecast only, football's."},
         {"key": "betting_exchanges", "label": "Exchanges in best price", "kind": "bool",
          "help": "Best price looks at Kalshi's and Polymarket US's prices too, as "
                  "bets cost there with their fees in. Their prices always count "
                  "toward the fair line sportst reads from."},
         {"key": "betting_reads", "label": "Read every game", "kind": "bool",
-         "help": "While sportst runs, read every game still to start in the next 18 "
-                 "hours, in each league in season with lines, as its Betting tab "
-                 "would - and keep that read, so the Betting results can grade "
-                 "sportst's picks though you never opened Betting. Off: only the "
-                 "games a Betting tab shows are read."},
+         "help": "While sportst runs, read every game still to start in the next 36 "
+                 "hours (a week in football), in each league in season with lines, as "
+                 "its Betting tab would - and keep that read, so the Betting results "
+                 "can grade sportst's picks though you never opened Betting. Off: only "
+                 "the games a Betting tab shows are read. sportst --read does it from "
+                 "a cron job."},
         {"key": "betting_style", "label": "Betting style", "kind": "choice",
          "choices": lambda: [(key, name) for key, name, _ in BET_STYLES],
          "help": "How the Betting tab lays out its games and results, in every sport "
@@ -75226,7 +76362,8 @@ DATA_SOURCES = [
      "standings, teams and their rosters, news, injuries, rankings, the news wire "
      "Ask Kim reads; an F1 weekend's sessions and their order, tennis's matches, "
      "draws, calendar and rankings (8.3.0); soccer's season leaders, for the race "
-     "for the Golden Boot (8.4.0)",
+     "for the Golden Boot (8.4.0); each league's injury report, for the Betting "
+     "tab's news check (8.18.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "chky", "mls", "nwsl", "epl", "f1", "tennis"}),
     ("site.web.api.espn.com", "ESPN web API",
@@ -75291,7 +76428,9 @@ DATA_SOURCES = [
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
      "clips, its recap and condensed game; and everything Minor League Baseball "
      "(7.0.0) - scores, live feeds pitch by pitch, box scores, standings, schedules, "
-     "rosters, players' and teams' season numbers, each level's playoffs",
+     "rosters, players' and teams' season numbers, each level's playoffs; each "
+     "MLB game's park - where it is, its bearing to centre field, its roof - and "
+     "the weather the park posts, for the Betting tab's read (8.18.0)",
      {"mlb", "milb"}),
     ("img.mlbstatic.com", "MLB images", "Minor League Baseball team logos", {"milb"}),
     ("api-web.nhle.com", "NHL web API", "the NHL playoff bracket, every goal's own clip, "
@@ -75374,6 +76513,18 @@ DATA_SOURCES = [
      "every NFL game's final score this season and last, from nflverse's games "
      "file on GitHub, for the rating sportst works out for each team (8.16.0)",
      {"nfl"}),
+    ("api.open-meteo.com", "Open-Meteo",
+     "the hour's forecast at an outdoor game's start, in the three days before it "
+     "- the wind, its gusts and direction, the temperature, the chance of rain - "
+     "for the Betting tab's read of NFL, college football and MLB totals (8.18.0): "
+     "free and keyless for "
+     "non-commercial use, under CC BY 4.0; a place asked for every three hours "
+     "at most, every hour in the last twelve before a start",
+     {"nfl", "cfb", "mlb"}),
+    ("geocoding-api.open-meteo.com", "Open-Meteo geocoding",
+     "where a football venue's town is, by its name and state, for its forecast "
+     "(8.18.0); each town looked up once and kept on disk (GeoNames' data)",
+     {"nfl", "cfb"}),
     ("api.jolpi.ca", "Jolpica F1",
      "the community copy of the Ergast F1 database (8.3.0): the calendar, every "
      "round's results, qualifying and sprint, pit stops, and both championships; "
@@ -75506,6 +76657,11 @@ CREDITS = (
       ("nflverse", "the NFL's final scores, for sportst's own team ratings",
        "Lee Sharpe's games file in nflverse's nfldata (github.com/nflverse/nfldata)",
        ("raw.githubusercontent.com",)),
+      ("Open-Meteo", "the weather forecast at a game's venue, and where its town is",
+       "Weather data by Open-Meteo.com, under CC BY 4.0 "
+       "(creativecommons.org/licenses/by/4.0), free for non-commercial use; the "
+       "towns from GeoNames (geonames.org), under CC BY 4.0",
+       ("api.open-meteo.com", "geocoding-api.open-meteo.com")),
       ("Wikipedia", "Olympic results; careers; tournaments', races' and venues' stories "
                     "and facts, shortened, under a Wikipedia label",
        "text under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), by the "
@@ -76897,6 +78053,55 @@ class App:
                                 ttl=PREDICTOR_SOON_TTL if soon else PREDICTOR_TTL,
                                 background=background)
 
+    def load_injuries(self, league, soon=False, background=True):
+        """ESPN's injury report for a league (8.18.0, injury_report) - None
+        where it lists nothing worth asking for (INJURY_LEAGUES), or where
+        Settings, Betting, Sportsbook & market feeds or Check the news is off."""
+        if league not in INJURY_LEAGUES or not BETTING.news or \
+                not self.config.get("betting_sources", True):
+            return None
+        return self.fetcher.get(("inj", league),
+                                Loader("site.api.espn.com", injury_report, league),
+                                ttl=INJURY_SOON_TTL if soon else INJURY_TTL,
+                                background=background, retry=INJURY_TTL)
+
+    def load_game_weather(self, league, event):
+        """The weather at a game's start (8.18.0, game_weather), asked of the
+        fetcher quietly: Open-Meteo's forecast at the venue, and at a
+        ballpark MLB's own report - None until it comes, or where Settings,
+        Betting, Weather at the start is off (then ESPN's, from the game file)."""
+        if league not in WIND_MOVES or not BETTING.weather or event.get("indoor"):
+            return None
+        start = parse_iso(event.get("date"))
+        if not start:
+            return None
+        hours = (start.timestamp() - time.time()) / 3600
+        if not 0 < hours <= WEATHER_AHEAD:
+            return None
+        ttl = WEATHER_SOON_TTL if hours <= WEATHER_SOON_HOURS else WEATHER_TTL
+        if league == "mlb":
+            day = start.astimezone().date()
+            parks = self.fetcher.get(("parks", day.isoformat()),
+                                     Loader("statsapi.mlb.com", mlb_parks, day), ttl=1800,
+                                     background=True, retry=WEATHER_RETRY)
+            park = game_park(event, parks.data) if parks.data else None
+            if not park:
+                return None
+            forecast = None
+            if park.get("lat") is not None and park.get("lon") is not None:
+                forecast = self.fetcher.get(
+                    ("wxp", round(park["lat"], 2), round(park["lon"], 2)),
+                    Loader("api.open-meteo.com", park_weather, park["lat"], park["lon"]),
+                    ttl=ttl, background=True, retry=WEATHER_RETRY).data
+            return game_weather(event, league, None, forecast, park)
+        city, state = event.get("venue_city"), event.get("venue_state")
+        if not city:
+            return None
+        forecast = self.fetcher.get(("wx", city, state),
+                                    Loader("api.open-meteo.com", place_weather, city, state),
+                                    ttl=ttl, background=True, retry=WEATHER_RETRY).data
+        return hour_weather(forecast, start) if forecast else None
+
     def bet_rows(self):
         """(rows, games hidden because they have started) for the Betting tab."""
         events = [e for e in self.events if e["state"] == "pre"]
@@ -76908,8 +78113,10 @@ class App:
         ratings = self.load_ratings() \
             if events and self.config.get("betting_sources", True) else None
         self.book.track_stars()             # 8.16.0: the league's record, for rate_bet
+        injuries = self.load_injuries(self.league) if events else None     # 8.18.0
         rows = [self.bet_row(event, board, markets, table, index < 80,
-                             ratings.data if ratings is not None else None)
+                             ratings.data if ratings is not None else None,
+                             injuries.data if injuries is not None else None)
                 for index, event in enumerate(events)]
         for row in rows:
             # 8.12.0: sportst's read on each game, kept to be graded once it is over
@@ -76927,8 +78134,11 @@ class App:
             rows = picks + rest
         return rows, hidden
 
-    def bet_row(self, event, board, markets, table, with_summary=True, ratings=None):
-        """Everything the Betting tab knows about one game (betting_row)."""
+    def bet_row(self, event, board, markets, table, with_summary=True, ratings=None,
+                injuries=None):
+        """Everything the Betting tab knows about one game (betting_row);
+        8.18.0: with the league's injury report, the weather at the start and
+        the line book's entry for the game (what sportst first saw of its news)."""
         game = match_an_game(event, board.data) if board and board.data else None
         summary, loading, predictor = None, False, None
         if with_summary:
@@ -76940,7 +78150,11 @@ class App:
                 predictor = found.data if found is not None else None
         row = betting_row(event, self.league, game, markets.data if markets else None,
                           table, summary, self.bet_book, self.top_books(), self.min_edge(),
-                          {"ratings": ratings, "predictor": predictor})
+                          {"ratings": ratings, "predictor": predictor, "injuries": injuries,
+                           "weather": self.load_game_weather(self.league, event)
+                           if with_summary else None,
+                           "entry": self.book.get(self.league, event["id"]),
+                           "schedule": team_schedule(self.events)})
         row["loading"] = loading
         return row
 
@@ -77008,7 +78222,10 @@ class App:
         today = Date.today()
         parsed = state.setdefault("parsed", {})
         chosen, waiting, failed, seen = [], False, False, set()
-        for day in (today, today + timedelta(days=1)):
+        # 8.18.0: as far ahead as the league's lines open (READ_AHEAD)
+        ahead = READ_AHEAD.get(league, READ_AHEAD_HOURS)
+        last = (datetime.now() + timedelta(hours=ahead)).date()
+        for day in [today + timedelta(days=n) for n in range((last - today).days + 1)]:
             result = self.read_scoreboard(league, day, day == today)
             if result.data is None:
                 waiting = waiting or bool(result.loading)
@@ -77026,7 +78243,7 @@ class App:
                         event.get("id") in seen:
                     continue
                 start = moment.timestamp()
-                if now < start <= now + READ_AHEAD_HOURS * 3600:
+                if now < start <= now + ahead * 3600:
                     seen.add(event["id"])
                     chosen.append((start, day, event))
         for day in [d for d in parsed if d < today]:
@@ -77040,10 +78257,14 @@ class App:
         sources = self.config.get("betting_sources", True)
         boards = {}
         if sources and league in AN_LEAGUES:
+            week = LEAGUES[league]["week_based"]
             for day in sorted({day for _, day, _ in chosen}):
+                # 8.18.0: a football week's board is one (Action Network
+                # answers any day of it with the week's)
+                ask = today if week else day
                 boards[day] = self.fetcher.get(
-                    ("an", league, "d", day.isoformat()),
-                    Loader("api.actionnetwork.com", an_board, league, day=day),
+                    ("an", league, "d", ask.isoformat()),
+                    Loader("api.actionnetwork.com", an_board, league, day=ask),
                     ttl=300 if soon else 1200, background=True)
         kalshi, turn = None, False
         if sources and league in KALSHI_SERIES:
@@ -77074,19 +78295,28 @@ class App:
                 # 8.16.0: ESPN's predicted margin
                 predictors[event["id"]] = self.load_predictor(league, event, background=True)
         ratings = self.load_ratings(league, background=True) if sources else None
+        # 8.18.0: the injury report (news re-reads the games: its stamp is in
+        # the look's) and the weather at each start (quietly: never waited for)
+        injuries = self.load_injuries(league, soon=soon)
+        weather = {event["id"]: self.load_game_weather(league, event)
+                   for _, _, event in chosen[:READ_SUMMARIES]}
         if turn:
             return READ_LOAD
-        results = list(boards.values()) + [kalshi, table, ratings] + list(files.values()) + \
-            list(predictors.values())
+        results = list(boards.values()) + [kalshi, table, ratings, injuries] + \
+            list(files.values()) + list(predictors.values())
         if waiting or any(r is not None and r.data is None and r.loading for r in results):
             since = state.setdefault("since", now)
             if now - since < READ_WAIT:
                 return READ_LOAD
         state.pop("since", None)
         mode, top, edge = self.bet_book, self.top_books(), self.min_edge()
+        # 8.18.0: every game of the days read, for rest (a game tonight before
+        # tomorrow's)
+        schedule = team_schedule([event for memo in parsed.values() for event in memo[1]])
         stamp = (tuple(id(memo[0]) for memo in parsed.values()),
                  tuple(r.stamp if r is not None else None for r in results),
-                 tuple(event["id"] for _, _, event in chosen), mode, tuple(top), edge)
+                 tuple(event["id"] for _, _, event in chosen), mode, tuple(top), edge,
+                 tuple(sorted((key, weather_words(value)) for key, value in weather.items())))
         if stamp != state.get("stamp"):
             state["stamp"], state["at"] = stamp, 0
         at = state.get("at", 0)
@@ -77110,7 +78340,12 @@ class App:
                 row = betting_row(event, league, game, markets, table.data, summary, mode,
                                   top, edge, {"ratings": rated,
                                               "predictor": found.data if found is not None
-                                              else None})
+                                              else None,
+                                              "injuries": injuries.data if injuries is not None
+                                              else None,
+                                              "weather": weather.get(event["id"]),
+                                              "entry": self.book.get(league, event["id"]),
+                                              "schedule": schedule})
                 self.book.keep_read(league, event, read_of(row))
                 at += 1
             state["at"] = at
@@ -86484,7 +87719,8 @@ class App:
             self.fetcher.expire()
         elif key in ("team_colors", "team_color_overrides") or key.startswith("upset_") \
                 or key in ("betting_lines", "odds_provider", "line_history_days",
-                           "betting_edge_warn", "betting_exchanges"):
+                           "betting_edge_warn", "betting_exchanges", "betting_news",
+                           "betting_weather"):
             THEME.configure(config)
             if key == "upset_color":
                 self.rebuild_palette()
@@ -94337,6 +95573,10 @@ def run_oneshot(config, args):
         if args.today:
             show(cli_today(config, timeout, min(76, max(50, term_width - 1)), favorites))
             return 0
+        if args.read:
+            # 8.18.0: every league's games read and kept, for a cron job
+            show(cli_read(config, args, max(60, term_width - 1), timeout))
+            return 0
         if args.rankings:
             # 8.11.0: college football's and basketball's Rankings tab
             if league not in RANKINGS_LEAGUES:
@@ -94742,6 +95982,12 @@ def make_parser():
                              "sportst's projection and value picks, then how the "
                              "finished games did against sportst's reads (kept for "
                              "grading), and exit")
+    parser.add_argument("--read", action="store_true",
+                        help="read every game still to start in the next 36 hours (a "
+                             "week in football) in each league in season with lines, or "
+                             "-L's, as the Betting tab would, keep the reads for grading, "
+                             "print the picks, and exit - for a cron job, so sportst "
+                             "reads each game near its opening line")
     parser.add_argument("--kim", action="store_true",
                         help="Ask Kim: the week's three best bets for the league "
                              "(the Betting tab's $), and exit")
@@ -94898,6 +96144,7 @@ def main(argv=None):
         not in PLAIN_LOGO_STYLES
     METER["style"] = meter_style(config.get("meter_style"))
     oneshot = any([args.scores, args.box, args.standings, args.json, args.stats, args.bets,
+                   args.read,
                    args.team_stats, args.plays, args.favorites, args.odds,
                    args.playoffs, args.logo_test, args.medals, args.list_events,
                    args.kim, args.today, args.rankings])
