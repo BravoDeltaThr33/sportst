@@ -53,7 +53,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Team stats | Playoffs and championship odds | Betting |
 | --- | --- | --- |
-| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: seven games on the slate, then every sportsbook, sportst's bets, its read and the match-up with the margin odds as bars, and The Wire running along the foot with an upset alert](screenshots/12-betting.png) |
+| ![NFL team stats by division](screenshots/10-team-stats.png) | ![The MLB playoff bracket beside the championship odds](screenshots/11-playoffs-bracket-and-odds.png) | ![The Betting tab in the Ledger style: seven games on the slate, then every sportsbook and the Kalshi and Polymarket exchanges, sportst's bets at a real book's price, its read (each source's margin and weight, and the line it expects at the close) and the match-up with the margin odds as bars](screenshots/12-betting.png) |
 
 | Ask Kim ($) | Olympics: Event Center | Calendar (C) |
 | --- | --- | --- |

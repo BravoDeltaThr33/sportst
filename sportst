@@ -39478,8 +39478,9 @@ def stadium_results(views, numbers, league, width, ctx):
                 cell[1] = ink["dot"]
     cv.box(0, top, width, end - top + 1, "heavy", ink["frame"])
     y = end + 2
-    lines = [("EDGE RATING ", "■ lamps out of five: up to three for the edge, two more when "
-              "the independent signals agree"),
+    # 8.16.0: the two more come from a record of beating the closing line
+    lines = [("EDGE RATING ", "■ lamps out of five: up to three for the edge, up to two more "
+              "for a record of beating the closing line"),
              ("RESULT ", "▆▆ green won, red lost; units at a stake of 1u = 1% of a bankroll"),
              ("SPORTST'S WINNER ", "its pick to win, ✔ if it did - not a bet; CLOSING LINE "
               "the books' consensus, else ESPN's")]
@@ -41896,8 +41897,8 @@ def info_betting(league):
          "one once 200 picks have beaten the closing line by one standard error, two by "
          "two - and one off once 50 have lost to it by two. An edge past the warning bar "
          "is flagged 'check the news', not rated: one that big is nearly always news "
-         "sportst lacks. Moneylines of +300 or longer are never picked; a price of +200 "
-         "or more stops at two (8.16.0: the signals no longer count)"),
+         "sportst lacks. Moneylines of +300 or longer are never picked or flagged; a "
+         "price of +200 or more stops at two (8.16.0: the signals no longer count)"),
         ("STAKE", "a suggested bet size in units, where 1u is 1% of your bankroll: one "
          "eighth of the Kelly-criterion stake, capped at 2u. Kelly is the bet size "
          "that grows a bankroll fastest when the edge is real; an eighth of it allows "
