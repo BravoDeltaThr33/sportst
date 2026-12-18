@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.19.0"
+VERSION = "8.20.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -6860,6 +6860,10 @@ def parse_competitor(node):
             break
     if not record and records and isinstance(records[0], dict):
         record = records[0].get("summary", "")
+    # 8.20.0: the record in conference games, where ESPN sends one (college)
+    conf_record = next((item.get("summary", "") for item in records
+                        if isinstance(item, dict) and (item.get("type") == "vsconf" or
+                                                       item.get("name") == "vs. Conf.")), "")
     score = node.get("score")
     try:
         score_num = int(float(score)) if score not in (None, "") else None
@@ -6876,6 +6880,7 @@ def parse_competitor(node):
         "location": clean(team.get("location") or ""),
         "score": score_num,
         "record": clean(record),
+        "conf_record": clean(conf_record or ""),
         "rank": rank,
         "winner": bool(node.get("winner")),
         "linescores": linescores,
@@ -37623,7 +37628,8 @@ class BetCanvas:
     (s: the cursor's bar, reversed where there is no colour). A
     cell drawn in one of the terminal's picture styles (a picture laid under
     the text, '!u:', or a picture's cell, a logo's pixel, a meter's segment)
-    keeps it, so the margin odds' curve still shows in Kitty and Ghostty."""
+    keeps it, so a picture laid under a card's text still shows in Kitty and
+    Ghostty (the margin odds' curve, the Report's until 8.20.0)."""
 
     def __init__(self, width, height, ink, grows=False):
         self.width, self.height = max(1, width), max(0, height)
@@ -38069,7 +38075,21 @@ def bet_lamps(n, ink, lit=None, total=5, gap=" "):
 
 
 def bet_wrap(text, width):
-    """Words in lines no wider than `width`."""
+    """Words in lines no wider than `width`. 8.20.0: a line of items with
+    ' · ' between them (the keys) breaks between two items, the dot left at
+    the end of the line, so no key is parted from its word ('$ ask Kim')."""
+    items = [item.strip() for item in str(text).split(" · ")]
+    if len(items) > 1 and all(item and len(item) + 2 <= width for item in items):
+        lines, cur = [], ""
+        for index, item in enumerate(items):
+            joined = f"{cur} · {item}" if cur else item
+            if len(joined) + (0 if index == len(items) - 1 else 2) <= width:
+                cur = joined
+            else:
+                lines.append(cur + " ·")
+                cur = item
+        lines.append(cur)
+        return lines
     lines, cur = [], ""
     for word in str(text).split():
         if cur and len(cur) + 1 + len(word) > width:
@@ -40183,8 +40203,9 @@ def report_games(views, league, width, height, sel, scroll, ctx):
             gx, gw = rx, rw
         else:
             gx, gw = 0, width
-        # 4: the game
-        detail = report_game(v, league, gw, ctx, ink)
+        # 4: the game (8.20.0: drawn as wide as the card's inside, where it
+        # was drawn two columns wider and its right edge cut)
+        detail = report_game(v, league, gw - 2, ctx, ink)
         report_section(cv, gx, bottom_y, gw, bottom_h, 4 if wide else 2, "THE GAME",
                        ink["dim"], "", plates["game"])
         head = bet_matchup(v["event"], league, ink) + [(f" · {v['time']}", bst(ink["dim"]))]
@@ -40275,7 +40296,9 @@ def report_game(v, league, width, ctx, ink):
     if moved and v.get("move"):
         cv.spans(x + 1, y, [("line    ", lab)] + moved, limit)
         y += 1
-    for lines in (ctx.get("tape"), ctx.get("odds")):
+    # 8.20.0: the margin odds as bars, drawn for the card's own width
+    odds = ctx["odds_at"](min(76, width - 3)) if ctx.get("odds_at") else ctx.get("odds")
+    for lines in (ctx.get("tape"), odds):
         if lines:
             y += 1
             y = bet_lines_block(cv, x + 1, y, width - 3, lines, ink)
@@ -43976,8 +43999,6 @@ def info_betting(league):
                               "quietly, and settles it on that file's halves")]
          if pro_soccer(league) else [])))
     if sport_of(league) in ("basketball", "football") and not is_olympic(league):
-        bands = "1-3, 4-7 and 8 or more" if sport_of(league) == "football" else \
-            "1-5, 6-10 and 11 or more"
         bars = "1-3, 4-7, 8-14 and 15 or more" if sport_of(league) == "football" else \
             "1-5, 6-10, 11-15 and 16 or more"
         sections.insert(2, (f"{'Football' if sport_of(league) == 'football' else 'Basketball'}"
@@ -43988,18 +44009,13 @@ def info_betting(league):
                                  "visitor's road record beside the home team's home "
                                  "record; green is the better of the two. A team with "
                                  "no games yet has none"),
-            ("Margin odds", "sportst's projected margin, in THE MATCH-UP card. In "
-                            "the Ledger and the Face-off as bars: each side's chance to "
-                            "win, then to win by " + bars + ", a band to a row - the "
-                            "visitor's bars run left from the bands in its colour, the "
-                            "home team's right in its own, the chances beside the "
-                            "bands. In the other styles a picture of it as a normal "
-                            "curve (in Kitty, Ghostty and WezTerm a smooth one, shaded, "
-                            "the spread a gold dashed line; the NFL's on its key-number "
-                            "curve, a step a margin: 8.19.0), the visitor's wins on the "
-                            "left and the home team's on the right (┊ marks the "
-                            "spread), then each side's chance to win, and to win by "
-                            + bands + ". Last the favourite's chance to cover and the "
+            ("Margin odds", "sportst's projected margin, in THE MATCH-UP card (the "
+                            "Ledger and the Face-off) and in the Report's THE GAME, as "
+                            "bars: each side's chance to win, then to win by " + bars +
+                            ", a band to a row - the visitor's bars run left from the "
+                            "bands in its colour, the home team's right in its own, the "
+                            "chances beside the bands (the NFL's on its key-number "
+                            "curve). Last the favourite's chance to cover and the "
                             "chance of the over at the posted total and "
                             + ("three" if sport_of(league) == "football" else "five")
                             + " either side" + (" (in the NFL with its chance of a push)"
@@ -45967,8 +45983,9 @@ HELP_TEXT = [
                       "season numbers, leaders, injuries; a click opens it"),
     ("", ""),
     ("Game day", ""),
-    ("Z", "Game Center: big score; the field, diamond, court, rink or timeline and "
-          "the numbers on cards - from any tab, for the game picked there"),
+    ("Z", "Game Center: each team's rank, name and records over a big score; the "
+          "field, diamond, court, rink or timeline and the numbers on cards - from any "
+          "tab, for the game picked there"),
     ("Z (Olympics)", "Event Center for the events Wikipedia covers: the podium, the final"),
     ("j / k  h / l  (Z)", "the day's next / previous game (event); enter opens it"),
     ("R, esc  (Z)", "refresh now · close (Q or Z close it too)"),
@@ -62251,7 +62268,9 @@ def margin_png(spec, cw, ch):
 def margin_odds_lines(model, event, league, width, spread=None, total=None):
     """sportst's projected margin as a normal curve: where the game might
     finish (the spread marked), each side's chance to win by so much, and the
-    posted total's chances. A picture; the bets' chances come from the model."""
+    posted total's chances. A picture; the bets' chances come from the model.
+    8.20.0: no screen draws it now - the Report, its last, has the bars
+    (margin_bars_lines) - kept for a later screen with the rows for it."""
     if not model or model.get("margin") is None or not model.get("proj"):
         return []
     cfg = MODEL.get(league, MODEL["nfl"])
@@ -64721,6 +64740,130 @@ def scorebug_line(info, league, width):
     return line if len(line.text) <= width else fit_line(line, max(0, width))
 
 
+# 8.20.0: the leagues whose Game Center title bars show a conference record -
+# the colleges' conferences, the NFL's AFC and NFC, the NBA's and the WNBA's
+# East and West, the ones whose tables keep it (ESPN's for the NHL, MLB and
+# the soccer leagues keep none; college baseball's and softball's only a
+# percentage); college hockey's from College Hockey News's conference table
+CONF_RECORD_LEAGUES = {"nfl", "nba", "wnba", "cfb", "cbb", "wcbb", "chky"}
+# standings headings that name a league or a level rather than a conference
+CONF_ROOTS = {"Women's National Basketball Assoc.", "NCAA Women's Softball",
+              "NCAA Women's Basketball", "NCAA Men's Basketball"}
+
+
+def path_conference(path):
+    """8.20.0: the conference a standings row sits in, short ('SEC', 'AFC',
+    'East'), from its table's headings, outermost first; '' for the
+    independents and where there is none."""
+    names = [GROUP_ALIASES.get(p, p) for p in path or ()
+             if p and p not in GROUP_ROOTS and p not in CONF_ROOTS]
+    if not names or "independent" in names[0].lower():
+        return ""
+    return short_group(names[0])
+
+
+def standing_conf_record(table):
+    """8.20.0: a team's record in conference games from its standings row:
+    ESPN's 'vs. Conf.', or college hockey's from College Hockey News's
+    conference columns, its wins and losses in regulation and overtime (a
+    game the shootout settled as that table counts it); '' without one."""
+    shown = stat_display(table, ["vs. Conf.", "vsconf"]) if table else "-"
+    if re.fullmatch(r"\d+-\d+(-\d+)?", shown or ""):
+        return shown
+    if table and "regulationWins" in table:
+        won, won_ot, lost, lost_ot = (_int(stat_display(table, [name]), -1) for name in (
+            "regulationWins", "otWins", "regulationLosses", "otLosses"))
+        if won >= 0 and lost >= 0:
+            # a table with wins and losses alone (no overtime columns) has them whole
+            return f"{won + max(0, won_ot)}-{lost + max(0, lost_ot)}"
+    return ""
+
+
+def conference_table(data):
+    """8.20.0: {team id: (conference record, conference)} from a standings
+    payload: every team in a conference ('' its record where the table has
+    none)."""
+    out = {}
+    for ident, (_, table, path) in standings_rows(data).items():
+        name = path_conference(path)
+        if name:
+            out[str(ident)] = (standing_conf_record(table), name)
+    return out
+
+
+def summary_team_records(summary):
+    """8.20.0: {team id: {'record', 'conf'}} from a game file's header: the
+    season and conference records ESPN's game page shows (the NBA's and the
+    WNBA's conference records are only there)."""
+    out = {}
+    for node in dig(summary, "header", "competitions", 0, "competitors", default=[]) or []:
+        if not isinstance(node, dict):
+            continue
+        ident = str(dig(node, "team", "id", default="") or node.get("id") or "")
+        kinds = {}
+        for item in node.get("record") or node.get("records") or []:
+            if isinstance(item, dict) and item.get("summary"):
+                kinds.setdefault(str(item.get("type") or item.get("name") or ""),
+                                 clean(str(item["summary"])))
+        if ident:
+            out[ident] = {"record": kinds.get("total") or kinds.get("overall", ""),
+                          "conf": kinds.get("vsconf") or kinds.get("vs. Conf.", "")}
+    return out
+
+
+def center_title(team, width, bar, favourite=False, ranked=True, college=False):
+    """8.20.0: a Game Center team's title bar, at most `width` columns, in
+    the bar's colours (`bar`, '@ink:colour'): its rank in the poll, its name
+    (bold), then its season record and its record in conference games
+    ('#13 INDIANA HOOSIERS  12-0 · 2-0 BIG TEN'). Where the bar is narrow the
+    name shortens first (`college`: to the school, else to the nickname, so
+    two clubs of one city stay apart), then the conference's name to CONF,
+    then the name to the abbreviation; the records go last. Returns (Line,
+    whether the season record is on it)."""
+    star = f"{STAR} " if favourite else ""
+    rank = f"#{team['rank']} " if ranked and team.get("rank") else ""
+    record = (team.get("record") or "").split(",")[0].split("  ")[0].strip()
+    conf = (team.get("conf_record") or "").strip()
+    keys = ("name", "location", "short", "abbr") if college else \
+        ("name", "short", "location", "abbr")
+    names = list(dict.fromkeys(text for text in ((team.get(key) or "").upper()
+                                                 for key in keys) if text)) or ["?"]
+    named = (team.get("conf_name") or "").upper()
+    labels = [label for label in (named, "CONF") if label]
+    if len(labels) > 1 and len(labels[0]) <= len(labels[1]):
+        labels = labels[:1]
+    tails = []
+    if record and conf:
+        for label in labels:
+            tails += [(name, f"{conf} {label}") for name in names[:2]]
+        tails += [(names[-1], f"{conf} {label}") for label in labels]
+    chosen = None
+    for name, conf_text in tails + [(name, "") for name in names]:
+        rec = record
+        size = 1 + len(star) + len(rank) + len(name) + (2 + len(rec) if rec else 0) + \
+            (3 + len(conf_text) if conf_text else 0) + 1
+        if size <= width:
+            chosen = (name, rec, conf_text)
+            break
+    if chosen is None:
+        # nothing whole fits: the record goes, then the abbreviation is cut
+        for name in names:
+            if len(star) + len(rank) + len(name) + 2 <= width:
+                chosen = (name, "", "")
+                break
+        else:
+            star = rank = ""            # no room for them: the abbreviation, cut
+            chosen = (names[-1][: max(1, width - 2)], "", "")
+    name, rec, conf_text = chosen
+    line = Line().add(f" {star}{rank}{name}", bar + "~b")
+    if rec:
+        line.add(f"  {rec}", bar)
+    if conf_text:
+        line.add(f" · {conf_text}", bar)
+    line.add(" ", bar)
+    return (line if len(line.text) <= width else fit_line(line, max(0, width))), bool(rec)
+
+
 def compose_center(event, summary, league, width, height, now=None, flash=None,
                    favorites=None, context="", art=None, corners=None, face=None,
                    ball_art=None, bulb_art=None, positions=None, pictures=False,
@@ -64779,16 +64922,20 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
         team = event[side]
         color = team_hex(league, team)
         ink = _ink_on(color)
-        name = (team.get("name") or team.get("abbr") or "").upper()
-        rank = f"#{team['rank']} " if league in RANKED_LEAGUES and team.get("rank") else ""
-        star = f"{STAR} " if favorites and fav_rank(favorites, league, team) >= 0 else ""
-        label = f" {star}{rank}{name} "
+        # 8.20.0: the title bar: rank, name, the season and conference records
+        title, titled = center_title(
+            team, third - 2, f"@{ink}:{color}",
+            favourite=bool(favorites) and fav_rank(favorites, league, team) >= 0,
+            ranked=league in RANKED_LEAGUES or league == "cbase",
+            college=league in COLLEGE_LEAGUES)
         canvas.fill(band_top, x0 + 1, third - 2, 1, " ", f"@{ink}:{color}")
-        canvas.put(band_top, x0 + 1 + max(0, (third - 2 - len(label)) // 2),
-                   label[: third - 2], f"@{ink}:{color}~b")
+        canvas.line(band_top, x0 + 1 + max(0, (third - 2 - len(title.text)) // 2), title,
+                    third - 2)
         record = team.get("record") or ""
+        if titled and event["state"] != "pre":
+            record = ""             # 8.20.0: on the title bar, not twice
         if side == "home" and event.get("neutral"):
-            record += "  neutral site"
+            record = (record + "  neutral site").strip()
         score = team.get("score")
         style = THEME.style(league, team, bold=True)
         tone = "lit"
@@ -66442,6 +66589,21 @@ INFO_GAME_CENTER = [
        "closes; ? and I work here as everywhere. Under the score every part sits on "
        "a card of its own, and the room under the home team's logo holds what "
        "matters most in the sport."),
+    ("the title bars", "each team's name on its colours over its logo and score, "
+                       "then (8.20.0) its season record and its record in conference "
+                       "games where its league keeps one, its rank in the poll before "
+                       "the name in the college sports: '#13 INDIANA HOOSIERS  12-0 · "
+                       "2-0 BIG TEN'. The conference records are the colleges' (college "
+                       "hockey's from College Hockey News's tables, a shootout counted "
+                       "as they count it), the NFL's in the AFC or the NFC and the "
+                       "NBA's and the WNBA's in the East or the West; the NHL, the AHL, "
+                       "baseball, softball and soccer show the season record alone, "
+                       "and so do the pros for a game finished before yesterday (the "
+                       "standings are today's). "
+                       "On a narrow screen the name shortens first, then the "
+                       "conference's name becomes CONF, and the records go last. The "
+                       "record is no longer repeated under the score once the game "
+                       "has started"),
     ("the bulbs", "the scores and the clock in the middle, in light bulbs like an "
                   "old stadium scoreboard (every sport): each digit an 8 of bulbs, the "
                   "lit ones warm white and the rest dark in their sockets, a "
@@ -78428,6 +78590,8 @@ class App:
         self.stats_sort = {}        # league -> stat key
         self.stats_view = {}        # league -> "All" or a stat group
         self._groups_cache = (None, None, {})
+        self._conf_cache = (None, None, {})     # 8.20.0: (league, payload, conference_table)
+        self._center_ranks = (None, 0.0, {})    # 8.20.0: (league, when, the poll's ranks)
         self.week_mode = LEAGUES[self.league]["week_based"] and not args.date
         self.day = args.date or Date.today()
         self.week = args.week
@@ -79309,7 +79473,8 @@ class App:
         8.14.1: odds_at(w), the odds drawn w wide (the Ledger's and the
         Face-off's match-up card, beside the tape where it is wide), and
         started, how many games have (the slate's bottom edge). 8.14.2: the
-        margin odds as bars in those two styles (margin_bars_lines)."""
+        margin odds as bars in those two styles (margin_bars_lines); 8.20.0:
+        in the Report's card too."""
         event = row["event"]
         # as wide as the narrower column the match-up card can land in
         pane = max(40, min(76, int(width * 0.42) - 4)) if width >= 118 else \
@@ -79331,13 +79496,12 @@ class App:
                                         posted.get("total"))
         elif sport_of(self.league) in ("basketball", "football") and \
                 not is_olympic(self.league):
-            # 8.14.2: as bars in the Ledger and the Face-off
-            odds_lines = margin_bars_lines if bet_style_key(
-                self.config.get("betting_style")) in SLATE_STYLES else margin_odds_lines
+            # 8.14.2: as bars in the Ledger and the Face-off; 8.20.0: in the
+            # Report too, where the curve lost its picture's upper rows
 
             def make(w):
-                return odds_lines(row.get("model"), event, self.league, w,
-                                  posted.get("spread"), posted.get("total"))
+                return margin_bars_lines(row.get("model"), event, self.league, w,
+                                         posted.get("spread"), posted.get("total"))
         made = {}
 
         def odds_at(w):
@@ -79753,18 +79917,20 @@ class App:
         self._ranks_cache = (table, ranks)
         return ranks
 
-    def top25_ranks(self, standings=False):
+    def top25_ranks(self, standings=False, league=None):
         """{team id: its rank} in the current poll, or None outside college
         sports ({} while the poll loads). `standings`: the Standings tab's
-        poll (standings_poll: college football's AP Top 25, 8.11.0)."""
-        if self.league not in COLLEGE_LEAGUES:
+        poll (standings_poll: college football's AP Top 25, 8.11.0);
+        `league` (8.20.0, the Game Center's) where it is not the one shown."""
+        league = league or self.league
+        if league not in COLLEGE_LEAGUES:
             return None
-        if self.league == "csoft":
+        if league == "csoft":
             # 7.0.0: no poll to read for softball, only the ranks ESPN prints on
             # the day's games
             return {e[side]["id"]: e[side]["rank"] for e in self.events
                     for side in ("away", "home") if e[side].get("rank")}
-        if self.league == "cbase":
+        if league == "cbase":
             poll = self.fetcher.get(("ncaapoll",), Loader("ncaa-api.henrygd.me",
                                                          ncaa_baseball_poll), ttl=6 * 3600)
             primary, spare = self.api.teams("cbase")
@@ -79781,9 +79947,9 @@ class App:
                         out[team["id"]] = _int(rank, 99)
                         break
             return out
-        url, spare = self.api.rankings(self.league)
-        poll = self.fetcher.get(("rankings", self.league), url, ttl=1800, fallbacks=spare)
-        data = standings_poll(poll.data, self.league) if standings else poll.data
+        url, spare = self.api.rankings(league)
+        poll = self.fetcher.get(("rankings", league), url, ttl=1800, fallbacks=spare)
+        data = standings_poll(poll.data, league) if standings else poll.data
         out = {}
         for row in dig(data, "rankings", 0, "ranks", default=[]) or []:
             if isinstance(row.get("current"), int) and row["current"] <= 25:
@@ -87575,6 +87741,72 @@ class App:
             self.game_extras(league, center["event"], summary.data)
         return center["event"], summary.data
 
+    def center_teams(self, league, event, summary):
+        """8.20.0: the Game Center's game with what its title bars show for
+        each team: the season record (the scoreboard's, else the game
+        file's), the record in conference games where the league keeps one
+        (CONF_RECORD_LEAGUES: the scoreboard's, else the standings', asked
+        for in the background with the Standings tab's own request, for a
+        game not finished before yesterday, else the game file's before the
+        final) with its conference's short name, and college baseball's rank
+        in the poll (top25_ranks)."""
+        heads = summary_team_records(summary) if isinstance(summary, dict) else {}
+        table = {}
+        if league in CONF_RECORD_LEAGUES:
+            primary, spare = self.api.standings(league)
+            result = self.fetcher.get(("st", league), primary, ttl=1800, fallbacks=spare,
+                                      background=True)
+            kept = self._conf_cache
+            if kept[0] == league and kept[1] is result.data:
+                table = kept[2]
+            else:
+                table = conference_table(result.data) if result.data else {}
+                self._conf_cache = (league, result.data, table)
+        ranks = {}
+        if league == "cbase":
+            kept = self._center_ranks
+            if kept[0] == league and time.time() - kept[1] < 30:
+                ranks = kept[2]
+            else:
+                ranks = self.top25_ranks(league="cbase") or {}
+                self._center_ranks = (league, time.time(), ranks)
+        # the standings' records are today's: beside a game finished before
+        # yesterday they would not match its season record (the scoreboard's
+        # as it stood after that game), so such a game shows the feeds' alone
+        start = parse_iso(event.get("date"))
+        current = event.get("state") != "post" or start is None or (
+            datetime.now(timezone.utc) - start < timedelta(hours=36))
+        out = dict(event)
+        for side in ("away", "home"):
+            team = dict(event[side])
+            ident = str(team.get("id") or "")
+            head = heads.get(ident) or {}
+            if not team.get("record") and head.get("record"):
+                team["record"] = head["record"]
+            # the scoreboard's own conference record (the colleges'), then the
+            # standings', then the game file's - before the final only: ESPN's
+            # game file for a finished NBA game says 0-0 there
+            own = team.get("conf_record") or ""
+            filed = (head.get("conf") or "") if event.get("state") != "post" else ""
+            kept_record, conference = table.get(ident, ("", ""))
+            if not current:
+                kept_record = ""
+            if league not in CONF_RECORD_LEAGUES:
+                team["conf_record"], team["conf_name"] = "", ""
+            elif conference:
+                team["conf_record"] = own or kept_record or filed
+                team["conf_name"] = conference
+            elif table or league in ("cfb", "chky"):
+                # an independent, or a team the table lacks: no conference record
+                team["conf_record"], team["conf_name"] = "", ""
+            else:
+                # the standings not in yet: the feeds' record, its conference unnamed
+                team["conf_record"], team["conf_name"] = own or filed, ""
+            if ranks.get(ident):
+                team["rank"] = ranks[ident]
+            out[side] = team
+        return out
+
     def center_step(self, delta):
         """The previous or next game of that day on the Game Center."""
         center = self.center
@@ -87613,6 +87845,7 @@ class App:
         event, summary = self.center_data()
         if league == "chky" and summary:
             event = chky_with_summary(event, summary)      # 8.0.0
+        event = self.center_teams(league, event, summary)  # 8.20.0: the title bars
         now = time.time()
         # a score since the last look flashes across the screen, and lights
         # the scoring team's logo (7.5.0: GLOW_GAME seconds, from when its

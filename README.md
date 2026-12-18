@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.19.0
+sportst --version               # sportst 8.20.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.19.0
+py sportst --version            # sportst 8.20.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.18.2 to 8.19.0)
+### Upgrading from an earlier version (for example 8.19.0 to 8.20.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.19.0
+sportst --version               # sportst 8.20.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.19.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.20.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -607,7 +607,7 @@ A group's card explains the picked setting: its default, its config.json name, a
 
 ### The Game Center (Z, on any game)
 
-Z puts the picked game full screen from any tab and keeps it live (every ten seconds while it is played), in every league and Olympic tournament; esc comes back. At the top are the teams in their colours with the score and clock (the inning in baseball) in light bulbs like an old stadium scoreboard: real glowing bulbs in Kitty or Ghostty, ● bulbs in text from 120x34, plain digits below that; the period, the records and, on a big screen, each team's badge or logo sit round them. The rest is titled cards:
+Z puts the picked game full screen from any tab and keeps it live (every ten seconds while it is played), in every league and Olympic tournament; esc comes back. At the top are the teams in their colours with the score and clock (the inning in baseball) in light bulbs like an old stadium scoreboard: real glowing bulbs in Kitty or Ghostty, ● bulbs in text from 120x34, plain digits below that; the period and, on a big screen, each team's badge or logo sit round them. Each team's title bar, in its colours over its logo and score, gives its rank, name and records: in the college sports its rank in the poll before the name (the rank ESPN's scoreboard carries; D1Baseball's Top 25 in baseball), then the season record and, where there is one, the record in conference games with the conference's name, as `#13 INDIANA HOOSIERS  12-0 · 2-0 BIG TEN`. The NFL's is against its own conference (AFC or NFC), the NBA's and WNBA's East or West, college football's, basketball's and hockey's (College Hockey News's table) the team's conference; the NHL, the AHL, baseball, softball and soccer show the season record alone. A game finished before yesterday keeps the records the scoreboard gave it, as they stood after it (the pros' season record alone). A narrow screen shortens the name first. Before the start the bulbs show the season records where the scores will go. The rest is titled cards:
 
 | Sport | The cards |
 | --- | --- |
@@ -752,7 +752,7 @@ In every style sportst's numbers (its winner, its bet, the edge rating, the stak
 
 The choice is saved. A book's number far from every other book's (another market filed under the game) is left out, so it cannot skew the average or pose as an edge; an exchange's is held within 2 points of the books' (8% of a big spread), as its thin markets at other numbers are not the game's line; and Action Network's consensus is left out where its two prices could not both be one book's (books that disagree which side gives the points, averaged).
 
-**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, the Kalshi and Polymarket exchanges (their prices as a bet there would cost), Kalshi's own price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, an edge over the warning and what the news check found, its poor record in the league); then the bets with no edge, and why sportst made its bet (a stale line, a move still to come, at the open, after news) with the reads and signals for and against. SPORTST'S READ: the projected margin, win chances and score, the fair line and each read with its weight and what it says, the adjustments, sportst's own line (where it expects the market to close) and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime and, in the NHL, of winning by two or more); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in the Ledger and the Face-off as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours (the Report draws the projected margin as a curve with the spread marked, and gives the bands as 1-5, 6-10 or 11 and up; football 1-3, 4-7, 8 and up); then the chance to cover, and to go over at the posted total and five points either side (football: three).
+**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, the Kalshi and Polymarket exchanges (their prices as a bet there would cost), Kalshi's own price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, an edge over the warning and what the news check found, its poor record in the league); then the bets with no edge, and why sportst made its bet (a stale line, a move still to come, at the open, after news) with the reads and signals for and against. SPORTST'S READ: the projected margin, win chances and score, the fair line and each read with its weight and what it says, the adjustments, sportst's own line (where it expects the market to close) and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime and, in the NHL, of winning by two or more); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in every style that shows them (the Ledger's and the Face-off's match-up card, the Report's THE GAME) as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours, the same in every terminal; then the chance to cover, and to go over at the posted total and five points either side (football: three).
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
@@ -1034,7 +1034,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo and its track, a golf course drawn from its map in its own pop-up, and **Kim's** original 8-bit portrait;
-- **pictures under the text:** the drive chart, win probability, the game flow, the Betting tab's margin odds in the Report style, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **pictures under the text:** the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
