@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.21.0
+sportst --version               # sportst 8.21.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.21.0
+py sportst --version            # sportst 8.21.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.20.0 to 8.21.0)
+### Upgrading from an earlier version (for example 8.21.0 to 8.21.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.21.0
+sportst --version               # sportst 8.21.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.21.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.21.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -548,7 +548,7 @@ j / k pick a scoring play and enter plays its clip; n / N jump to the next or pr
 | ▶ | the clip playing now; enter again, or X, stops it |
 | no mark | no free source has a clip of it; enter opens a YouTube search |
 
-The clips come from ESPN (one-play clips in college football, the NBA, college basketball and college baseball: most touchdowns have one, ordinary field goals and baskets often do not), the NHL (ESPN's goal clips, else the NHL's own in your browser), MLB (most scoring plays) and the NFL's and AHL's YouTube channels (in the browser; their feeds list only the latest uploads, so older plays get a search). A clip is matched by the players' names, the distance and the kind of play, so a play is left unmarked rather than given someone else's clip, and only clips up to two and a half minutes are used. The commentary is the broadcast the clip was cut from (usually the national or one team's TV call), never a local radio call. Settings → Clips picks the player (auto, mpv, ffplay, VLC or the browser), whether a video window opens with the sound, and whether YouTube is used for the NFL and AHL.
+The clips come from ESPN (one-play clips in college football, the NBA, college basketball and college baseball: most touchdowns have one, ordinary field goals and baskets often do not), the NHL (ESPN's goal clips, else the NHL's own in your browser), MLB (most scoring plays) and the NFL's and AHL's YouTube channels (in the browser; their feeds list only the latest uploads, so older plays get a search, as every play does while a feed does not answer: YouTube's fail now and then, and sportst asks again a minute later, with nothing on the bottom line). A clip is matched by the players' names, the distance and the kind of play, so a play is left unmarked rather than given someone else's clip, and only clips up to two and a half minutes are used. The commentary is the broadcast the clip was cut from (usually the national or one team's TV call), never a local radio call. Settings → Clips picks the player (auto, mpv, ffplay, VLC or the browser), whether a video window opens with the sound, and whether YouTube is used for the NFL and AHL.
 
 ### Standings (6)
 
@@ -729,7 +729,7 @@ The Stats tab (7) puts every team in the league on one screen, a row a team and 
 
 On the Scoreboard, Standings, Stats and Betting tabs, c lists the league's conferences and divisions: college conferences (with their divisions); the NFL's AFC, NFC and eight divisions; the NBA's, NHL's and MLB's conferences or leagues and divisions; the AHL's four divisions; MLS's two conferences. Pick SEC and the Scoreboard shows only games with an SEC team, the Stats tab only SEC teams; All teams clears it. The top-right corner shows the choice ("· SEC").
 
-In college football, basketball and baseball the **Top 25** is a conference of its own, first on the c list and first after All teams for [ ]: the ranked teams (the AP poll; the D1Baseball.com Top 25 in baseball), their games on the Scoreboard and Betting tab, their rows on the Stats tab, and one table in the poll's order on Standings.
+In college football, basketball and baseball the **Top 25** is a conference of its own, first on the c list and first after All teams for [ ]: the ranked teams (as ESPN ranks them beside each team: the AP poll, and in college football the Playoff committee's rankings from November; the D1Baseball.com Top 25 in baseball), their games on the Scoreboard and Betting tab, their rows on the Stats tab, and one table in the poll's order on Standings (the AP Top 25's in college football).
 
 College baseball's table is read from NCAA.com a page at a time, so the first load takes up to a minute; it is then kept for 12 hours. ESPN's college baseball standings cover only a few conferences, so the rest come from each school's basketball conference (a few schools play baseball in another).
 
@@ -1771,7 +1771,7 @@ Every source is free and public: no key, no account.
 | Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; a Grand Prix's circuit map (for the circuit's pop-up again, at the width it needs: 500, 960, 1280 or 1920 pixels, kept for the run), a NASCAR track's picture, a NASCAR driver's car (from the photos in his article; for the car's pop-up again, at the width it needs, no wider than the photo), a NASCAR race's logo, a golf course's photo where its map is not to be had, a tennis venue's photo, a driver's, golfer's or tennis player's portrait where the sport's own sources have none, and for college football's playoff bracket the six bowls' logos, the College Football Playoff's mark, its title game's logo and the trophy's photo; each fetched once and cached with the other logos |
 | OpenStreetMap Nominatim | nominatim.openstreetmap.org | where a golf tournament's course is, by its name and its town: one request a second at most, as its usage policy asks, under sportst's own name; only for a course sportst does not carry |
 | OpenStreetMap Overpass | overpass-api.de, maps.mail.ru | the course's ground (its outline, holes, tees, fairways, greens, bunkers, water, woods and trees) for the drawing of it in the course's pop-up on golf's Schedule tab. sportst carries the 2026 and 2027 seasons' courses inside it, as OpenStreetMap had them in December 2026 (under the same licence); a course not among them is fetched ahead in the background and kept on disk a month; from the main Overpass server, or a public copy of it when that does not answer. Map data © OpenStreetMap contributors, under the Open Database Licence (openstreetmap.org/copyright) |
-| YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights |
+| YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights; a feed that fails, as they do now and then, is asked again a minute later, quietly |
 
 **Clips and highlights.** sportst reads only the lists: ESPN's game summaries, MLB's content lists (statsapi.mlb.com/api/v1/game/.../content), the NHL's goal clips (which open in the NHL's video player, players.brightcove.net, in your browser) and YouTube's feeds. The video itself is fetched by your media player straight from ESPN's or MLB's video servers (yt-dlp finds YouTube's), or shown by your browser, only when you play it; sportst never downloads or saves a clip. A highlight frame drawn as a picture reaches the terminal through a temporary file that the terminal reads and deletes at once (over ssh, through the terminal line instead).
 
