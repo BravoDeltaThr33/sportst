@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.20.0"
+VERSION = "8.21.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -868,6 +868,9 @@ DEFAULT_CONFIG = {
     # this many seconds, when more have a game near than fit across; 0 keeps
     # them still
     "card_cycle_seconds": 8,
+    # 8.21.0: how the Game Center is laid out, in every sport and league:
+    # standard, broadcast, cards or focus (CENTER_STYLES)
+    "center_style": "standard",
     "live_wire": True,
     "score_alerts": True,
     "score_bell": False,
@@ -45988,6 +45991,11 @@ HELP_TEXT = [
           "tab, for the game picked there"),
     ("Z (Olympics)", "Event Center for the events Wikipedia covers: the podium, the final"),
     ("j / k  h / l  (Z)", "the day's next / previous game (event); enter opens it"),
+    ("Y  (Z)", "the Game Center style, for every sport and league (8.21.0): Standard, "
+               "Broadcast, Square cards or Focus - each tried behind the picker as the "
+               "cursor moves to it; enter keeps it, esc puts the one before back"),
+    ("1-5, tab  (Z, Focus)", "Focus's view: 1 the game, 2 the players, 3 team stats, "
+                             "4 plays, 5 win probability (the timeline where none)"),
     ("R, esc  (Z)", "refresh now · close (Q or Z close it too)"),
     ("Around the Leagues", "the Clubhouse rail's: every league's games today, a "
                            "league to a page under its name, ★ yours first, whichever "
@@ -64867,7 +64875,7 @@ def center_title(team, width, bar, favourite=False, ranked=True, college=False):
 def compose_center(event, summary, league, width, height, now=None, flash=None,
                    favorites=None, context="", art=None, corners=None, face=None,
                    ball_art=None, bulb_art=None, positions=None, pictures=False,
-                   hockey=None, blink=None):
+                   hockey=None, blink=None, style="standard", view=1, zones=None):
     """The whole Game Center as [Line], `height` rows of `width` columns.
     `art(side, cols, rows)`, when given, is each team's badge or logo, set
     beside its score when the screen is big enough; basketball's parts are
@@ -64879,22 +64887,34 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
     (abbreviation, name)} what football's LEADERS play. `hockey` is a hockey
     game's live {pp, pp_left, en} for its scorebug (7.0.0). `blink`
     (LeaderBlinks, 7.5.0) blinks a leader's new numbers and the photo's
-    outline."""
+    outline. 8.21.0: `style` is the Game Center style (CENTER_STYLES) - one
+    other than the Standard one is drawn by compose_center_style where the
+    screen has its room - and `view` Focus's view (1 to 5); `zones`, a list
+    when given, gets the clickable places: ("style", y, x0, x1, None) for
+    the style's name, ("view", y, x0, x1, number) for Focus's tabs, and
+    ("error", 0, 0, 0, text) when a style failed and the Standard one was
+    drawn instead."""
     now = now or time.time()
+    style = center_style_key(style)
+    if style != "standard" and not is_olympic(league) and \
+            center_style_fits(style, width, height):
+        try:
+            return compose_center_style(style, event, summary, league, width, height, now,
+                                        flash, favorites, context, art, face, bulb_art,
+                                        positions, pictures, hockey, blink, view, zones)
+        except Exception as exc:  # noqa: BLE001 - a style that fails: the Standard one
+            if zones is not None:
+                zones[:] = [("error", 0, 0, 0, f"{type(exc).__name__}: {exc}")]
     canvas = Canvas(width, height)
     away, home = event["away"], event["home"]
     mode = "big" if width >= 120 and height >= 34 else "small"
-    # header: what this is, the game state, where to watch
-    head = Line().add(" ★ GAME CENTER ", "(tabsel").add(f"  {context}", "accent")
-    canvas.line(0, 0, head)
-    right = event.get("long_detail") or status_text(event)
+    # header: what this is, the style (8.21.0), the game state, where to watch
+    note = ""
+    if style != "standard" and not center_style_fits(style, width, height):
+        least = CENTER_STYLE_MIN[style]
+        note = f"{CENTER_STYLE_NAMES[style]} needs {least[0]}x{least[1]}"
+    gc_header(canvas, width, event, league, context, "standard", summary, zones, note)
     pens = shootout_text(away, home, summary, live=event["state"] == "in")  # 8.0.0
-    if pens:
-        right += f"  ·  {pens}"
-    if event.get("broadcast"):
-        right += f"  ·  {event['broadcast']}"
-    canvas.put(0, max(len(head.text) + 2, width - len(right) - 1), right[: width - 2],
-               "live" if event["state"] == "in" else "dim")
     # the score band
     third = width // 3
     band_top = 2
@@ -65192,6 +65212,989 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
             right = [Line().add("SEASON LEADERS", "title")] + leaders
     canvas.lines(y, 2, left, left_w, rest)
     canvas.lines(y, left_w + 5, right, right_w, rest)
+    return canvas.rows()
+
+
+
+# --------------------------------------------------------------------------
+# The Game Center styles (8.21.0): four ways to lay out the Game Center,
+# picked with Y in it (or in Settings), one setting, center_style, for every
+# sport and league - the Standard one (compose_center's own), Broadcast (TV
+# graphics: a scorebug strip in the teams' colours, the sport's picture as
+# the main shot, panels on gold title plates), Square cards (every part on
+# a square card with its title in the border, in the same place in every
+# sport) and Focus (a slim score strip and five views, 1 to 5, one at a
+# time, as big as the screen lets it). Each keeps the 8.20.0 title bars
+# (rank, season and conference records), the logos and the bulbs; on a
+# screen smaller than a style needs, the Standard one is drawn.
+# --------------------------------------------------------------------------
+
+CENTER_STYLES = [
+    ("standard", "Standard", "the score band, the sport's picture and cards under it"),
+    ("broadcast", "Broadcast", "TV graphics: a scorebug strip, the picture as the main shot"),
+    ("cards", "Square cards", "every part on a titled card, the same place in every sport"),
+    ("focus", "Focus", "a slim score strip and one view at a time, 1 to 5"),
+]
+CENTER_STYLE_NAMES = {key: name for key, name, _ in CENTER_STYLES}
+CENTER_STYLE_DEFAULT = "standard"
+# the smallest screen (columns, rows) each style is drawn on; smaller, the
+# Standard one
+CENTER_STYLE_MIN = {"broadcast": (120, 34), "cards": (120, 34), "focus": (100, 28)}
+# Focus's five views, keys 1 to 5 (the fifth is the game's timeline in a
+# sport with no win probability)
+FOCUS_VIEWS = ("GAME", "PLAYERS", "TEAM STATS", "PLAYS", "WIN PROBABILITY")
+GC_GOLD = "F4B740"
+
+
+def center_style_key(value):
+    """A center_style value as one of CENTER_STYLES' keys (the Standard one
+    for anything else)."""
+    value = str(value or "").strip().lower()
+    return value if value in CENTER_STYLE_NAMES else CENTER_STYLE_DEFAULT
+
+
+def center_style_fits(style, width, height):
+    """Whether a style has the room it needs on a width x height screen."""
+    least = CENTER_STYLE_MIN.get(style)
+    return not least or (width >= least[0] and height >= least[1])
+
+
+def gc_ink(fg, bg=None, bold=False):
+    """An exact-colour style: fg on bg (none: the app's background), as hex
+    without the '#' - the BetCanvas ink token (Palette._resolve_ink)."""
+    return f"={fg}:{bg or ''}" + ("~b" if bold else "")
+
+
+def gc_mix(a, b, part):
+    """Hex colour a moved `part` of the way to hex b (no '#')."""
+    ra, rb = hex_to_rgb("#" + a) or (0, 0, 0), hex_to_rgb("#" + b) or (0, 0, 0)
+    return "".join(f"{int(round(x + (y - x) * part)):02X}" for x, y in zip(ra, rb))
+
+
+def gc_team(league, team, event=None):
+    """A team's colour and the ink on it, hex without the '#': the away
+    team's alternate colour when the two teams' are too close to tell apart
+    (teams_clash)."""
+    color = (team_hex(league, team) or "777777").lstrip("#").upper()
+    if event is not None and team is event.get("away") and \
+            teams_clash(league, event["away"], event["home"]):
+        alt = (team.get("alt_color") or "").lstrip("#").upper()
+        home = (team_hex(league, event["home"]) or "777777").lstrip("#").upper()
+        if re.fullmatch(r"[0-9A-F]{6}", alt) and alt not in ("FFFFFF", "000000") and \
+                color_distance(hex_to_rgb("#" + alt), hex_to_rgb("#" + home)) >= 9000:
+            color = alt
+    return color, _ink_on(color).lstrip("#").upper()
+
+
+def gc_box(canvas, y, x, h, w, title=None, ink="4A5563"):
+    """A square box in `ink` with its title (text, or spans) in the top
+    border; its inside cleared."""
+    if h < 2 or w < 4:
+        return
+    line = gc_ink(ink)
+    canvas.put(y, x, "┌" + "─" * (w - 2) + "┐", line)
+    canvas.put(y + h - 1, x, "└" + "─" * (w - 2) + "┘", line)
+    for row in range(y + 1, y + h - 1):
+        canvas.put(row, x, "│", line)
+        canvas.put(row, x + 1, " " * (w - 2), "normal")
+        canvas.put(row, x + w - 1, "│", line)
+    if title:
+        spans = [(" ", "title")] + list(title) + [(" ", "title")] if \
+            isinstance(title, list) else [(f" {title} ", "title")]
+        canvas.line(y, x + 2, Line(spans), w - 4)
+
+
+def gc_title_text(title):
+    """A part's title as plain text (a title can be spans)."""
+    return title if isinstance(title, str) else "".join(text for text, _ in title)
+
+
+class CenterParts:
+    """The Game Center's parts for the styles (8.21.0), each made for the
+    room a style gives it - the same makers the Standard layout uses."""
+
+    def __init__(self, event, summary, league, face=None, blink=None, positions=None,
+                 pictures=False):
+        self.event, self.summary, self.league = event, summary, league
+        self.face, self.blink, self.positions = face, blink, positions
+        self.pictures = pictures
+        self.sport = sport_of(league)
+        self.live = event["state"] == "in"
+        self.pre = event["state"] == "pre"
+
+    def period(self):
+        """(heading, lines) of the line score - none before the start."""
+        if self.pre:
+            return "", []
+        lines = render_linescore(self.event, self.league)
+        away, home = self.event["away"], self.event["home"]
+        if self.sport == "soccer" and not (away.get("linescores") or home.get("linescores")):
+            lines = []
+        if self.sport == "basketball":
+            word = "BY QUARTER" if quarters(self.league) else "BY HALF"
+        else:
+            word = CENTER_PERIODS.get(self.sport, "BY PERIOD")
+        return word, lines
+
+    def picture(self, w, h, big=False):
+        """(title, lines) of the sport's own picture, at most w x h, or None:
+        the courts' shot charts, the drive chart or the field, the rink's
+        shots on goal, the diamond or the scoring plays, the shot map. `big`
+        lets the courts grow past the Standard layout's cap (Focus)."""
+        s, ev, sm, lg = self.sport, self.event, self.summary, self.league
+        if self.pre:
+            return None
+        if s == "football" and self.live:
+            # the field with the ball now, the game's drives under it where
+            # they fit (between plays ESPN sometimes drops who has the ball;
+            # the drive knows)
+            driving = str(dig(sm, "drives", "current", "team", "id", default="") or "")
+            hint = "away" if driving and driving == str(ev["away"].get("id")) else \
+                "home" if driving and driving == str(ev["home"].get("id")) else ""
+            field = render_field(ev, lg, min(w, 132), hint)
+            room = h - len(field) - 1
+            chart = football_drive_chart(sm, ev, lg, min(w, 150), room, info_line=False,
+                                         pictures=self.pictures) if sm and room >= 6 else []
+            return "THE FIELD", field + ([blank()] + chart if chart else [])
+        if s == "baseball" and self.live:
+            return "THE DIAMOND", center_diamond(ev, lg, min(w, 84))
+        if not sm:
+            return None
+        if s == "basketball":
+            if not basketball_shots(sm):
+                return None
+            top = (w - 3) // 2 if big else min(COURT_COLS_MAX + 6, (w - 3) // 2)
+            for cols in range(top, 17, -1):
+                lines = bball_courts(sm, ev, lg, cols)
+                if len(lines) <= h:
+                    return "SHOT CHART", lines
+            return None
+        if s == "football":
+            chart = football_drive_chart(sm, ev, lg, min(w, 150), h, info_line=True,
+                                         pictures=self.pictures)
+            if chart:
+                return "DRIVE CHART", chart
+            return "THE FIELD", render_field(ev, lg, min(w, 132))
+        if s == "hockey":
+            shots = hockey_shots(sm, ev)
+            if not shots:
+                line = hockey_timeline(sm, ev, lg, min(w, 110))
+                return ("THE GAME BY PERIOD", line) if line else None
+            cols = min(w, 96) - (min(w, 96) % 2)
+            while cols >= 40 and rink_rows(cols) + 2 > h:
+                cols -= 2
+            if cols < 40:
+                return None
+            return "SHOTS ON GOAL", hockey_rink_lines(shots, ev, lg, cols)
+        if s == "baseball":
+            lines = baseball_scoring_lines(sm, ev, lg, w, h)
+            return ("SCORING PLAYS", lines) if lines else None
+        if s == "soccer":
+            shots = soccer_shots(sm, ev)
+            if not shots:
+                return None
+            cols = min(w, 76) - (min(w, 76) % 2)
+            while cols >= 36 and pitch_map_rows(cols) + 2 > h:
+                cols -= 2
+            if cols < 36:
+                return None
+            return "SHOT MAP", soccer_map_lines(shots, ev, lg, cols, self.pictures)
+        return None
+
+    def story(self, w, h=12):
+        """(title, lines): the game's own numbers - THE MATCHUP before it."""
+        s, ev, sm, lg = self.sport, self.event, self.summary, self.league
+        if self.pre:
+            lines = center_pregame(ev, sm, lg, w)[1:]
+            return ("THE MATCHUP", lines) if lines else None
+        if not sm:
+            return None
+        if s == "basketball":
+            lines = basketball_story(sm, ev, lg, scorers=False)
+            return ("THE GAME", lines) if lines else None
+        if s == "hockey":
+            lines = hockey_story(sm, ev, lg, goalies=False)
+            return ("THE GAME", lines) if lines else None
+        if s == "soccer":
+            timeline, numbers, _, _ = soccer_center_parts(sm, ev, lg, w)
+            lines = timeline + ([blank()] if timeline and numbers else []) + numbers
+            return ("THE MATCH", lines) if lines else None
+        if s == "football":
+            title, lines = football_line_box(sm, ev, lg)
+            out = []
+            flex_title, render = football_play_box(sm, ev, lg)
+            if render:
+                out = [Line().add(gc_title_text(flex_title), "title")] + render(w)
+            if lines:
+                out = [Line().add(gc_title_text(title), "title")] + lines + \
+                    ([blank()] + out if out else [])
+            return ("THE GAME", out) if out else None
+        if s == "baseball":
+            # the decisions (the winning, losing and saving pitchers), then
+            # the game's best
+            lines = []
+            status = dig(sm, "header", "competitions", 0, "status", default={}) or {}
+            for item in status.get("featuredAthletes") or []:
+                tag = {"winningPitcher": "W", "losingPitcher": "L",
+                       "savingPitcher": "S"}.get(item.get("name"))
+                if not tag:
+                    continue
+                who = clean(dig(item, "athlete", "shortName", default="")
+                            or dig(item, "athlete", "displayName", default=""))
+                record = clean(str(dig(item, "athlete", "record", default="") or ""))
+                if tag == "S":
+                    saves = clean(str(dig(item, "athlete", "saves", default="") or ""))
+                    record = f"{saves} sv" if saves else record
+                line = Line().add(f"{tag}  ", "good" if tag == "W" else
+                                  "bad" if tag == "L" else "accent")
+                line.add(who, "bold")
+                if record:
+                    line.add(f"  ({record})", "dim")
+                lines.append(cut_line(line, w))
+            top = baseball_top_lines(sm, ev, lg, w, count=max(1, min(5, h - len(lines) - 3)))
+            if top:
+                lines += ([blank()] if lines else []) + top
+            return ("THE GAME", lines) if lines else None
+        return None
+
+    def players(self, w, h):
+        """(title, lines) of the players, with photos where the terminal shows
+        them - the season leaders before the start."""
+        s, ev, sm, lg = self.sport, self.event, self.summary, self.league
+        if self.pre:
+            away, home = ev["away"], ev["home"]
+            lines = render_leaders(lg, [away, home], w) if \
+                (away.get("leaders") or home.get("leaders")) else []
+            while lines and not lines[-1]:
+                lines.pop()
+            return ("SEASON LEADERS", lines) if lines else None
+        if not sm:
+            return None
+        if s == "basketball":
+            for count in (4, 3, 2, 1):
+                lines = bball_center_performers(sm, ev, lg, w, count, self.face, self.blink)
+                if len(lines) <= h:
+                    return ([("TOP PERFORMERS", "title"), ("  by game score", "muted")],
+                            lines) if lines else None
+            return None
+        if s == "football":
+            lines = football_center_leaders(sm, ev, lg, w, self.face, rows=h,
+                                            positions=self.positions, blink=self.blink)
+            return ("LEADERS", lines) if lines else None
+        if s == "hockey":
+            if lg == "chky":
+                for count in (3, 2, 1):
+                    lines = hockey_center_performers(sm, ev, lg, w, count, self.face)
+                    if len(lines) <= h:
+                        return ([("TOP PERFORMERS", "title"), ("  by game score", "muted")],
+                                lines) if lines else None
+            goals = hockey_goals(sm, ev, lg, limit=max(3, h - 1), width=w)[1:]
+            return ("GOALS", goals) if goals else None
+        if s == "baseball":
+            lines = baseball_center_pitching(sm, ev, lg, w)
+            return ("PITCHING", lines) if lines else None
+        if s == "soccer":
+            for count in (3, 2, 1):
+                lines = soccer_center_performers(sm, ev, lg, w, count, self.face, self.blink)
+                if len(lines) <= h:
+                    return ([("TOP PERFORMERS", "title"), ("  by fantasy points", "muted")],
+                            lines) if lines else None
+        return None
+
+    def extra(self, w):
+        """[(title, lines)]: what else the sport keeps beside its players -
+        hockey's goalies, soccer's goals and cards."""
+        s, ev, sm, lg = self.sport, self.event, self.summary, self.league
+        if not sm or self.pre:
+            return []
+        if s == "hockey":
+            keepers = hockey_goalies(sm, ev, lg)
+            return [("GOALIES", keepers)] if keepers else []
+        if s == "soccer":
+            _, _, goals, cards = soccer_center_parts(sm, ev, lg, w)
+            return ([("GOALS", goals)] if goals else []) + ([("CARDS", cards)] if cards else [])
+        return []
+
+    def win(self, w, rows=3):
+        """(caption, lines) of the win probability chart, or None."""
+        if not self.summary or self.pre:
+            return None
+        lines = render_winbar(self.summary, self.event, self.league, w, rows=rows)[1:]
+        return (winprob_caption(self.summary), lines) if lines else None
+
+    def stats(self, w, h):
+        """The team stats as bars (hockey's fifteen, 8.11.0)."""
+        if not self.summary or self.pre:
+            return []
+        if self.sport == "hockey":
+            lines = hockey_center_stats(self.summary, self.event, self.league, w, h)
+            if lines:
+                return lines
+        lines, _ = team_stat_sections(self.summary, self.league, w)
+        return lines
+
+    def plays(self, w, count):
+        """(title, lines): the last plays, the game leaders once it is over
+        and the plays are not kept."""
+        if self.pre:
+            return "LAST PLAYS", [Line().add("Not started yet.", "muted")]
+        if not self.summary:
+            return "LAST PLAYS", []
+        plays = recent_plays(self.summary, self.event, self.league, w, count=max(4, count))
+        title = "LAST PLAYS"
+        if plays and plays[0].text in ("LAST PLAYS", "COMMENTARY", "SCORING SUMMARY"):
+            title, plays = plays[0].text, plays[1:]
+        elif plays and plays[0] and plays[0][0][0] == "DRIVE ":
+            title, plays = "DRIVE", [Line(plays[0][1:])] + plays[1:]
+        if not plays and self.event["state"] == "post":
+            plays, title = render_game_leaders(self.summary, self.league, w,
+                                               heading=False), "GAME LEADERS"
+        return title, plays[:count]
+
+
+def gc_status(event, league=None, now=None):
+    """The game's state in a few words: the clock, the final, the start."""
+    if event["state"] == "in":
+        clock = (event.get("clock") or "").strip()
+        return short_clock(event) or event.get("detail") or clock
+    if event["state"] == "post":
+        return (event.get("detail") or "Final").upper()
+    value, unit = countdown_text(event, now, league)
+    if value and unit.startswith("MIN"):
+        return f"{value} TO {unit.split(' TO ')[-1]}"
+    return event_when(event, with_zone=True)
+
+
+def gc_score_digits(event, side, league, rows, bulb_art, flash=None, now=0.0):
+    """A team's score in light bulbs 3 or 5 rows tall - unlit for the side
+    that lost, flashing while a score of its flashes (none before the
+    start)."""
+    team = event[side]
+    score = team.get("score")
+    if event["state"] == "pre" or score is None:
+        return []
+    number = str(score)
+    if re.fullmatch(r"\d", number):
+        number = "~" + number           # the tens, unlit, as a scoreboard has them
+    lost = event["state"] == "post" and not team.get("winner")
+    tone, style = ("low", "dim") if lost else ("lit", THEME.style(league, team, bold=True))
+    if flash and flash[0] == side and int(now * 4) % 2 == 0:
+        tone, style = "hot", "live"
+    return band_number(number, "big" if rows >= 5 else "small", tone, style, bulb_art)
+
+
+def gc_live_bits(event, summary, league, hockey=None):
+    """What the Standard layout shows under the scores while a game is on,
+    for the styles: {"bug": basketball's or hockey's scorebug, "ball": the
+    side with football's ball, "timeouts": football's timeouts left}."""
+    if event["state"] != "in":
+        return {}
+    bits = {"bug": basketball_scorebug(summary, event, league) or
+            hockey_scorebug(summary, event, league, hockey) or {}}
+    if sport_of(league) == "football":
+        bits["ball"] = football_possession(event, summary)
+        situation = event.get("situation") or {}
+        bits["timeouts"] = {side: situation.get(f"{side}Timeouts") for side in ("away", "home")
+                            if isinstance(situation.get(f"{side}Timeouts"), int)}
+    return bits
+
+
+def gc_live_line(bits, event, side, league, width):
+    """One side's live line for a style (gc_live_bits): basketball's
+    possession, fouls and bonus, hockey's shots, power play and empty net,
+    football's ball and timeouts - None when there is nothing to show."""
+    if not bits:
+        return None
+    info = (bits.get("bug") or {}).get(side)
+    if info:
+        maker = hockey_bug_line if sport_of(league) == "hockey" else scorebug_line
+        return maker(info, league, width)
+    line = Line()
+    if side in (bits.get("timeouts") or {}):
+        line.extend_spans(list(football_timeout_marks(bits["timeouts"][side], league,
+                                                      event[side], label=False)))
+    if bits.get("ball") == side:
+        line.add("  ◆ BALL" if line.text else "◆ BALL", f"@{BULB_TEXT['lit']}~b")
+    return line if line.text and len(line.text) <= width else None
+
+
+def gc_flash_row(canvas, y, x, width, event, league, flash, now):
+    """A score flashing across one row, as the Standard layout's banner."""
+    if not flash or now >= flash[2]:
+        return False
+    team = event[flash[0]]
+    color = team_hex(league, team)
+    ink = _ink_on(color)
+    text = f"{STAR}  {'  '.join(flash[1])}  ·  {team.get('abbr', '')}  {STAR}"
+    bg, fg = (color, ink) if int(now * 3) % 2 == 0 else (ESPN_GOLD.lstrip("#"), "111111")
+    canvas.fill(y, x, width, 1, " ", f"@{fg}:{bg}")
+    canvas.put(y, x + max(0, (width - len(text)) // 2), text[:width], f"@{fg}:{bg}~b")
+    return True
+
+
+def gc_header(canvas, width, event, league, context, style, summary=None, zones=None,
+              note=""):
+    """The first row: GAME CENTER, the league and day, the style's name
+    (a click or Y changes it; `note` after it, why the one picked is not
+    drawn), the game's state and where to watch."""
+    head = Line().add(" ★ GAME CENTER ", "(tabsel").add(f"  {context}", "accent")
+    chip = Line().add("   ◧ ", gc_ink(GC_GOLD, None, True)).add(
+        CENTER_STYLE_NAMES.get(style, "").upper(), "bold")
+    if note:
+        chip.add(f"  {note}", "dim")
+    chip.add("  Y style", "muted")
+    right = event.get("long_detail") or status_text(event)
+    pens = shootout_text(event["away"], event["home"], summary,
+                         live=event["state"] == "in")
+    if pens:
+        right += f"  ·  {pens}"
+    if event.get("broadcast"):
+        right += f"  ·  {event['broadcast']}"
+    canvas.line(0, 0, head)
+    x = len(head.text)
+    if x + len(chip.text) + 2 <= width:
+        canvas.line(0, x, chip)
+        if zones is not None:
+            zones.append(("style", 0, x + 3, x + len(chip.text), None))
+        x += len(chip.text)
+    canvas.put(0, max(x + 2, width - len(right) - 1), right[: max(0, width - x - 3)],
+               "live" if event["state"] == "in" else "dim")
+
+
+def gc_team_line(team, league, width, bar, favorites=None):
+    """A team's 8.20.0 title bar: its rank, name and records."""
+    line, _ = center_title(team, width, bar,
+                           favourite=bool(favorites) and fav_rank(favorites, league, team) >= 0,
+                           ranked=league in RANKED_LEAGUES or league == "cbase",
+                           college=league in COLLEGE_LEAGUES)
+    return line
+
+
+def gc_panel(canvas, y, x, h, w, title, lines):
+    """Broadcast's panel: its title on a gold plate, a rule, then the lines."""
+    if h < 3 or w < 8:
+        return
+    head = gc_title_text(title).split("  ")[0]
+    canvas.put(y, x, "▌", gc_ink(GC_GOLD))
+    canvas.put(y, x + 1, f" {head} "[: w - 2], gc_ink("111111", GC_GOLD, True))
+    canvas.put(y, x + 3 + len(head), "◤", gc_ink(GC_GOLD))
+    canvas.put(y + 1, x, "─" * w, gc_ink("2A3038"))
+    canvas.lines(y + 2, x + 1, lines, w - 2, h - 2)
+
+
+def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+                 flash, now, bits):
+    """Broadcast: a scorebug strip across the top in the teams' colours (the
+    logo and title bar outside, the score in bulbs on a dark slab, the clock
+    between on black with a gold rim), the last play on a lower third, the
+    sport's picture as the main shot with the line score and the game's
+    numbers on panels beside it, and the players, team stats, win
+    probability and plays along the foot."""
+    y0, strip_h, mid_w = 2, 5, 26
+    side_w = (width - mid_w) // 2
+    for side, x0 in (("away", 0), ("home", width - side_w)):
+        team = event[side]
+        color, ink = gc_team(league, team, event)
+        dark = gc_mix(color, "000000", 0.55)
+        canvas.fill(y0, x0, side_w, strip_h, " ", gc_ink(ink, color))
+        slab_w = 20
+        sx = x0 + side_w - slab_w if side == "away" else x0
+        canvas.fill(y0, sx, slab_w, strip_h, " ", gc_ink("FFFFFF", dark))
+        digits = gc_score_digits(event, side, league, 5, bulb_art, flash, now)
+        if digits:
+            dw = len(digits[0].text)
+            canvas.lines(y0, sx + (slab_w - dw) // 2, digits, dw)
+        logo = art(side, 10, strip_h) if art else []
+        lw = max((len(l.text) for l in logo), default=0)
+        name_w = side_w - slab_w - (lw + 3 if lw else 2) - 2
+        title = gc_team_line(team, league, name_w, gc_ink(ink, color), favorites)
+        if side == "away":
+            lx = x0 + 2
+            nx = lx + (lw + 2 if lw else 0)
+        else:
+            lx = x0 + side_w - 2 - lw
+            nx = x0 + slab_w + 2
+        if logo:
+            canvas.lines(y0 + max(0, (strip_h - len(logo)) // 2), lx, logo, lw)
+        tx = nx if side == "away" else max(nx, lx - 2 - len(title.text))
+        canvas.line(y0 + 1, tx, title, name_w)
+        live = gc_live_line(bits, event, side, league, name_w)
+        if live:
+            canvas.fill(y0 + 3, tx, len(live.text) + 2, 1, " ", gc_ink(ink, dark))
+            canvas.line(y0 + 3, tx + 1, live, name_w - 1)
+        canvas.put(y0 + strip_h, x0, "▀" * side_w, gc_ink(gc_mix(color, "000000", 0.3)))
+    # the clock in the middle, on black with a gold rim
+    mx = side_w
+    canvas.fill(y0, mx, mid_w, strip_h, " ", gc_ink("FFFFFF", "050608"))
+    canvas.put(y0, mx, "▔" * mid_w, gc_ink(GC_GOLD, "050608"))
+    clock = (event.get("clock") or "").strip()
+    if event["state"] == "in" and sport_of(league) not in ("baseball", "soccer") and \
+            re.fullmatch(r"\d{1,2}(:\d{2})?(\.\d)?", clock):
+        shown = "~" + clock if re.fullmatch(r"\d:\d\d", clock) else clock
+        digits = band_number(shown, "small", "lit", "live", bulb_art)
+        dw = len(digits[0].text) if digits else 0
+        if digits and dw <= mid_w:
+            canvas.lines(y0 + 1, mx + (mid_w - dw) // 2, digits, dw)
+        word = short_clock(event).replace(clock, "").strip().upper()
+        canvas.put(y0 + 4, mx + max(0, (mid_w - len(word)) // 2), word[:mid_w],
+                   gc_ink(GC_GOLD, "050608", True))
+    else:
+        status = gc_status(event, league, now)
+        word = " ".join(status.upper()) if event["state"] == "post" else status.upper()
+        if len(word) > mid_w:
+            word = status.upper()
+        canvas.put(y0 + 2, mx + max(0, (mid_w - len(word)) // 2), word[:mid_w],
+                   gc_ink(GC_GOLD, "050608", True))
+        when = event_when(event) if event["state"] == "post" else ""
+        canvas.put(y0 + 3, mx + max(0, (mid_w - len(when)) // 2), when[:mid_w],
+                   gc_ink("A1A8B1", "050608"))
+    canvas.put(y0 + strip_h, mx, "▀" * mid_w, gc_ink(GC_GOLD))
+    # the lower third under the strip: a score flashing, else the last play
+    y = y0 + strip_h + 1
+    if not gc_flash_row(canvas, y, 0, width, event, league, flash, now):
+        _, plays = parts.plays(width - 18, 1)
+        canvas.put(y, 0, " LAST PLAY ", gc_ink("111111", GC_GOLD, True))
+        if plays:
+            canvas.line(y, 12, plays[0], width - 13)
+    y += 2
+    # the main shot: the sport's picture on the left, panels on the right
+    bottom_h = 13
+    main_h = height - y - bottom_h - 1
+    right_w = 50
+    left_w = width - right_w - 1
+    pic = parts.picture(left_w - 4, main_h - 2)
+    if pic:
+        gc_panel(canvas, y, 0, main_h, left_w, pic[0], pic[1])
+    word, by_period = parts.period()
+    ry = y
+    if by_period:
+        gc_panel(canvas, ry, left_w + 1, len(by_period) + 2, right_w, word, by_period)
+        ry += len(by_period) + 3
+    story = parts.story(right_w - 2 if pic else left_w - 2, main_h - (ry - y) - 2)
+    if story and not pic:
+        # no picture (before the start, or none kept): the game's numbers
+        # are the main shot
+        gc_panel(canvas, y, 0, main_h, left_w, story[0], story[1])
+        story = None
+    for title, lines in ([story] if story else []) + parts.extra(right_w - 2):
+        room = y + main_h - ry
+        if room < 4:
+            break
+        tall = min(room, len(lines) + 2)
+        gc_panel(canvas, ry, left_w + 1, tall, right_w, title, lines)
+        ry += tall + 1
+    # along the foot: players | team stats | win probability and plays
+    by = height - bottom_h
+    third = width // 3
+    players = parts.players(third - 2, bottom_h - 2)
+    if players:
+        gc_panel(canvas, by, 0, bottom_h, third, players[0], players[1])
+    gc_panel(canvas, by, third + 1, bottom_h, third - 1, "TEAM STATS",
+             parts.stats(third - 2, bottom_h - 2) or
+             [Line().add("Not started yet." if parts.pre else "None kept for this game.",
+                         "muted")])
+    win = parts.win(width - 2 * third - 4, rows=4)
+    top = by
+    if win:
+        gc_panel(canvas, by, 2 * third + 1, 7, width - 2 * third - 1, "WIN PROBABILITY",
+                 win[1])
+        top = by + 7
+    title, plays = parts.plays(width - 2 * third - 4, by + bottom_h - top - 2)
+    gc_panel(canvas, top, 2 * third + 1, by + bottom_h - top, width - 2 * third - 1, title,
+             plays)
+
+
+def gc_win_now(summary):
+    """The home side's chance to win now (ESPN's model), or None."""
+    rows = dig(summary, "winprobability", default=None) or []
+    if not rows:
+        return None
+    last = rows[-1] if isinstance(rows[-1], dict) else {}
+    try:
+        return max(0.0, min(1.0, float(last.get("homeWinPercentage"))))
+    except (TypeError, ValueError):
+        return None
+
+
+def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+             flash, now, bits):
+    """Square cards: every part on a square card with its title in the
+    border, in the same place in every sport - the score card across the top
+    (each team's title bar, logo and score in bulbs, the state and the win
+    bar between); the picture, the line score and the game's numbers, the
+    players; win probability; the team stats and the plays."""
+    edge = "4A5563"
+    card_h = 11
+    gc_box(canvas, 1, 0, card_h, width, "SCORE", edge)
+    mid_w = 34
+    side_w = (width - 2 - mid_w) // 2
+    for side, x0 in (("away", 1), ("home", width - 1 - side_w)):
+        team = event[side]
+        color, ink = gc_team(league, team, event)
+        canvas.fill(2, x0 + 1, side_w - 2, 1, " ", gc_ink(ink, color))
+        title = gc_team_line(team, league, side_w - 2, gc_ink(ink, color), favorites)
+        tx = x0 + 1 if side == "away" else x0 + side_w - 1 - len(title.text)
+        canvas.line(2, tx, title, side_w - 2)
+        logo = art(side, 18, 7) if art else []
+        lw = max((len(l.text) for l in logo), default=0)
+        digits = gc_score_digits(event, side, league, 5, bulb_art, flash, now)
+        dw = len(digits[0].text) if digits else 0
+        if side == "away":
+            lx, dx = x0 + 3, x0 + side_w - 3 - dw
+        else:
+            lx, dx = x0 + side_w - 3 - lw, x0 + 3
+        if logo:
+            canvas.lines(3 + max(0, (7 - len(logo)) // 2), lx, logo, lw)
+        if digits:
+            canvas.lines(4, dx, digits, dw)
+        live = gc_live_line(bits, event, side, league, side_w - lw - 8)
+        if live:
+            span = len(live.text)
+            canvas.line(10, max(x0 + 1, dx + (dw - span) // 2) if dw else
+                        x0 + (side_w - span) // 2, live, span)
+    mx = 1 + side_w
+    if not gc_flash_row(canvas, 9, mx + 1, mid_w - 2, event, league, flash, now):
+        status = gc_status(event, league, now)
+        word = " ".join(status.upper()) if event["state"] == "post" and \
+            len(status) * 2 <= mid_w else status.upper()
+        canvas.put(4, mx + max(0, (mid_w - len(word)) // 2), word[:mid_w],
+                   "live" if event["state"] == "in" else gc_ink(GC_GOLD, None, True))
+        when = event_when(event, with_zone=event["state"] == "pre") \
+            if event["state"] != "in" else ""
+        if when and when.upper() != word:
+            canvas.put(6, mx + max(0, (mid_w - len(when)) // 2), when[:mid_w], "dim")
+    win = gc_win_now(parts.summary) if not parts.pre else None
+    if win is not None:
+        colors = {side: gc_team(league, event[side], event)[0] for side in ("away", "home")}
+        bar = mid_w - 12
+        left = int(round((1 - win) * bar))
+        canvas.put(8, mx + 1, f"{(1 - win) * 100:3.0f}%", gc_ink(colors["away"], None, True))
+        canvas.put(8, mx + 5, "▆" * left, gc_ink(colors["away"]))
+        canvas.put(8, mx + 5 + left, "▆" * (bar - left), gc_ink(colors["home"]))
+        canvas.put(8, mx + 6 + bar, f"{win * 100:3.0f}%", gc_ink(colors["home"], None, True))
+    y = card_h + 1
+    # win probability gets its own card only where the sport has it; its rows
+    # go to the team stats and plays otherwise
+    win = parts.win(width - 4, rows=3)
+    win_h = 5 if win else 0
+    low_h = 12 if win else 17
+    top_h = height - y - win_h - low_h
+    # the middle column is as wide as the game's numbers need (hockey's and
+    # basketball's run longer); the players' column gives up the room
+    mid_w = 36
+    if parts.sport in ("hockey", "basketball") and not parts.pre:
+        probe = parts.story(44, top_h)
+        natural = max((len(l.text) for l in probe[1]), default=0) if probe else 0
+        mid_w = max(36, min(44, natural + 4))
+    pic_w = 66
+    ply_w = width - pic_w - mid_w
+    pic = parts.picture(pic_w - 4, top_h - 2)
+    # a map that needs a few more rows takes them from the team stats and plays
+    grow = 0
+    while pic is None and not parts.pre and grow < 4 and low_h - grow > 9:
+        grow += 1
+        pic = parts.picture(pic_w - 4, top_h + grow - 2)
+    if pic:
+        top_h, low_h = top_h + grow, low_h - grow
+        # a picture narrower than its card (a rink or pitch held back by the
+        # rows) gives the spare columns to the players
+        pw = max((len(l.text) for l in pic[1]), default=0)
+        if pw + 4 < pic_w:
+            pic_w = max(pw + 4, 44)
+            ply_w = width - pic_w - mid_w
+    # no picture: the game's numbers (before the start, the matchup) take its card
+    story_card = None if pic else parts.story(pic_w - 4, top_h - 2)
+    shown = pic or story_card
+    gc_box(canvas, y, 0, top_h, pic_w, shown[0] if shown else "THE GAME", edge)
+    if pic:
+        pw = max((len(l.text) for l in pic[1]), default=0)
+        canvas.lines(y + 1, 2 + max(0, (pic_w - 4 - pw) // 2), pic[1], pic_w - 4, top_h - 2)
+    elif story_card:
+        canvas.lines(y + 1, 2, story_card[1], pic_w - 4, top_h - 2)
+    word, by_period = parts.period()
+    period_h = len(by_period) + 2 if by_period else 0
+    # the game's numbers and the sport's extras (goalies, goals, cards) in the
+    # middle while they fit whole; one too tall or too wide goes under the
+    # players
+    story = None if story_card else parts.story(mid_w - 4, top_h - period_h - 2)
+    cards = ([("story", story)] if story else []) + list(enumerate(parts.extra(mid_w - 4)))
+    placed, moved = [], []
+    room = top_h - period_h
+    for key, card in cards:
+        title, lines = card
+        need = len(lines) + 2
+        too_wide = max((len(l.text) for l in lines), default=0) > mid_w - 4
+        if key == "story" or (need <= room and not too_wide):
+            placed.append(card)
+            room -= need
+        else:
+            moved.append(key)
+    if not by_period and not placed:
+        # nothing for the middle: the players' column takes its room
+        ply_w += mid_w
+        px = pic_w
+    else:
+        px = pic_w + mid_w
+        my = y
+        if by_period:
+            gc_box(canvas, my, pic_w, period_h, mid_w, word, edge)
+            canvas.lines(my + 1, pic_w + 2, by_period, mid_w - 4, period_h - 2)
+            my += period_h
+        for number, (title, lines) in enumerate(placed):
+            tall = len(lines) + 2 if number < len(placed) - 1 else y + top_h - my
+            if tall < 3:
+                break
+            gc_box(canvas, my, pic_w, tall, mid_w, title, edge)
+            canvas.lines(my + 1, pic_w + 2, lines, mid_w - 4, tall - 2)
+            my += tall
+        if my < y + top_h - 1:
+            gc_box(canvas, my, pic_w, y + top_h - my, mid_w, None, edge)
+    wide = parts.extra(ply_w - 4)
+    moved = [parts.story(ply_w - 4, top_h - 2) if key == "story" else
+             (wide[key] if key < len(wide) else None) for key in moved]
+    moved = [card for card in moved if card]
+    # the players keep at least eight rows; the cards under them take the rest
+    need = sum(len(lines) + 2 for _, lines in moved)
+    p_room = top_h if not moved else max(min(top_h, 8), top_h - need)
+    players = parts.players(ply_w - 4, p_room - 2)
+    p_h = top_h if not moved else max(3, min(p_room, (len(players[1]) + 2) if players else 3))
+    gc_box(canvas, y, px, p_h, ply_w, players[0] if players else "PLAYERS", edge)
+    if players:
+        canvas.lines(y + 1, px + 2, players[1], ply_w - 4, p_h - 2)
+    ry = y + p_h
+    for number, (title, lines) in enumerate(moved):
+        room = y + top_h - ry
+        if room < 3:
+            break
+        tall = room if number == len(moved) - 1 else min(room, len(lines) + 2)
+        gc_box(canvas, ry, px, tall, ply_w, title, edge)
+        canvas.lines(ry + 1, px + 2, lines, ply_w - 4, tall - 2)
+        ry += tall
+    y += top_h
+    if win:
+        gc_box(canvas, y, 0, win_h, width, win[0], edge)
+        canvas.lines(y + 1, 2, win[1], width - 4, win_h - 2)
+    y += win_h
+    half = width // 2
+    gc_box(canvas, y, 0, low_h, half, "TEAM STATS", edge)
+    canvas.lines(y + 1, 2, parts.stats(half - 4, low_h - 2) or
+                 [Line().add("Not started yet." if parts.pre else "None kept for this game.",
+                             "muted")], half - 4, low_h - 2)
+    title, plays = parts.plays(width - half - 4, low_h - 2)
+    gc_box(canvas, y, half, low_h, width - half, title, edge)
+    canvas.lines(y + 1, half + 2, plays, width - half - 4, low_h - 2)
+
+
+def gc_plain(text):
+    """A box score heading's text without its rules ('── Lakers ──')."""
+    return re.sub(r"[─━═\s]+", " ", text or "").strip()
+
+
+def focus_views(parts):
+    """Focus's five views' names: the fifth the game's timeline in a sport
+    with no win probability (hockey and soccer keep one)."""
+    names = list(FOCUS_VIEWS)
+    if parts.win(60, rows=3) is None:
+        names[4] = "TIMELINE"
+    return names
+
+
+def focus_tab_spans(names, view):
+    """[(x0, x1, number, text)] of Focus's tabs on their row, from column 1."""
+    out, x = [], 1
+    for number, name in enumerate(names, 1):
+        text = f" {number} {name} "
+        out.append((x, x + len(text), number, text))
+        x += len(text) + 1
+    return out
+
+
+def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+             flash, now, bits, view=1, zones=None):
+    """Focus: one thing at a time, big - a slim score strip (logo, title
+    bar, score; the state between), a row of five tabs (1 to 5, Tab), and
+    the one picked filling the screen: 1 the sport's picture as large as it
+    goes with the line score and the game's numbers beside or under it, 2
+    each team's box score side by side, 3 the team stats as long bars, 4
+    every play, 5 the win probability as a tall chart (hockey's and
+    soccer's timeline where there is none)."""
+    y0 = 2
+    half = (width - 24) // 2
+    for side, x0 in (("away", 0), ("home", width - half)):
+        team = event[side]
+        color, ink = gc_team(league, team, event)
+        logo = art(side, 7, 3) if art else []
+        lw = max((len(l.text) for l in logo), default=0)
+        digits = gc_score_digits(event, side, league, 3, bulb_art, flash, now)
+        dw = len(digits[0].text) if digits else 0
+        title = gc_team_line(team, league, half - lw - dw - 8, gc_ink(ink, color), favorites)
+        live = gc_live_line(bits, event, side, league, half - lw - dw - 8)
+        if side == "away":
+            if logo:
+                canvas.lines(y0, x0 + 1, logo, lw)
+            canvas.line(y0 + 1, x0 + 3 + lw, title)
+            if live:
+                canvas.line(y0 + 2, x0 + 3 + lw, live)
+            if digits:
+                canvas.lines(y0, x0 + half - dw - 1, digits, dw)
+        else:
+            if digits:
+                canvas.lines(y0, x0 + 1, digits, dw)
+            canvas.line(y0 + 1, x0 + half - lw - 3 - len(title.text), title)
+            if live:
+                canvas.line(y0 + 2, x0 + half - lw - 3 - len(live.text), live)
+            if logo:
+                canvas.lines(y0, x0 + half - lw - 1, logo, lw)
+    status = gc_status(event, league, now)
+    canvas.put(y0 + 1, half + max(0, (24 - len(status)) // 2), status[:24],
+               "live" if event["state"] == "in" else gc_ink(GC_GOLD, None, True))
+    # the tabs (a score flashes across their row)
+    ty = y0 + 4
+    names = focus_views(parts)
+    view = clamp(view, 1, 5)
+    if not gc_flash_row(canvas, ty, 0, width, event, league, flash, now):
+        tabs = focus_tab_spans(names, view)
+        for x0, x1, number, text in tabs:
+            canvas.put(ty, x0, text, "(tabsel" if number == view else gc_ink("A1A8B1", "1B2028"))
+            if zones is not None:
+                zones.append(("view", ty, x0, x1, number))
+        canvas.put(ty, tabs[-1][1] + 2, "1-5 or Tab switches", "muted")
+    canvas.put(ty + 1, 0, "━" * width, gc_ink("2C333E"))
+    y = ty + 2
+    room = height - y
+    if view == 1 and parts.sport == "basketball" and \
+            parts.picture(width - 4, room - 12, big=True):
+        # the courts as wide as the screen, the line score and the game's
+        # numbers side by side beneath them
+        word, by_period = parts.period()
+        story = parts.story(60, 10)
+        info_h = max(len(by_period) + 1 if by_period else 0,
+                     len(story[1]) + 1 if story else 0)
+        pic = parts.picture(width - 4, room - info_h - 3, big=True) or \
+            parts.picture(width - 4, room - 12, big=True)
+        title, lines = pic
+        pw = max((len(l.text) for l in lines), default=0)
+        canvas.put(y, 2, title, "title")
+        canvas.lines(y + 1, 2 + max(0, (width - 4 - pw) // 2), lines, width - 4,
+                     room - info_h - 2)
+        iy = y + 2 + len(lines)
+        ix = 2 + max(0, (width - 4 - pw) // 2)
+        if by_period:
+            canvas.put(iy, ix, word, "title")
+            canvas.lines(iy + 1, ix, by_period, 40, height - iy - 1)
+            ix += max(len(l.text) for l in by_period) + 6
+        if story:
+            canvas.put(iy, ix, story[0], "title")
+            canvas.lines(iy + 1, ix, story[1], width - ix - 2, height - iy - 1)
+    elif view == 1:
+        side_w = 44
+        pic = parts.picture(width - side_w - 4, room - 2)
+        if pic and parts.sport == "baseball" and parts.summary and not parts.live:
+            swings = baseball_swing_lines(parts.summary, event, league, width - side_w - 4,
+                                          count=6)
+            if swings and len(pic[1]) + len(swings) + 2 <= room - 2:
+                pic = (pic[0], pic[1] + [blank()] + swings)
+        sx = width - side_w + 1
+        if not pic:
+            # nothing to draw (before the start): the game's numbers take the room
+            story = parts.story(width - side_w - 4, room - 2)
+            pic = story
+        if pic:
+            title, lines = pic
+            pw = max((len(l.text) for l in lines), default=0)
+            canvas.put(y, 2, gc_title_text(title), "title")
+            canvas.lines(y + 1, 2 + max(0, (width - side_w - 4 - pw) // 2), lines,
+                         width - side_w - 4, room - 1)
+        word, by_period = parts.period()
+        sy = y
+        if by_period:
+            canvas.put(sy, sx, word, "title")
+            canvas.lines(sy + 1, sx, by_period, side_w - 2)
+            sy += len(by_period) + 2
+        side = [] if parts.pre else [parts.story(side_w - 2, room - (sy - y))]
+        if parts.pre:
+            side = [parts.players(side_w - 2, room - 2)]
+        for title, lines in [part for part in side if part] + parts.extra(side_w - 2):
+            if height - sy < 4:
+                break
+            canvas.put(sy, sx, gc_title_text(title).split("  ")[0], "title")
+            canvas.lines(sy + 1, sx, lines, side_w - 2, height - sy - 1)
+            sy += len(lines) + 2
+    elif view == 2:
+        # every player: each team's box score side by side, the away team's
+        # on the left; the top performers where the game has no box score
+        col = (width - 8) // 2
+        box = render_boxscore(parts.summary, league, col) if parts.summary and \
+            not parts.pre else []
+        heads = [index for index, line in enumerate(box) if line.text.startswith("── ")]
+        if len(heads) >= 2:
+            first, second = box[heads[0]:heads[1]], box[heads[1]:]
+            home = event["home"]
+            names_home = [str(home.get(key) or "") for key in ("name", "short", "location")]
+            head = gc_plain(first[0].text) if first else ""
+            if any(name and name in head for name in names_home):
+                first, second = second, first
+            canvas.lines(y + 1, 3, first, col, room - 1)
+            canvas.lines(y + 1, 5 + col, second, col, room - 1)
+        else:
+            players = parts.players(width - 6, room - 1)
+            lines = players[1] if players else \
+                [Line().add("No box score for this game yet.", "muted")]
+            canvas.lines(y + 1, 3, lines, width - 6, room - 1)
+    elif view == 3:
+        stats = parts.stats(min(width - 6, 120), room - 1) or \
+            [Line().add("No team stats for this game yet.", "muted")]
+        canvas.lines(y + 1, max(3, (width - 120) // 2), stats, min(width - 6, 120), room - 1)
+    elif view == 4:
+        _, plays = parts.plays(width - 6, room - 1)
+        canvas.lines(y + 1, 3, plays or [Line().add("No plays yet.", "muted")], width - 6,
+                     room - 1)
+    elif names[4] != "TIMELINE":
+        win = parts.win(width - 6, rows=max(3, room - 4))
+        if win:
+            canvas.lines(y + 1, 3, win[1], width - 6, room - 1)
+    else:
+        lines = []
+        sm = parts.summary
+        if sm and not parts.pre and parts.sport == "hockey":
+            line = hockey_timeline(sm, event, league, min(width - 6, 140)) or []
+            goals = hockey_goals(sm, event, league, limit=max(3, room - len(line) - 4),
+                                 width=min(width - 6, 120)) or []
+            lines = line + ([blank()] if line and goals else []) + goals
+            keepers = hockey_goalies(sm, event, league) or []
+            if keepers:
+                lines += [blank(), Line().add("GOALIES", "title")] + keepers
+        elif sm and not parts.pre and parts.sport == "soccer":
+            timeline, _, goals, cards = soccer_center_parts(sm, event, league,
+                                                            min(width - 6, 140))
+            lines = list(timeline)
+            for title, part in (("GOALS", goals), ("CARDS", cards)):
+                if part:
+                    lines += [blank(), Line().add(title, "title")] + list(part)
+        if not lines:
+            lines = [Line().add("No win probability or timeline for this game yet.",
+                                "muted")]
+        canvas.lines(y + 1, 3, lines, width - 6, room - 1)
+
+
+def compose_center_style(style, event, summary, league, width, height, now, flash,
+                         favorites, context, art, face, bulb_art, positions, pictures,
+                         hockey, blink, view=1, zones=None):
+    """The Game Center in a style other than the Standard one (8.21.0), as
+    [Line] - `height` rows of `width` columns."""
+    canvas = Canvas(width, height)
+    parts = CenterParts(event, summary, league, face, blink, positions, pictures)
+    gc_header(canvas, width, event, league, context, style, summary, zones)
+    bits = gc_live_bits(event, summary, league, hockey)
+    if style == "broadcast":
+        gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+                     flash, now, bits)
+    elif style == "cards":
+        gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+                 flash, now, bits)
+    else:
+        gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorites,
+                 flash, now, bits, view, zones)
     return canvas.rows()
 
 
@@ -66588,7 +67591,32 @@ INFO_GAME_CENTER = [
        "score (the scouting report before the start), R refreshes, esc, Q or Z "
        "closes; ? and I work here as everywhere. Under the score every part sits on "
        "a card of its own, and the room under the home team's logo holds what "
-       "matters most in the sport."),
+       "matters most in the sport (the Standard style; Y picks another)."),
+    ("the styles", "four ways to lay the Game Center out (8.21.0), picked with Y (or a "
+                   "click on the style's name at the top, or in Settings, Game day) and "
+                   "kept for every sport and league; each is tried behind the picker as "
+                   "the cursor moves to it, enter keeps it and esc puts the one before "
+                   "back. STANDARD: the score band, the sport's picture and the cards "
+                   "below. BROADCAST: TV graphics - a scorebug strip across the top in "
+                   "the teams' colours (logo and title bar outside, the score in bulbs "
+                   "on a dark slab, the clock between on black), the last play on a "
+                   "gold lower third, the sport's picture as the main shot with the "
+                   "line score and the game's numbers on gold-plated panels beside it, "
+                   "and the players, team stats, win probability and plays along the "
+                   "foot. SQUARE CARDS: every part on a square card with its title in "
+                   "the border, in the same place in every sport - the score card with "
+                   "the win bar, the picture, the line score and the game's numbers, "
+                   "the players, win probability, team stats and plays. FOCUS: a slim "
+                   "score strip and one view at a time, as big as the window lets it - "
+                   "1 the picture (basketball's courts as wide as the screen), 2 both "
+                   "box scores side by side, 3 the team stats as long bars, 4 every "
+                   "play, 5 win probability as a tall chart (hockey's and soccer's "
+                   "timeline, goals and cards where there is none); 1 to 5, Tab or a "
+                   "click on a tab picks one. Every style keeps the title bars, the "
+                   "logos, the bulbs, a score's flash and the live scorebugs. "
+                   "Broadcast and Square cards need a window of 120x34, Focus 100x28: "
+                   "smaller, the Standard one is drawn and the style's name says so. "
+                   "Before the start each shows the matchup and the season leaders."),
     ("the title bars", "each team's name on its colours over its logo and score, "
                        "then (8.20.0) its season record and its record in conference "
                        "games where its league keeps one, its rank in the poll before "
@@ -77126,6 +78154,18 @@ SETTING_GROUPS = [
                  "brings it. Moving among the cards (j / k, h / l, the wheel, a click) "
                  "holds the page for 30 seconds after the last. off: the cards stay "
                  "put, and the picked one stays in view as you move."},
+        {"key": "center_style", "label": "Game Center style", "kind": "choice",
+         "choices": lambda: [(key, name) for key, name, _ in CENTER_STYLES],
+         "help": "How the Game Center (Z) lays out a game, in every sport and league: "
+                 "Standard (the score band, the sport's picture and cards under it), "
+                 "Broadcast (TV graphics: a scorebug strip in the teams' colours, the "
+                 "picture as the main shot, panels on gold plates), Square cards (every "
+                 "part on a titled card, in the same place in every sport) or Focus (a "
+                 "slim score strip and one view at a time - the picture, the box "
+                 "scores, the team stats, the plays, win probability - picked with 1 "
+                 "to 5 or Tab). Broadcast and Square cards need a 120x34 window, Focus "
+                 "100x28; smaller, the Standard one is drawn. Y in the Game Center "
+                 "picks one too."},
         {"key": "live_wire", "label": "Live wire", "kind": "bool",
          "help": "While the league you are looking at has games on, a crawl runs "
                  "right to left with what just happened - in the Clubhouse layout a "
@@ -82057,6 +83097,10 @@ class App:
                     self.draw_banner(height - 1, 0, across=True)
                 else:
                     self.draw_banner(height - 1, width - 1)
+            if self.popup and not (self.show_help or self.show_info):
+                self.hotspots, self.wheel_zones = [], []    # 8.21.0: the style picker
+                self._overlay = True
+                self.draw_popup(height, width)
             if self.show_help or self.show_info:
                 self.hotspots, self.wheel_zones = [], []    # clicks go to the pop-up
                 self._overlay = True
@@ -82079,6 +83123,10 @@ class App:
             self.draw_footer(width - 1, height)
             if self.next_banner():
                 self.draw_banner(self.banner_row(height, ticker, wire), width - 1)
+            if self.popup and not (self.show_help or self.show_info):
+                self.hotspots, self.wheel_zones = [], []    # 8.21.0: the style picker
+                self._overlay = True
+                self.draw_popup(height, width)
             if self.show_help or self.show_info:
                 self.hotspots, self.wheel_zones = [], []    # clicks go to the pop-up
                 self._overlay = True
@@ -87842,6 +88890,7 @@ class App:
             for y, line in enumerate(rows[:height]):
                 self.put_spans(y, 0, line)
             return
+        center["size"] = (width, height)                   # 8.21.0: the picker's note
         event, summary = self.center_data()
         if league == "chky" and summary:
             event = chky_with_summary(event, summary)      # 8.0.0
@@ -87881,6 +88930,7 @@ class App:
             if glow and glow["start"] is not None and \
                     time.monotonic() - glow["start"] >= glow["length"] + 1:
                 glows.pop(side)
+        zones = []
         rows = compose_center(event, summary, league, width, height, now, flash,
                               self.favorites, context,
                               art=lambda side, cols, rows_, ev=event:
@@ -87894,9 +88944,20 @@ class App:
                               bulb_art=self.center_bulbs,
                               positions=self.center_positions(league, event),
                               pictures=self.graphics.enabled,
-                              hockey=self.hockey_live(event), blink=self.blinks)
+                              hockey=self.hockey_live(event), blink=self.blinks,
+                              style=self.center_style(), view=center.get("view", 1),
+                              zones=zones)
         for y, line in enumerate(rows[:height]):
             self.put_spans(y, 0, line)
+        # 8.21.0: the style's name opens the picker, Focus's tabs pick a view
+        for kind, y, x0, x1, value in zones:
+            if kind == "style":
+                self.hot(y, x0, x1, self.open_center_style_picker)
+            elif kind == "view":
+                self.hot(y, x0, x1, lambda n=value: self.set_center_view(n))
+            elif kind == "error" and center.get("error") != value:
+                center["error"] = value
+                self.status_message = f"⚠ Game Center style: {value} (Standard shown)"
         if flash or (event["state"] == "pre" and countdown_text(event)[1].startswith("MIN")):
             # the banner's next flash (it turns three times a second, the
             # bulbs four) or the countdown's next second: a frame then (7.5.0:
@@ -87934,6 +88995,15 @@ class App:
             self.close_center()
             self.open_game(league, event, "Scouting" if event["state"] == "pre"
                            else "Boxscore")
+        elif key == ord("y") and not self.center.get("wiki"):
+            self.open_center_style_picker()          # 8.21.0
+        elif ord("1") <= key <= ord("5") and not self.center.get("wiki") and \
+                self.center_style() == "focus":
+            self.set_center_view(key - ord("0"))
+        elif key in (9, curses.KEY_BTAB) and not self.center.get("wiki") and \
+                self.center_style() == "focus":
+            step = 1 if key == 9 else -1
+            self.set_center_view((self.center.get("view", 1) - 1 + step) % 5 + 1)
         elif key == ord("r"):
             center = self.center
             if center.get("wiki"):
@@ -87947,6 +89017,59 @@ class App:
         elif key == ord("x") and self.player:
             self.stop_clip()
         return True
+
+    def center_style(self):
+        """The Game Center style drawn (8.21.0): the one the picker's cursor is
+        on while it is open, else center_style's."""
+        trying = getattr(self, "center_style_try", None)
+        return center_style_key(trying or self.config.get("center_style"))
+
+    def open_center_style_picker(self):
+        """8.21.0: the Game Center styles in a pop-up (Y in the Game Center, or
+        a click on the style's name): each is tried behind the pop-up as the
+        cursor moves to it; enter keeps it, for every sport and league
+        (center_style), esc puts the one before back."""
+        if not self.center or self.center.get("wiki"):
+            return False
+        items = [{"label": "Every sport and league", "action": None}]
+        for key, name, about in CENTER_STYLES:
+            items.append({"label": name, "detail": about, "action": key})
+        current = center_style_key(self.config.get("center_style"))
+        cursor = next((i for i, item in enumerate(items) if item["action"] == current), 1)
+        self.center_style_try = None
+        self.popup = Popup("Game Center style", items, self.pick_center_style, cursor,
+                           "enter keeps it · esc puts it back",
+                           preview=self.try_center_style)
+        return False
+
+    def try_center_style(self, key):
+        """The style under the picker's cursor drawn behind it (None: the one
+        kept)."""
+        self.center_style_try = center_style_key(key) if key else None
+        self.dirty = True
+
+    def pick_center_style(self, key):
+        key = center_style_key(key)
+        self.center_style_try = None
+        self.config["center_style"] = key
+        try:
+            save_config(self.config, self.args.config)
+        except OSError:
+            pass
+        least = CENTER_STYLE_MIN.get(key)
+        width, height = (self.center or {}).get("size") or (0, 0)
+        note = ""
+        if least and width and not center_style_fits(key, width, height):
+            note = f" It needs {least[0]}x{least[1]}: the Standard one until the window grows."
+        self.status_message = f"Game Center style: {CENTER_STYLE_NAMES[key]}, in every " \
+                              f"sport and league.{note}"
+
+    def set_center_view(self, number):
+        """Focus's view, 1 to 5 (8.21.0)."""
+        if self.center:
+            self.center["view"] = clamp(int(number), 1, 5)
+            self.dirty = True
+        return False
 
     def overview_teams(self):
         """The favourites the Overview lists, and those it leaves out (7.3.0):
@@ -90508,8 +91631,10 @@ class App:
                     ("esc", "close"), ("i", "info"), ("?", "help")]
         if self.center:
             opens = "scouting" if self.center["event"]["state"] == "pre" else "box score"
-            return [("j/k", "next / previous game"), ("enter", opens),
-                    ("r", "refresh"), ("esc", "close"), ("i", "info"), ("?", "help")]
+            views = [("1-5", "view")] if self.center_style() == "focus" else []
+            return [("j/k", "next / previous game"), ("enter", opens)] + views + \
+                [("y", "style"), ("r", "refresh"), ("esc", "close"), ("i", "info"),
+                 ("?", "help")]
         tail = [("i", "info"), ("?", "help")]
         if is_solo(league) and tab not in ("Overview", "Settings"):
             return self.solo_hints() + tail
@@ -91341,6 +92466,12 @@ class App:
                 self._help_fits = self._info_fits = False
                 return True
             return self.handle_article_key(key)
+        if self.center and self.popup:
+            # 8.21.0: the Game Center's style picker, over it
+            if key == curses.KEY_RESIZE:
+                self.apply_background()
+                return True
+            return self.handle_popup_key(key)
         if self.center:
             return self.handle_center_key(key)
         if self.kim:
