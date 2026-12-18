@@ -130,7 +130,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Twenty-two leagues and sports:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, men's college hockey, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, Major League Soccer, the NWSL, the Premier League, F1, NASCAR (the Cup, O'Reilly Auto Parts and Truck Series), PGA Tour golf, ATP and WTA tennis, and the Winter and Summer Olympics (section 3).
 - **Your teams first.** The Overview opens on a card for each favorite with a game within three weeks: the game it is playing now or its next one, and its latest result; when more of them have one than fit across, the cards take turns. Under them, every league's games today: live now, coming up, final.
 - **Every game.** Live scores and clocks, line scores, box scores with a card for any player, team stats as two-colour bars, leaders, win probability, and a Plays screen: drives and scoring plays in football, goals and every shot on the rink in hockey, pitch by pitch with the strike zone in baseball, a to-scale shot chart in basketball. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
-- **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows and a leader's new numbers blink. On an Olympic event, the podium.
+- **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows and a leader's new numbers blink. Four styles to pick from (Y) for every sport and league: Standard, Broadcast, Square cards and Focus. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a sortable Stats tab of every team's numbers and each team's players, standings, the playoff bracket (or the playoff picture) with championship odds, and filters by conference, division and the Top 25.
 - **Every team:** a team page, the season game by game beside a dashboard of it, and its roster with a card for every player.
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.20.0
+sportst --version               # sportst 8.21.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.20.0
+py sportst --version            # sportst 8.21.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.19.0 to 8.20.0)
+### Upgrading from an earlier version (for example 8.20.0 to 8.21.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.20.0
+sportst --version               # sportst 8.21.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.20.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.21.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -620,6 +620,17 @@ Z puts the picked game full screen from any tab and keeps it live (every ten sec
 Hockey's **TEAM STATS** run to fifteen rows, each a two-colour bar between the sides' numbers: shots on goal, shooting %, save %, the power play (goals of chances), power-play %, penalty kill %, short-handed goals, faceoffs won, faceoff %, hits, blocked shots, takeaways, giveaways, penalties and penalty minutes, all from the box score each league already gives (ESPN's for the NHL, HockeyTech's for the AHL, NCAA.com's for college hockey). A stat a league does not keep is left out, and where the card is short the last ones go first.
 
 Every sport adds WIN PROBABILITY (ESPN's model: the game's swing as a line, each team's chance now before its abbreviation at its end, 38% NYG at the top and 62% IND at the bottom), TEAM STATS and LAST PLAYS (football's DRIVE, soccer's COMMENTARY). ESPN keeps no win probability for soccer or college hockey, so there it is sportst's own model (soccer's, in Kitty and Ghostty, the three chances stacked as on Game Stats), minute by minute, its title saying so with the chance of a draw (a tie): MLS's starts from the betting line (each side's goals to come as the three-way moneyline and the total price them) and moves with the score, the minutes left with the added time, and red cards; college hockey's starts from the two records (a home edge off neutral ice) and moves with the score and the clock, with five minutes of three on three before a regular-season tie and sudden death in the postseason. A score flashes a banner in the scoring team's colours (TOUCHDOWN, FIELD GOAL, EXTRA POINT, GOAL, RUN SCORES) and its bulbs white; the end flashes FINAL and the loser's bulbs burn low. Before the start it counts down over THE MATCHUP (the line, ESPN's predictor, the weather, the probable pitchers, form, venue, TV) and SEASON LEADERS.
+
+**Four styles (Y).** The Game Center comes in four layouts, and the one picked is the one every sport and league uses. Y opens the picker, and each style is drawn behind it as the cursor moves to it: enter keeps it, esc puts the one before back. So does a click on the style's name at the top (◧ STANDARD), and Settings → Game day → Game Center style.
+
+| Style | The layout |
+| --- | --- |
+| **Standard** | the score band with the logos and bulbs, the sport's picture, and the cards under it (all of the above) |
+| **Broadcast** | TV graphics: a scorebug strip across the top in the teams' colours (each logo and title bar outside, the score in bulbs on a dark slab, the clock between on black with a gold rim), the last play on a gold lower third, the sport's picture as the main shot with the line score and the game's numbers on gold-plated panels beside it, and the players, team stats, win probability and plays along the foot |
+| **Square cards** | every part on a square card with its title in the border, in the same place in every sport: the score card (title bars, logos, bulbs, the state and a win-probability bar), then the picture, the line score and the game's numbers, the players, win probability, team stats and plays |
+| **Focus** | a slim score strip and one view at a time, as big as the window lets it: 1 the sport's picture (basketball's courts as wide as the screen) with the line score and the game's numbers, 2 both box scores side by side, 3 the team stats as long bars, 4 every play, 5 win probability as a tall chart (hockey's and soccer's timeline, goals and cards, where there is none); 1 to 5, Tab or a click on a tab picks the view |
+
+Every style keeps the title bars, the logos and bulbs, a score's flash and the live scorebugs (basketball's fouls and bonus, hockey's power play and empty net, football's ball and timeouts), and before the start shows the matchup and the season leaders. Broadcast and Square cards need a window of 120x34 and Focus 100x28: in a smaller one the Standard style is drawn, and the style's name says why.
 
 **The glow and the blink.** When a team scores, its logo's outline (in text, its badge's) pulses for three seconds in its two colours in turn: when LSU scores, purple, then gold. Highlighting a final on the Scoreboard lights the winner's logo the same way for five seconds. While a game is on, a football LEADER's or basketball TOP PERFORMER's new numbers blink yellow five times, with a yellow outline blinking round his photo. Both work in CRT mode.
 
@@ -1367,6 +1378,8 @@ In the highlights card:
 | enter | its box score (its scouting report before the start); in the Event Center, every round's results |
 | `R` | refresh now |
 | `X` | stop a clip that is playing |
+| `Y` | the Game Center style, for every sport and league: Standard, Broadcast, Square cards or Focus, each drawn behind the picker as the cursor moves to it (enter keeps it, esc puts the one before back) |
+| `1` to `5`, tab, shift-tab | Focus: the view - the game, the players, team stats, plays, win probability (the timeline where there is none) |
 | `?` `I` | the key list, the Info pop-up (over the Game Center) |
 | esc, `Q`, `Z` | close |
 
@@ -1602,6 +1615,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `score_alerts` | `true` | your teams' starts, scores and finals on the bottom line |
 | `score_bell` | `false` | ring the terminal bell with each score alert |
 | `card_cycle_seconds` | `8` | how often your teams' cards on the Overview turn to the next page when they do not all fit: 5, 8, 12, 20 or 30, or 0 for never |
+| `center_style` | `standard` | the Game Center's style in every sport and league: standard, broadcast, cards or focus; Y sets it in the app |
 | `score_flash` | `true` | flash a banner in the team's colours over the BottomLine for three seconds when one of your teams scores (basketball: a three) |
 | `mouse` | `true` | clicks and the wheel; false leaves the mouse to the terminal |
 
