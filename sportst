@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.21.0"
+VERSION = "8.21.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -3636,6 +3636,9 @@ ERROR_TTL = 120
 # Unavailable, Gateway Timeout): the fetcher asks once more, quietly, as it does
 # after a dropped connection, before a warning goes on the bottom line
 RETRY_STATUS = (502, 503, 504)
+# the requests whose failure puts nothing on the bottom line: something else
+# stands in for them (no line posted, ESPN's own schedule, a YouTube search)
+QUIET_KEYS = ("odds", "mlbsched", "mlbpbp", "golfwiki", "golfmap", "pred", "ytfeed")
 
 
 class Loader:
@@ -3757,9 +3760,11 @@ class Fetcher:
                 # A game with no posted line is normal, not worth a footer
                 # warning. Everything else is remembered per request and
                 # forgotten the moment that same request next succeeds.
+                # 8.21.1: YouTube's channel feed ("ytfeed") fails now and then
+                # (a 503 for minutes, a 404 for hours) and each play's clip is
+                # then a YouTube search, so it is quiet too (QUIET_KEYS).
                 quiet = background or (isinstance(key, tuple) and key
-                                       and key[0] in ("odds", "mlbsched", "mlbpbp",
-                                                      "golfwiki", "golfmap", "pred"))
+                                       and key[0] in QUIET_KEYS)
                 # 8.0.0: no poll published (college baseball and softball
                 # between seasons) is ESPN's 404, not a fault
                 if isinstance(key, tuple) and key and key[0] in ("rankings", "cfprank") and \
@@ -30210,8 +30215,10 @@ def group_names(path, league=""):
 
 
 # the c list's Top 25 in college sports: the ranked teams, picked like a
-# conference (the AP poll in football and basketball, the D1Baseball Top 25 in
-# baseball)
+# conference (ESPN's ranks: the AP poll in basketball, and in football the
+# Playoff committee's rankings from November, the AP's before; the
+# D1Baseball Top 25 in baseball). 8.21.1: the list said the AP poll in
+# football too, but the ranks beside the teams are the committee's then
 TOP25_GROUP = "Top 25"
 
 
@@ -32890,6 +32897,39 @@ def _an_bet_info(outcome):
     return (tickets or 0.0, money or 0.0)
 
 
+def scoreboard_week(data):
+    """(season year, week, season type) of a football week's scoreboard
+    (8.21.1), each None where it does not say. The week and its season type
+    come from one place, so they agree: the games' own (the most of them),
+    else the scoreboard's week and season, else its league's season type.
+    At the end of the regular season ESPN's current scoreboard already holds
+    the bowls, the postseason's week 1, while its league's season type still
+    says the regular season until the postseason begins; a week from one and
+    a type from the other asked Action Network for the regular season's
+    week 1 (on 2026-12-13, minutes before the postseason began)."""
+    def whole(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    if not isinstance(data, dict):
+        return None, None, None
+    year = whole(dig(data, "leagues", 0, "season", "year")) or \
+        whole(dig(data, "season", "year"))
+    week = whole(dig(data, "week", "number"))
+    seasontype = whole(dig(data, "season", "type"))
+    if seasontype is None:
+        seasontype = whole(dig(data, "leagues", 0, "season", "type", "type"))
+    counts = {}
+    for event in data.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        pair = (whole(dig(event, "season", "type")), whole(dig(event, "week", "number")))
+        if None not in pair:
+            counts[pair] = counts.get(pair, 0) + 1
+    if counts:
+        seasontype, week = max(counts, key=lambda pair: (counts[pair], pair))
+    return year, week, seasontype
+
+
 def an_board(league, timeout=15, day=None, week=None, season=None, seasontype=None):
     """Every game's lines at every book for one day (or football week)."""
     params = {"bookIds": an_book_ids()}
@@ -33843,6 +33883,15 @@ def espn_predictor(league, event_id, timeout=15):
         if exc.code in (400, 404):
             return {}
         raise
+
+
+def predictable(event):
+    """A game ESPN's predictor can have (8.21.1): both teams known. ESPN
+    answers HTTP 400 for a game with a team still to come (the College
+    Football Playoff's later rounds until the round before is played), as it
+    does for one it does not predict, so such a game is not asked about."""
+    return isinstance(event, dict) and real_team(event.get("away") or {}) and \
+        real_team(event.get("home") or {})
 
 
 def predictor_read(data):
@@ -36493,7 +36542,7 @@ def cli_read(config, args, width, timeout):
                     prepare_summary(summary, league)
                 except Exception:  # noqa: BLE001 - the projection works without it
                     summary = None
-                if sources and league in PREDICTOR_LEAGUES:
+                if sources and league in PREDICTOR_LEAGUES and predictable(event):
                     try:
                         predictor = espn_predictor(league, event["id"], timeout)
                     except Exception:  # noqa: BLE001 - the read works without it
@@ -36554,12 +36603,12 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
     sources = config.get("betting_sources", True)
     board = markets = None
     if sources and league in AN_LEAGUES:
-        week = dig(data, "week", "number")
+        season, week, stype = scoreboard_week(data)       # 8.21.1
         try:
             if LEAGUES[league]["week_based"] and not args.date:
                 board = an_board(league, timeout, week=args.week or week,
-                                 season=args.season or dig(data, "season", "year"),
-                                 seasontype=args.seasontype or dig(data, "season", "type"))
+                                 season=args.season or season,
+                                 seasontype=args.seasontype or stype)
             else:
                 board = an_board(league, timeout, day=args.date or Date.today())
         except Exception as exc:  # noqa: BLE001 - ESPN's line still works
@@ -36590,7 +36639,7 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
                 summary = fetch_first(api.summary(league, event["id"]), timeout)
             except Exception:  # noqa: BLE001 - the projection works without it
                 summary = None
-            if sources and league in PREDICTOR_LEAGUES:
+            if sources and league in PREDICTOR_LEAGUES and predictable(event):
                 try:
                     predictor = espn_predictor(league, event["id"], timeout)   # 8.16.0
                 except Exception:  # noqa: BLE001 - the read works without it
@@ -37282,13 +37331,12 @@ def kim_gather_sync(league, config, timeout, days=KIM_DAYS):
     label = ""
     if meta["week_based"]:
         data = fetch_first(api.scoreboard(league, groups=groups), timeout)
-        week = dig(data, "week", "number")
+        season, week, stype = scoreboard_week(data)       # 8.21.1
         label = f"Week {week}" if week else "this week"
         board = None
         if sources and league in AN_LEAGUES:
             try:
-                board = an_board(league, timeout, week=week, season=dig(data, "season", "year"),
-                                 seasontype=dig(data, "season", "type"))
+                board = an_board(league, timeout, week=week, season=season, seasontype=stype)
             except Exception:  # noqa: BLE001 - ESPN's own line still works
                 board = None
         slates.append((data, board))
@@ -37353,7 +37401,7 @@ def kim_gather_sync(league, config, timeout, days=KIM_DAYS):
             return None
 
     def predictor_of(event):
-        if not sources or league not in PREDICTOR_LEAGUES:
+        if not sources or league not in PREDICTOR_LEAGUES or not predictable(event):
             return None
         try:
             return espn_predictor(league, event["id"], timeout)     # 8.16.0
@@ -42639,7 +42687,10 @@ def info_clips(league):
         ("↗", "a clip on a web page (the NHL's video player, YouTube): enter opens it "
               "in your browser"),
         ("no mark", "no clip was found for that play: enter searches YouTube for it in "
-                    "your browser instead"),
+                    "your browser instead" + (
+                        " (so too while the channel's feed does not answer, as now and "
+                        "then it does not: it is asked again a minute later)"
+                        if league in YOUTUBE_CHANNELS else "")),
         ("▶", "the play whose clip is playing now; enter on it again, or X, stops it"),
         ("n / N", "jump to the next / previous play that has a clip"),
         ("Y", "pick the whole game's highlights, in their own little section at the "
@@ -46409,6 +46460,11 @@ class Popup:
 YOUTUBE_CHANNELS = {"nfl": "UCDVYQ4Zhbm3S2dlz7P1GBDg",      # NFL
                     "ahl": "UC_P52bNiMWChkNU-wWhYzFQ"}      # American Hockey League
 YOUTUBE_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
+# 8.21.1: a feed that failed with nothing kept is asked again after a minute,
+# not the five a feed is kept for (the fetcher's retry); its failure is quiet
+# (QUIET_KEYS), each play's clip a YouTube search meanwhile
+YOUTUBE_FEED_TTL = 300
+YOUTUBE_FEED_RETRY = 60
 NHL_ABBR = {"LA": "LAK", "NJ": "NJD", "SJ": "SJS", "TB": "TBL", "UTAH": "UTA",
             "UTA": "UTA", "WAS": "WSH"}
 
@@ -78589,7 +78645,9 @@ DATA_SOURCES = [
      "a track (8.4.0)",
      {"nascar"}),
     ("www.youtube.com", "YouTube channel feeds",
-     "the NFL's and the AHL's latest plays and game highlights (public feeds, no key)",
+     "the NFL's and the AHL's latest plays and game highlights (public feeds, no key); "
+     "a feed that fails, as they do now and then, is asked again a minute later, each "
+     "play's clip a YouTube search meanwhile, with nothing on the bottom line (8.21.1)",
      {"nfl", "ahl"}),
     ("en.wikipedia.org", "Wikipedia",
      "Olympic sports ESPN does not cover: events, results, medallists; the careers "
@@ -79877,12 +79935,16 @@ class App:
     def scoreboard_key(self):
         if is_olympic(self.league):
             return ("sb", self.league)
+        group = self.cfb_group if self.league == "cfb" else ""
         if self.week_mode and LEAGUES[self.league]["week_based"]:
-            week = self.week if self.week_pinned else "current"
-            return ("sb", self.league, "w", week, self.seasontype, self.season_year,
-                    self.cfb_group if self.league == "cfb" else "")
-        return ("sb", self.league, "d", self.day.isoformat(),
-                self.cfb_group if self.league == "cfb" else "")
+            if not self.week_pinned:
+                # 8.21.1: the current week's answer sets the week, the season
+                # type and the year (sync_season), so they are not in its key:
+                # in it, they asked the same address again under the new key
+                return ("sb", self.league, "w", "current", group)
+            return ("sb", self.league, "w", self.week, self.seasontype, self.season_year,
+                    group)
+        return ("sb", self.league, "d", self.day.isoformat(), group)
 
     def scoreboard_url(self):
         groups = self.cfb_group if self.league == "cfb" else LEAGUES[self.league].get("groups")
@@ -79910,16 +79972,14 @@ class App:
         return result
 
     def sync_season(self, data):
-        year = dig(data, "leagues", 0, "season", "year") or dig(data, "season", "year")
-        if isinstance(year, int):
+        # 8.21.1: the week and its season type from one place (scoreboard_week)
+        year, week, seasontype = scoreboard_week(data)
+        if year is not None:
             self.season_year = year
-        week = dig(data, "week", "number")
-        seasontype = (dig(data, "leagues", 0, "season", "type", "type")
-                      or dig(data, "season", "type"))
         if not self.week_pinned:
-            if isinstance(week, int):
+            if week is not None:
                 self.week = week
-            if isinstance(seasontype, int):
+            if seasontype is not None:
                 self.seasontype = seasontype
 
     def load_summary(self, event_id):
@@ -80037,6 +80097,11 @@ class App:
         if self.league not in AN_LEAGUES or not self.config.get("betting_sources", True):
             return None
         if self.week_mode and LEAGUES[self.league]["week_based"]:
+            if not self.week:
+                # 8.21.1: the current week is known once its scoreboard is in
+                # (sync_season); asked before that, Action Network got no week
+                # and its answer was thrown away
+                return None
             key = ("an", self.league, "w", self.week, self.seasontype, self.season_year)
             loader = Loader("api.actionnetwork.com", an_board, self.league, week=self.week,
                             season=self.season_year, seasontype=self.seasontype)
@@ -80081,7 +80146,7 @@ class App:
     def load_predictor(self, league, event, background=False):
         """ESPN's predictor for one game still to start (8.16.0), where the
         league has one (PREDICTOR_LEAGUES); None elsewhere."""
-        if league not in PREDICTOR_LEAGUES or not event.get("id"):
+        if league not in PREDICTOR_LEAGUES or not event.get("id") or not predictable(event):
             return None
         start = parse_iso(event.get("date"))
         soon = start is not None and start.timestamp() - time.time() < READ_SOON_HOURS * 3600
@@ -84492,6 +84557,7 @@ class App:
                     "(the D1Baseball Top 25)" if self.league == "cbase" else
                     "(as ranked on the day's games)" if self.league == "csoft" else
                     "(the USCHO poll)" if self.league == "chky" else
+                    "(CFP, else AP)" if self.league == "cfb" else      # 8.21.1
                     "(the AP poll)"), "action": TOP25_GROUP})
             for outer in flat:
                 items.append({"label": short_group(outer), "detail": outer, "action": outer})
@@ -84990,7 +85056,7 @@ class App:
                 channel = YOUTUBE_CHANNELS[league]
                 result = self.fetcher.get(("ytfeed", channel),
                                           Loader("www.youtube.com", youtube_feed, channel),
-                                          ttl=300)
+                                          ttl=YOUTUBE_FEED_TTL, retry=YOUTUBE_FEED_RETRY)
                 loading = result.loading and not result.data
                 entries = result.data or []
                 plays = entries
@@ -85057,7 +85123,8 @@ class App:
         if league in YOUTUBE_CHANNELS and youtube:
             channel = YOUTUBE_CHANNELS[league]
             result = self.fetcher.get(("ytfeed", channel),
-                                      Loader("www.youtube.com", youtube_feed, channel), ttl=300)
+                                      Loader("www.youtube.com", youtube_feed, channel),
+                                      ttl=YOUTUBE_FEED_TTL, retry=YOUTUBE_FEED_RETRY)
             entry = youtube_game_clip(result.data or [], event)
             if entry:
                 found.append(dict(entry, kind="youtube", page=entry["url"]))
@@ -92087,8 +92154,7 @@ class App:
             if board_data.data is None:
                 return [], "this week", (1 if board_data.loading else 0)
             data = board_data.data
-            week = dig(data, "week", "number")
-            season, stype = dig(data, "season", "year"), dig(data, "season", "type")
+            season, week, stype = scoreboard_week(data)       # 8.21.1
             board = None
             if sources:
                 board = self.fetcher.get(("an", league, "w", week, stype, season),
