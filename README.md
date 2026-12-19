@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.21.1
+sportst --version               # sportst 8.22.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.21.1
+py sportst --version            # sportst 8.22.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.21.0 to 8.21.1)
+### Upgrading from an earlier version (for example 8.21.1 to 8.22.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.21.1
+sportst --version               # sportst 8.22.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.21.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.22.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -763,7 +763,7 @@ In every style sportst's numbers (its winner, its bet, the edge rating, the stak
 
 The choice is saved. A book's number far from every other book's (another market filed under the game) is left out, so it cannot skew the average or pose as an edge; an exchange's is held within 2 points of the books' (8% of a big spread), as its thin markets at other numbers are not the game's line; and Action Network's consensus is left out where its two prices could not both be one book's (books that disagree which side gives the points, averaged).
 
-**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, the Kalshi and Polymarket exchanges (their prices as a bet there would cost), Kalshi's own price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, an edge over the warning and what the news check found, its poor record in the league); then the bets with no edge, and why sportst made its bet (a stale line, a move still to come, at the open, after news) with the reads and signals for and against. SPORTST'S READ: the projected margin, win chances and score, the fair line and each read with its weight and what it says, the adjustments, sportst's own line (where it expects the market to close) and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime and, in the NHL, of winning by two or more); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in every style that shows them (the Ledger's and the Face-off's match-up card, the Report's THE GAME) as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours, the same in every terminal; then the chance to cover, and to go over at the posted total and five points either side (football: three).
+**The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, the Kalshi and Polymarket exchanges (their prices as a bet there would cost), Kalshi's own price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, an edge over the warning and what the news check found, its poor record in the league); then the bets with no edge, and why sportst made its bet (a stale line, a move still to come, an early read, at the open, after news) with the reads and signals for and against. SPORTST'S READ: the projected margin, win chances and score, the fair line and each read with its weight and what it says, the adjustments, sportst's own line (where it expects the market to close) and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime and, in the NHL, of winning by two or more); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in every style that shows them (the Ledger's and the Face-off's match-up card, the Report's THE GAME) as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours, the same in every terminal; then the chance to cover, and to go over at the posted total and five points either side (football: three).
 
 **College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
 
@@ -834,13 +834,14 @@ Before an edge over the warning is flagged, sportst looks for why it is there (S
 | rest, wind, news | the moves still to come make the edge on their own: the bet stands at that edge, two stars at most |
 | off the market | a price further off than either explains: more than twice the warning off the fair line, or better than the market's even at the open. A market the book has stopped minding (a bowl game weeks away), or a mistake it will not honour: no bet |
 | moved, no news | nothing found, and the market's chance of the bet has fallen 3 points or more since the open: no bet |
+| early read | college basketball only, men's and women's: nothing above, on a spread or total read 12 hours or more before the start, the market not moved against it since the open. Here the reads are ahead of the market, not behind it: rebuilt over this season at the opening line, edges like these beat the closing line by about 7% a bet. The bet stands with its edge held to the warning (6%), two stars at most. Nearer the start an edge that big stays flagged, and moneylines always do |
 | no news found | no bet |
 
-The injury report is asked for again every 10 minutes (5 near a start), and news makes sportst read the game again. Each pick keeps why it was made: at the open (a read 12 hours or more before the start of a line that had not moved), after news, a stale line, rest or the wind.
+The injury report is asked for again every 10 minutes (5 near a start), and news makes sportst read the game again. Each pick keeps why it was made: at the open (a read 12 hours or more before the start of a line that had not moved), an early read, after news, a stale line, rest or the wind.
 
 ### Against the closing line
 
-The surest sign over many bets that an edge is real is beating the closing line: getting a better price than the market's last one before the start. Each graded pick is measured against the fair closing line (Action Network's closing consensus with the vig out, else the last fair line sportst saw in the three hours before the start, else the line ESPN left on the game): VS CLOSE in the results is what the bet was worth there, per $1. The i pop-up's track record (and the end of `sportst --bets`) gives the league's picks won-lost and their return, how far they beat or lost to the close on average with its standard error and how many beat it, the first bet sportst named on each game against the close, the picks against the close by why each was made, the winners called, and the log loss of its winners against the close's. The line history keeps each graded game's result for a year, past the days of lines it keeps.
+The surest sign over many bets that an edge is real is beating the closing line: getting a better price than the market's last one before the start. Each graded pick is measured against the fair closing line (Action Network's closing consensus with the vig out, else the last fair line sportst saw in the three hours before the start, else the line ESPN left on the game): VS CLOSE in the results is what the bet was worth there, per $1. The i pop-up's track record (and the end of `sportst --bets`) gives the league's picks won-lost and their return, how far they beat or lost to the close on average with its standard error and how many beat it, the first bet sportst named on each game against the close, the picks against the close by why each was made, the winners called, and the log loss of its winners against the close's. The line history keeps each graded game's result for a year, past the days of lines it keeps, and each read notes the version of sportst that made it.
 
 ### Ask Kim ($)
 
@@ -1588,7 +1589,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `betting_book` | `avg` | avg (top-3 average), best, or one book: FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada; B sets it in the app |
 | `betting_top_books` | FanDuel, DraftKings, BetMGM | the three books averaged |
 | `betting_min_edge` | `3.0` | the edge (%) a bet needs to be a value pick (one star of five); two a third of the way to `betting_edge_warn`, three two thirds, then up to two more for a record of beating the closing line |
-| `betting_edge_warn` | `6.0` | an edge (%) over this is flagged (news?) and never rated: almost always news the market has and sportst lacks (a +300 or longer price is never rated or flagged); 2 to 25 |
+| `betting_edge_warn` | `6.0` | an edge (%) over this is flagged (news?) and never rated, unless the news check explains it (a stale line, a move still to come, an early read in college basketball: two stars at most): almost always news the market has and sportst lacks (a +300 or longer price is never rated or flagged); 2 to 25 |
 | `betting_exchanges` | `true` | false leaves the Kalshi and Polymarket exchanges out of best price; they still count in the fair line |
 | `betting_news` | `true` | an edge over `betting_edge_warn` is checked against the news (the injury report, starters and goalies, headlines, the line's move since the open) before it is flagged, and news after sportst's first read of a game moves its line (section 9); false flags every such edge |
 | `betting_weather` | `true` | the weather at an outdoor NFL, college football or MLB game's start within three days, from the park's own report or Open-Meteo's forecast, for the wind's move of the total; false: only the forecast in ESPN's game file (football's) |
