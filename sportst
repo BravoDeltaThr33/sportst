@@ -21675,6 +21675,53 @@ def football_ball(rows, league):
                           {"B": FOOTBALL_LEATHER, "W": FOOTBALL_LACES})
 
 
+# 8.22.3: the styles' football (Square cards between the logo and the score,
+# Broadcast beside the timeouts): three rows round the middle one, the ball
+# FOOTBALL_STYLE_FILL[1] of their height (the Standard layout's takes about
+# 86% of its three) and no longer than [0] of its columns, in at most
+# FOOTBALL_STYLE_COLS columns; drawn in half blocks where there are no pictures
+FOOTBALL_STYLE_FILL = (0.94, 0.68)
+FOOTBALL_STYLE_COLS = 9
+FOOTBALL_PHOTO_SHAPE = 1.75     # the owner's footballs at their longest (192 x 110)
+FOOTBALL_PIXELS_SMALL = ((".BBBBB.",     # where the nine-pixel ball has no room
+                          "BBWWWBB",
+                          "BBBWBBB",
+                          ".BBBBB."),
+                         (".BBB.",       # beside a logo drawn in blocks (18 wide)
+                          "BWWWB",
+                          ".BBB."),
+                         (".BB.",
+                          "BWWB",
+                          ".BB."))
+
+
+def football_ball_rows(cols, league):
+    """8.22.3: a style's football drawn in half blocks, three rows tall: the
+    two-row ball (nine columns, a college ball with its stripes; seven where
+    `cols` has less room; five or four, a pixel row shorter, where it has
+    less still, as beside a logo drawn in blocks: FOOTBALL_PIXELS_SMALL)
+    half a row down, so that its middle is the middle row's - level with
+    the timeouts or the score's middle (a ball of three pixel rows half a
+    pixel lower). [] when `cols` has room for none of them."""
+    for pixels in (FOOTBALL_PIXELS[2],) + FOOTBALL_PIXELS_SMALL:
+        if len(pixels[0]) <= cols:
+            break
+    else:
+        return []
+    pixels = [list(row) for row in pixels]
+    if league in COLLEGE_LEAGUES and len(pixels[0]) >= 9:
+        last = len(pixels[0]) - 1
+        for row in pixels[1:-1]:
+            for x in (2, last - 2):
+                if row[x] == "B":
+                    row[x] = "W"
+    blank = "." * len(pixels[0])
+    top = (7 - len(pixels)) // 2           # six pixel rows: the three cells
+    return half_block_art([blank] * top + ["".join(row) for row in pixels] +
+                          [blank] * (6 - top - len(pixels)),
+                          {"B": FOOTBALL_LEATHER, "W": FOOTBALL_LACES})
+
+
 FOOTBALL_SHAPE = 1.72          # a football side on: its length over its height
 _FOOTBALL_PICTURES = {}        # (width, height, college) -> PNG, once drawn
 
@@ -23752,16 +23799,19 @@ def football_photo_key(league, event=None):
     return None
 
 
-def football_photo(key, width, height):
+def football_photo(key, width, height, fill=None):
     """The owner's football `key` (FOOTBALL_PHOTOS) as a PNG of width x
     height pixels for the Game Center (8.8.0), sized as the drawn ball is
     (football_picture: 94% of the box's width): as long as that and no
     taller than 86% of the box, in its middle, see-through round it. Shrunk
     from the kept photo by averaging; where the box is bigger than the photo,
     made at the photo's own size for the terminal to scale. b'' for no such
-    ball, or a box too small to show one."""
+    ball, or a box too small to show one. `fill` (8.22.3, a style's smaller
+    ball): the parts of the box's width and height the ball may take, in
+    place of FOOTBALL_PHOTO_FILL's."""
     width, height = int(width), int(height)
-    memo = (key, width, height)
+    fill = tuple(fill) if fill else FOOTBALL_PHOTO_FILL
+    memo = (key, width, height, fill)
     if memo in _FOOTBALL_PHOTOS:
         return _FOOTBALL_PHOTOS[memo]
     parts = FOOTBALL_PHOTOS.get(key)
@@ -23771,7 +23821,7 @@ def football_photo(key, width, height):
     if image is None:
         return b""
     src_w, src_h, _ = image
-    fit = min(FOOTBALL_PHOTO_FILL[0] * width / src_w, FOOTBALL_PHOTO_FILL[1] * height / src_h)
+    fit = min(fill[0] * width / src_w, fill[1] * height / src_h)
     if fit < 1:
         ball_w, ball_h = max(1, round(src_w * fit)), max(1, round(src_h * fit))
         image = scale_rgba(image, ball_w, ball_h)
@@ -23790,6 +23840,24 @@ def football_photo(key, width, height):
         _FOOTBALL_PHOTOS.clear()
     _FOOTBALL_PHOTOS[memo] = png
     return png
+
+
+def png_padded(png, width, height):
+    """8.22.3: a PNG in the middle of a clear box of width x height pixels -
+    as it is where it is no smaller than the box, or will not decode."""
+    image = png_decode(png) if png else None
+    if image is None:
+        return png
+    w, h, data = image
+    if w >= width and h >= height:
+        return png
+    width, height = max(w, width), max(h, height)
+    out = bytearray(width * height * 4)
+    left, top = (width - w) // 2, (height - h) // 2
+    for y in range(h):
+        at = ((top + y) * width + left) * 4
+        out[at:at + w * 4] = data[y * w * 4:(y + 1) * w * 4]
+    return png_encode(width, height, out)
 
 
 def football_possession(event, summary=None):
@@ -65419,7 +65487,9 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
     ("error", 0, 0, 0, text) when a style failed and the Standard one was
     drawn instead. 8.22.2: `halo_art(side, cols, rows, light)`, when given,
     is Broadcast's logo with its outline glowing in `light` (halo_light;
-    art's where it is not given)."""
+    art's where it is not given). 8.22.3: Square cards and Broadcast ask
+    `ball_art(cols, rows, fill)` for their smaller ball (FOOTBALL_STYLE_FILL:
+    exactly `rows` rows, the ball that part of them)."""
     now = now or time.time()
     style = center_style_key(style)
     if style != "standard" and not is_olympic(league) and \
@@ -65428,7 +65498,7 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
             return compose_center_style(style, event, summary, league, width, height, now,
                                         flash, favorites, context, art, face, bulb_art,
                                         positions, pictures, hockey, blink, view, zones,
-                                        halo_art)
+                                        halo_art, ball_art)
         except Exception as exc:  # noqa: BLE001 - a style that fails: the Standard one
             if zones is not None:
                 zones[:] = [("error", 0, 0, 0, f"{type(exc).__name__}: {exc}")]
@@ -66184,12 +66254,14 @@ def gc_live_bits(event, summary, league, hockey=None):
     return bits
 
 
-def gc_live_line(bits, event, side, league, width, compact=False):
+def gc_live_line(bits, event, side, league, width, compact=False, ball=True):
     """One side's live line for a style (gc_live_bits): basketball's
     possession, fouls and bonus, hockey's shots, power play and empty net,
     football's ball and timeouts - None when there is nothing to show.
     `compact` (Broadcast, 8.21.2): hockey's line shortened rather than cut
-    where it has no room for its slot (hockey_bug_line)."""
+    where it has no room for its slot (hockey_bug_line). `ball` False
+    (8.22.3: Square cards and Broadcast, where the ball itself is drawn):
+    football's timeouts without "◆ BALL"."""
     if not bits:
         return None
     info = (bits.get("bug") or {}).get(side)
@@ -66201,9 +66273,21 @@ def gc_live_line(bits, event, side, league, width, compact=False):
     if side in (bits.get("timeouts") or {}):
         line.extend_spans(list(football_timeout_marks(bits["timeouts"][side], league,
                                                       event[side], label=False)))
-    if bits.get("ball") == side:
+    if ball and bits.get("ball") == side:
         line.add("  ◆ BALL" if line.text else "◆ BALL", f"@{BULB_TEXT['lit']}~b")
     return line if line.text and len(line.text) <= width else None
+
+
+def gc_ball(ball_art, cols, league):
+    """8.22.3: a style's football for a room `cols` wide and three rows tall
+    (FOOTBALL_STYLE_FILL, at most FOOTBALL_STYLE_COLS wide): `ball_art`'s
+    picture where the terminal shows pictures, else the ball drawn in half
+    blocks (football_ball_rows); [] where neither fits."""
+    cols = min(cols, FOOTBALL_STYLE_COLS)
+    if cols < 3:
+        return []
+    shown = (ball_art(cols, 3, FOOTBALL_STYLE_FILL) if ball_art else None) or []
+    return shown or football_ball_rows(cols, league)
 
 
 def gc_tone_style(style, ink, tone):
@@ -66366,7 +66450,7 @@ def gc_panel(canvas, y, x, h, w, title, lines):
 
 
 def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-                 flash, now, bits, halo_art=None):
+                 flash, now, bits, halo_art=None, ball_art=None):
     """Broadcast: a scorebug strip across the top in the teams' colours (the
     logo - with `halo_art`, its outline glowing in the team's alternate
     colour, 8.22.2 - and title bar outside, under the name the live line -
@@ -66378,7 +66462,8 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
     stats, win probability and plays along the foot. 8.22.2: the slabs a
     scoreboard's dark in the team's tint (gc_slab), the bulbs and the clock
     on their own box's colour, the clock taking the middle's every column,
-    thin rules under the strip."""
+    thin rules under the strip. 8.22.3: football's ball beside the timeouts
+    of the team that has it (`ball_art`, a picture of it, else drawn)."""
     y0, strip_h = 2, 5
     side_w = (width - 26) // 2
     mid_w = width - 2 * side_w          # 8.22.2: the clock takes the odd column
@@ -66417,13 +66502,33 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
             canvas.lines(y0 + max(0, (strip_h - len(logo)) // 2), lx, logo, lw)
         tx = nx if side == "away" else max(nx, lx - 2 - len(title.text))
         canvas.line(y0 + 1, tx, title, name_w)
-        live = gc_live_line(bits, event, side, league, name_w - 2, compact=True)
+        # 8.21.2: the live line on chips of the slab's tone under the name,
+        # lined up with it on its logo's side (the away name's first letter,
+        # the home one's last), never past the name's room into the logo
+        live = gc_live_line(bits, event, side, league, name_w - 2, compact=True, ball=False)
+        name_end = tx + len(title.text) - 1
+        if bits.get("ball") == side:
+            # 8.22.3: football's ball, a little smaller than the Standard
+            # layout's, beside the timeouts of the team that has it - right
+            # of the away team's, left of the home team's - in three rows
+            # round theirs, a column clear of their chip and two of the slab;
+            # the live line's "◆ BALL" only where it has no room
+            if side == "away":
+                first = tx + 1 + (len(live.text) + 2 if live else 0)
+                room = sx - 2 - first
+            else:
+                last = (max(nx + 1, name_end - len(live.text)) - 3) if live else name_end - 1
+                room = last - (x0 + slab_w + 2) + 1
+            shown = gc_logo_on(gc_ball(ball_art, room, league), color)
+            if shown:
+                bw = max(len(line.text) for line in shown)
+                canvas.lines(y0 + 2, first if side == "away" else last - bw + 1, shown, bw)
+            else:
+                live = gc_live_line(bits, event, side, league, name_w - 2,
+                                    compact=True) or live
         if live:
-            # 8.21.2: on chips of the slab's tone under the name, lined up
-            # with it on its logo's side (the away name's first letter, the
-            # home one's last), never past the name's room into the logo
             span = len(live.text)
-            cx = tx + 1 if side == "away" else max(nx + 1, tx + len(title.text) - 1 - span)
+            cx = tx + 1 if side == "away" else max(nx + 1, name_end - span)
             gc_tone_chips(canvas, y0 + 3, cx, live, dark, mirror=side == "home")
         # 8.22.2: a thin rule in the team's colour under its panel and slab
         canvas.put(y0 + strip_h, x0, "▔" * side_w, gc_ink(color))
@@ -66536,14 +66641,15 @@ def gc_win_gauge(win, width, colors):
 
 
 def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-             flash, now, bits):
+             flash, now, bits, ball_art=None):
     """Square cards: every part on a square card with its title in the
     border, in the same place in every sport - the score card across the top
     (each team's title bar, logo and score in bulbs; between them, 8.22.2,
     the Standard layout's clock in bulbs with the period under it and the
-    win probability as an LED gauge, gc_win_gauge); the picture, the line
-    score and the game's numbers, the players; win probability; the team
-    stats and the plays."""
+    win probability as an LED gauge, gc_win_gauge; 8.22.3, football's ball
+    between the logo and the score of the team that has it, `ball_art`'s
+    picture of it, else drawn); the picture, the line score and the game's
+    numbers, the players; win probability; the team stats and the plays."""
     edge = "4A5563"
     card_h = 11
     gc_box(canvas, 1, 0, card_h, width, "SCORE", edge)
@@ -66552,6 +66658,7 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
     big = width >= GC_CARDS_BIG_CLOCK
     mid_w = 40 if big else 34
     side_w = (width - 2 - mid_w) // 2
+    spots = {}
     for side, x0 in (("away", 1), ("home", width - 1 - side_w)):
         team = event[side]
         color, ink = gc_team(league, team, event)
@@ -66576,7 +66683,23 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
             canvas.lines(3 + max(0, (7 - len(logo)) // 2), lx, logo, lw)
         if digits:
             canvas.lines(4, dx, digits, dw)
-        live = gc_live_line(bits, event, side, league, side_w - lw - 8)
+        # the columns between the logo and the score (8.22.3: the ball's)
+        spots[side] = (x0, lw, dx, dw, (lx + lw, dx) if side == "away" else (dx + dw, lx))
+    # 8.22.3: football's ball between the logo and the score of the team that
+    # has it, in three rows round the score's middle one: as big as the
+    # narrower of the two sides' rooms lets it be with a column clear either
+    # side, so it is the same ball whichever team has it; the live line
+    # under the score keeps "◆ BALL" only where there is no room for it
+    shown = []
+    if bits.get("ball") in spots:
+        room = min(end - start for *_, (start, end) in spots.values()) - 2
+        shown = gc_ball(ball_art, room, league)
+        if shown:
+            start, end = spots[bits["ball"]][4]
+            bw = max(len(line.text) for line in shown)
+            canvas.lines(5, start + max(1, (end - start - bw) // 2), shown, bw)
+    for side, (x0, lw, dx, dw, _) in spots.items():
+        live = gc_live_line(bits, event, side, league, side_w - lw - 8, ball=not shown)
         if live:
             span = len(live.text)
             canvas.line(10, max(x0 + 1, dx + (dw - span) // 2) if dw else
@@ -66910,7 +67033,7 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
 
 def compose_center_style(style, event, summary, league, width, height, now, flash,
                          favorites, context, art, face, bulb_art, positions, pictures,
-                         hockey, blink, view=1, zones=None, halo_art=None):
+                         hockey, blink, view=1, zones=None, halo_art=None, ball_art=None):
     """The Game Center in a style other than the Standard one (8.21.0), as
     [Line] - `height` rows of `width` columns."""
     canvas = Canvas(width, height)
@@ -66919,10 +67042,10 @@ def compose_center_style(style, event, summary, league, width, height, now, flas
     bits = gc_live_bits(event, summary, league, hockey)
     if style == "broadcast":
         gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-                     flash, now, bits, halo_art)
+                     flash, now, bits, halo_art, ball_art)
     elif style == "cards":
         gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-                 flash, now, bits)
+                 flash, now, bits, ball_art)
     else:
         gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorites,
                  flash, now, bits, view, zones)
@@ -68332,7 +68455,8 @@ INFO_GAME_CENTER = [
                    "the teams' colours (each logo straight on its team's colour, its "
                    "outline glowing in the team's alternate colour so that it stands "
                    "out there, the title bar beside it with the shots on goal, fouls or "
-                   "timeouts under the name on chips of the slab's shade, the score in "
+                   "timeouts under the name on chips of the slab's shade - football's "
+                   "ball beside the timeouts of the team that has it - the score in "
                    "bulbs on a slab of the team's colour darkened almost to a "
                    "scoreboard's black, the clock between on black - all straight on "
                    "their own colour, a thin rule under the strip), the last play on a "
@@ -68341,7 +68465,8 @@ INFO_GAME_CENTER = [
                    "and the players, team stats, win probability and plays along the "
                    "foot. SQUARE CARDS: every part on a square card with its title in "
                    "the border, in the same place in every sport - the score card (the "
-                   "scores and between them the clock in bulbs, the period under it, "
+                   "scores, football's ball between the logo and the score of the team "
+                   "that has it, and between them the clock in bulbs, the period under it, "
                    "the win probability as an LED gauge of thin stripes with each "
                    "side's number at its end), the picture, the line score and the "
                    "game's numbers, the players, win probability, team stats and plays. "
@@ -68408,7 +68533,10 @@ INFO_GAME_CENTER = [
                      "white stripes); "
                      "it moves across when the ball changes hands, and is gone at a "
                      "kickoff or the half, when nobody has it. Under each logo the "
-                     "timeouts left in the half: ● each one left, ○ each one used"),
+                     "timeouts left in the half: ● each one left, ○ each one used. "
+                     "Square cards has the ball between the logo and the score too and "
+                     "Broadcast beside the timeouts, each a little smaller (8.22.3); "
+                     "Focus says ◆ BALL"),
     ("BY QUARTER and the row", "football: along the top, side by side, BY QUARTER, then "
                                "while the game is on DOWN & DISTANCE - the down and the "
                                "distance in big digits in the colours of the team with "
@@ -87059,28 +87187,46 @@ class App:
             out.update(seen[1])
         return out
 
-    def center_ball(self, league, cols, rows, event=None):
+    def center_ball(self, league, cols, rows, event=None, fill=None):
         """Football's ball in the Game Center as a picture of a real football,
         at most cols x rows, at the terminal's own pixel size where it shows
         pictures; [] elsewhere. 8.8.0: the owner's photo of a real ball - the
         NFL's, or in college football the home team's conference's
         (football_photo_key, football_photo) - in the room the drawn one had;
         the ball drawn here (football_picture, a college ball with its
-        stripes) only should a photo not come."""
+        stripes) only should a photo not come. `fill` (8.22.3, Square cards'
+        and Broadcast's smaller ball): `rows` rows exactly and as few of the
+        columns as the ball needs, the ball fill[1] of the rows' height (or
+        as long as fill[0] of the columns lets it be) in their middle."""
         if not self.graphics.enabled or cols < 3 or rows < 1:
             return []
-        c, r = fit_cells((145, 100), cols, rows, self.cell)   # the ball, its shadow
+        if fill:
+            tall = fill[1] * rows * self.cell[1]
+            c = max(1, min(cols, math.ceil(tall * FOOTBALL_PHOTO_SHAPE / fill[0] /
+                                           self.cell[0])))
+            r = rows
+        else:
+            c, r = fit_cells((145, 100), cols, rows, self.cell)   # the ball, its shadow
         if not (c and r):
             return []
         width, height = int(round(c * self.cell[0])), int(round(r * self.cell[1]))
         college = league in COLLEGE_LEAGUES
         key = football_photo_key(league, event)
+        fill = tuple(fill) if fill else None
         try:
-            png = football_photo(key, width, height) if key else b""
-            ident = ("football-photo", key, width, height)
+            png = football_photo(key, width, height, fill) if key else b""
+            ident = ("football-photo", key, width, height, fill)
             if not png:
-                png = football_picture(width, height, college)
-                ident = ("football", college, width, height)
+                if fill:
+                    # the drawn ball as big as the photo would be, in the
+                    # middle of the box
+                    small_h = max(5, round(height * fill[1] / FOOTBALL_PHOTO_FILL[1]))
+                    small_w = max(8, min(width, round(small_h * 145 / 100)))
+                    png = png_padded(football_picture(small_w, small_h, college),
+                                     width, height)
+                else:
+                    png = football_picture(width, height, college)
+                ident = ("football", college, width, height, fill)
         except Exception:  # noqa: BLE001 - the half blocks will do
             return []
         image_id = self.graphics.place(ident, png, c, r) if png else None
@@ -89785,8 +89931,8 @@ class App:
                               corners=self.corners(),
                               face=lambda ref, cols, rows_:
                               self.center_face(league, ref, cols, rows_),
-                              ball_art=lambda cols, rows_, ev=event:
-                              self.center_ball(league, cols, rows_, ev),
+                              ball_art=lambda cols, rows_, fill=None, ev=event:
+                              self.center_ball(league, cols, rows_, ev, fill),
                               bulb_art=self.center_bulbs,
                               positions=self.center_positions(league, event),
                               pictures=self.graphics.enabled,
