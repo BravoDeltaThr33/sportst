@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.5"
+VERSION = "8.22.6"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -10143,6 +10143,12 @@ GLOW_FRAMES = 7         # a sheet's frames: the logo, then 3 levels of each colo
 GLOW_GAME = 3.0         # seconds a score lights its team's logo in the Game Center
 GLOW_FINAL = 5.0        # seconds a final lights the winner's logo on the Scoreboard
 GLOW_APART = 9000       # colours closer than this (color_distance) are one light
+# 8.22.6: the glow's blur reaches GLOW_SPREAD of the logo's shorter side
+# (glow_reach), blurred twice, so its light fades out at twice that past the
+# logo's edge. A logo that can glow stands in a frame with room for all of
+# it (glow_room): before, the logo filled its cells and the light past its
+# edge was cut off straight at theirs
+GLOW_SPREAD = 0.045
 # A leader's numbers changing in the Game Center: the new ones blink
 # BLINK_TIMES times, BLINK_HALF seconds on and off, the player's photo's
 # square outline (in BLINK_YELLOW) with them - or, without a photo, the name
@@ -10247,23 +10253,149 @@ def fitted_rgba(image, width, height):
     return canvas
 
 
-def glow_sheet(image, cols, rows, cell, colours):
-    """A logo's glow as one PNG (GLOW_FRAMES frames of cols x rows cells at
-    the cell's size, one under another): the logo as it is, then with its
-    outline lit in each colour at three levels - a halo spreading from its
-    edges into the clear around it, and its outermost pixels turned to the
-    light. None when the logo will not do."""
+def glow_reach(width, height):
+    """The radius of the glow's blur round a logo width x height pixels
+    (7.5.0's, a function since 8.22.6): blurred twice, its light fades out
+    at twice this past the logo's edge."""
+    return max(2, round(min(width, height) * GLOW_SPREAD))
+
+
+def glow_margin(width, height):
+    """8.22.6: the pixels a glow's light reaches past the edge of a logo
+    width x height pixels - twice its blur's radius, and the last of them."""
+    return 2 * glow_reach(width, height) + 1
+
+
+def glow_room(size, cols, rows, cell, room=None):
+    """8.22.6: where a logo that can glow goes so that all of its glow shows:
+    (frame cols, frame rows, (x, y, w, h), whole) - the frame's cells, the
+    box in the frame's pixels that the logo is fitted to (centred in it, as
+    the terminal shows a picture in its cells), and whether the box is whole
+    cells (the logo can stand in them as it is, blank cells round it). None
+    when no logo fits. `size`: the picture's (width, height).
+
+    `room` (cols, rows), the most cells the frame may take round a logo of
+    at most cols x rows (fit_cells): the frame grows round the logo's own
+    cells by whole cells, the glow's reach (glow_margin) and more, the
+    logo shrinking a cell at a time where the room is short (Scoreboard's
+    game pane). Without it the frame keeps within cols x rows and the logo
+    is set in from its edges by the reach, smaller (the Game Center's
+    boxes, which have no row to spare)."""
+    cw, ch = max(1, round(cell[0])), max(1, round(cell[1]))
+    if not size or not size[0] or not size[1] or cols < 1 or rows < 1:
+        return None
+    if room is not None:
+        room_cols, room_rows = room
+        most_cols, most_rows = cols, rows
+        for _ in range(8):
+            c, r = fit_cells(size, most_cols, most_rows, cell)
+            if c < 1 or r < 2:
+                return None
+            spread = glow_margin(c * cw, r * ch)
+            mx, my = -(-spread // cw), -(-spread // ch)
+            if c + 2 * mx <= room_cols and r + 2 * my <= room_rows:
+                return (c + 2 * mx, r + 2 * my, (mx * cw, my * ch, c * cw, r * ch), True)
+            # a smaller logo where it's short (a smaller one's reach, its
+            # margins, no wider)
+            most_cols = min(most_cols, c, room_cols - 2 * mx)
+            most_rows = min(most_rows, r, room_rows - 2 * my)
+            if most_cols < 1 or most_rows < 1:
+                return None
+        return None
+    width, height = cols * cw, rows * ch
+    pic_w, pic_h = size
+
+    def fitted(w, h):
+        scale = min(w / pic_w, h / pic_h)
+        return max(1, min(w, round(pic_w * scale))), max(1, min(h, round(pic_h * scale)))
+    # the least inset that holds the glow of the logo it leaves room for:
+    # a smaller inset, a bigger logo, a longer reach
+    inset = glow_margin(*fitted(width, height))
+    while inset > 5 and min(width, height) - 2 * (inset - 1) >= 4 and \
+            glow_margin(*fitted(width - 2 * (inset - 1), height - 2 * (inset - 1))) \
+            <= inset - 1:
+        inset -= 1
+    if min(width, height) - 2 * inset < 4:
+        return None
+    w, h = fitted(width - 2 * inset, height - 2 * inset)
+    frame_cols = min(cols, -(-(w + 2 * inset) // cw))
+    frame_rows = min(rows, -(-(h + 2 * inset) // ch))
+    return (frame_cols, frame_rows,
+            ((frame_cols * cw - w) // 2, (frame_rows * ch - h) // 2, w, h), False)
+
+
+class Framed(list):
+    """8.22.6: a logo's lines in its glow's frame (glow_room's, its margins
+    whole cells): `gap`, the frame's rows above the logo - blank, or the
+    glow's light while it pulses - which stand for the blank line a caller
+    leaves above a logo (render_game_preview)."""
+
+    def __init__(self, lines=(), gap=0):
+        super().__init__(lines)
+        self.gap = gap
+
+
+def glow_canvas(image, width, height, box=None):
+    """A picture fitted to the box (x, y, w, h) of a clear canvas width x
+    height pixels (8.22.6; None: the whole canvas): a bytearray."""
+    if not box or not (0 <= box[0] < width and 0 <= box[1] < height):
+        return fitted_rgba(image, width, height)
+    x, y, w, h = box
+    w, h = max(1, min(w, width - x)), max(1, min(h, height - y))
+    logo = fitted_rgba(image, w, h)
+    canvas = bytearray(width * height * 4)
+    for row in range(h):
+        at = ((y + row) * width + x) * 4
+        canvas[at:at + w * 4] = logo[row * w * 4:(row + 1) * w * 4]
+    return canvas
+
+
+def glow_source(png, cols, rows, cell, halo=None, inner=None):
+    """8.22.6: the picture a logo's glow sheet and its picture in the glow's
+    frame are made from: the logo - or, `halo` given (8.22.2), the logo with
+    its halo (halo_picture) made for `inner` (cols, rows; None the frame's),
+    the logo alone where that cannot be made."""
+    if not halo:
+        return png
+    cols, rows = inner or (cols, rows)
+    return halo_picture(png, cols, rows, cell, halo) or png
+
+
+def glow_plain(image, cols, rows, cell, box):
+    """8.22.6: a logo as it stands in its glow's frame (glow_room) when it is
+    not glowing - the sheet's first frame alone, one PNG of cols x rows
+    cells. None when the logo will not do."""
     if isinstance(image, (bytes, bytearray)):
         image = png_decode(image)
     if not image or cols < 1 or rows < 1:
         return None
     cw, ch = max(1, round(cell[0])), max(1, round(cell[1]))
     width, height = cols * cw, rows * ch
-    base = fitted_rgba(image, width, height)
+    return png_encode(width, height, bytes(glow_canvas(image, width, height, box)))
+
+
+def glow_sheet(image, cols, rows, cell, colours, box=None, plain=True):
+    """A logo's glow as one PNG (GLOW_FRAMES frames of cols x rows cells at
+    the cell's size, one under another): the logo as it is, then with its
+    outline lit in each colour at three levels - a halo spreading from its
+    edges into the clear around it, and its outermost pixels turned to the
+    light. None when the logo will not do. `box` (8.22.6), (x, y, w, h):
+    the frame's pixels the logo is fitted to (glow_room's), the halo
+    spreading into the clear round it; None, the whole frame (a leader's
+    photo, 8.22.5). `plain` False (8.22.6): without the first frame, the
+    lit ones alone (a frame too tall for the terminal to take seven)."""
+    if isinstance(image, (bytes, bytearray)):
+        image = png_decode(image)
+    if not image or cols < 1 or rows < 1:
+        return None
+    cw, ch = max(1, round(cell[0])), max(1, round(cell[1]))
+    width, height = cols * cw, rows * ch
+    base = glow_canvas(image, width, height, box)
     alpha = base[3::4]
-    reach = max(2, round(min(width, height) * 0.045))
+    short = min(box[2], box[3]) if box else min(width, height)
+    reach = glow_reach(box[2], box[3]) if box else glow_reach(width, height)
     halo = box_blur(box_blur(alpha, width, height, reach), width, height, reach)
-    rim = box_blur(alpha, width, height, max(1, round(min(width, height) * 0.018)))
+    rim = box_blur(alpha, width, height, max(1, round(short * 0.018)))
     # the pixels the light touches: (index, halo 0-1, edge 0-1)
     lit = []
     for i in range(width * height):
@@ -10272,7 +10404,7 @@ def glow_sheet(image, cols, rows, cell, colours):
         edge = min(1.0, (255 - rim[i]) / 255 * 3.2) * a / 255 if a else 0.0
         if glow > 0.02 or edge > 0.02:
             lit.append((i, glow, edge))
-    frames = [bytes(base)]
+    frames = [bytes(base)] if plain else []
     for light in colours:
         hot = tuple(round(c + (255 - c) * 0.45) for c in light)
         for level in (1, 2, 3):
@@ -17049,7 +17181,8 @@ def render_game_preview(event, league, width, favorites=None, height=None,
                         corner=None, corner_height=None):
     """The right-hand pane. With a height, the content is trimmed until it
     fits without scrolling, leaving room under it for the winner's logo -
-    `art(cols, rows)` when given (a badge or a real picture), else `logo`
+    `art(cols, rows, space)` when given (a badge or a real picture; space,
+    8.22.6, the rows it may take with the blank line above it), else `logo`
     drawn in `logo_style`. `leaders` False leaves the leaders out (the
     Scoreboard draws its own table of them under a game under way).
     `corner(cols, rows)` (7.6.0), Lines for the top right corner - a
@@ -17085,12 +17218,17 @@ def render_game_preview(event, league, width, favorites=None, height=None,
     if winner and (logo or art):
         room = (height - len(lines) - 1) if height else LOGO_MAX_ROWS
         if art:
-            drawn = art(max(4, width - 2), min(LOGO_MAX_ROWS, room))
+            # 8.22.6: a picture's glow gets a frame round the logo, which may
+            # take the blank line above it and the rows left under it
+            # (space): its first rows stand for the blank line (Framed)
+            space = (room + 1) if height else LOGO_MAX_ROWS + 4
+            drawn = art(max(4, width - 2), min(LOGO_MAX_ROWS, room), space)
         else:
             drawn = render_logo(logo, min(LOGO_MAX_COLS, max(4, width - 2)),
                                 min(LOGO_MAX_ROWS, room), logo_style)
         if drawn and len(drawn) >= 3:
-            lines.append(blank())
+            if not getattr(drawn, "gap", 0):
+                lines.append(blank())
             lines.extend(drawn)  # left-aligned with the text above it
     return lines
 
@@ -42411,7 +42549,9 @@ def info_scoreboard(league):
                   "an old TV score bug - or its real logo, in a terminal that shows "
                   "pictures (Kitty, Ghostty, WezTerm). Settings, Team logos and Pictures. "
                   "Highlighting the game lights its outline for five seconds, pulsing "
-                  "in the winner's two colours (7.5.0)"),
+                  "in the winner's two colours (7.5.0); a real logo stands with room "
+                  "round it, the blank line over it and one under it, so the whole glow "
+                  "shows (8.22.6)"),
     ])]
     if league == "cfb":
         sections[-1][1].append(
@@ -68892,9 +69032,10 @@ INFO_GAME_CENTER = [
     ("glow", "every sport (7.5.0): when a team scores, the outline of its logo pulses "
              "with light for three seconds, in the team's two colours in turn (LSU's "
              "purple, then its gold; white where a team has no second colour). With "
-             "pictures (Kitty, Ghostty, WezTerm) the light spreads from the logo's edge; "
-             "in text the logo's outline is lit. CRT mode leaves it be: no typing in "
-             "again, no trails"),
+             "pictures (Kitty, Ghostty, WezTerm) the light spreads from the logo's edge, "
+             "the logo a little in from the edges of its box so the whole glow shows "
+             "(8.22.6: before, it was cut off there); in text the logo's outline is lit. "
+             "CRT mode leaves it be: no typing in again, no trails"),
     ("below", "the line score and the team stats on the left; before the game the "
               "line, ESPN's predictor and the weather"),
     ("hockey stats", "8.11.0: TEAM STATS in the NHL, the AHL and college hockey has "
@@ -84040,7 +84181,7 @@ class App:
         art = trophy_lines(item.get("shape") or "cup", cols, rows - len(caption))
         return corner_group([art, caption], cols) if art else []
 
-    def team_art(self, league, team, cols, rows, glow=None, halo=None):
+    def team_art(self, league, team, cols, rows, glow=None, halo=None, room=None):
         """A team's logo for a box of at most cols x rows cells: the real logo
         where the terminal shows pictures, else its badge or its logo drawn in
         blocks (Settings: Team logos, Logo art); [] for none. The caller has
@@ -84052,7 +84193,12 @@ class App:
         off the main thread: a glow given without a start is made ready and
         starts once its sheet is), in text its outline's pixels lit. The
         sheet is asked for whenever `glow` is given, so it is ready when a
-        glow starts.
+        glow starts. 8.22.6: with pictures the logo stands in a frame with
+        room for all of its glow, glowing or not (glow_art): `room` (cols,
+        rows), the most cells the frame may take round a logo of at most
+        cols x rows (Framed lines, the logo its size where the room allows);
+        without it the frame keeps to cols x rows, the logo set in from its
+        edges.
 
         `halo` (8.22.2), a light (RGB): the logo's outline glowing in it,
         steady (Broadcast's logos on their team's colour, halo_light) - with
@@ -84066,7 +84212,7 @@ class App:
         phase = None
         if glow is not None:
             if glow.get("start") is None and glow.get("length"):
-                if self.glow_ready(league, team, cols, rows, halo):
+                if self.glow_ready(league, team, cols, rows, halo, room):
                     glow["start"] = now
                 else:
                     self.animate(now + 0.25)        # look again soon
@@ -84082,8 +84228,10 @@ class App:
                 c, r = fit_cells(size, cols, rows, self.cell)
                 ident = str(team.get("id") or team.get("abbr") or "")
                 if glow is not None and c and r:
-                    lines = self.glow_cells(league, team, ident, png, c, r, phase, halo)
-                    if lines:
+                    # 8.22.6: in a frame with room for all of its glow
+                    lines = self.glow_art(league, team, ident, png, size, cols, rows, phase,
+                                          halo, room)
+                    if lines is not None:
                         return lines
                 key, picture = ("logo", league, ident), png
                 if halo and c and r:
@@ -84111,11 +84259,14 @@ class App:
                            else style) for text, style in line) for line in lines]
         return lines
 
-    def glow_key(self, league, ident, cols, rows, colours, halo=None):
+    def glow_key(self, league, ident, cols, rows, colours, halo=None, box=None, lit=False):
         cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
         key = ("glow", league, ident, cols, rows, cell, colours, self.crt_phosphor)
-        # 8.22.2: a sheet made from the logo with its halo is another sheet
-        return key + ((tuple(halo),) if halo else ()), cell
+        # 8.22.2: a sheet made from the logo with its halo is another sheet;
+        # 8.22.6: so is one with the logo where `box` has it in the frame,
+        # and one of the lit frames alone (`lit`)
+        return key + ((tuple(halo),) if halo else ()) + ((tuple(box),) if box else ()) + \
+            (("lit",) if lit else ()), cell
 
     def halo_png(self, league, ident, png, cols, rows, light):
         """8.22.2: the picture of a logo with its outline glowing in `light`
@@ -84126,48 +84277,145 @@ class App:
         made = self.sheets.get(key, lambda: halo_picture(png, cols, rows, cell, light))
         return (key, made) if made else None
 
-    def glow_ready(self, league, team, cols, rows, halo=None):
+    def glow_plan(self, size, cols, rows, halo=None, room=None):
+        """8.22.6: the frame a logo of `size` (its picture's) stands in here
+        with room for all of its glow (glow_room) - a logo with its halo
+        planned as its halo picture, made for the cells the logo fits - and
+        those cells: (frame cols, frame rows, box, whole, (cols, rows)), or
+        None where no frame will do (or too tall a sheet: a frame of whole
+        cells has its lit frames alone in it, the logo standing as it is in
+        its own cells the rest of the time)."""
+        c, r = fit_cells(size, cols, rows, self.cell)
+        if not (c and r):
+            return None
+        if halo:
+            size = (c * max(1, round(self.cell[0])), r * max(1, round(self.cell[1])))
+        plan = glow_room(size, cols, rows, self.cell, room)
+        if plan is None or plan[0] > IMAGE_MAX_COLS or \
+                plan[1] * (GLOW_FRAMES - 1 if plan[3] else GLOW_FRAMES) > IMAGE_MAX:
+            return None
+        return plan + ((c, r),)
+
+    def glow_ready(self, league, team, cols, rows, halo=None, room=None):
         """Whether a glow on this logo can start: in text at once; with
         pictures once its sheet is made (or could not be), asking for it
-        (8.22.2: the sheet made from the logo with its halo, `halo` given)."""
+        (8.22.2: the sheet made from the logo with its halo, `halo` given;
+        8.22.6: in the frame glow_plan gives it, `room` as team_art's)."""
         if not self.graphics.enabled:
             return True
         png = self.logos.get(league, team, raw=True)
         size = png_size(png) if png else None
         if not size:
             return True                 # no picture (yet): it glows in text
-        c, r = fit_cells(size, cols, rows, self.cell)
-        if not (c and r) or r * GLOW_FRAMES > IMAGE_MAX:
+        plan = self.glow_plan(size, cols, rows, halo, room)
+        if plan is None:
             return True
+        frame_cols, frame_rows, box, whole, inner = plan
         ident = str(team.get("id") or team.get("abbr") or "")
-        key, _ = self.glow_key(league, ident, c, r, glow_colours(league, team), halo)
-        self.glow_cells(league, team, ident, png, c, r, None, halo)
+        key, _ = self.glow_key(league, ident, frame_cols, frame_rows,
+                               glow_colours(league, team), halo, box, whole)
+        self.glow_cells(league, team, ident, png, frame_cols, frame_rows, None, halo, box,
+                        inner, whole)
         return self.sheets.ready(key)
 
-    def glow_cells(self, league, team, ident, png, cols, rows, phase, halo=None):
+    def glow_cells(self, league, team, ident, png, cols, rows, phase, halo=None, box=None,
+                   inner=None, lit=False):
         """A logo's glow sheet at the frame for `phase` (None: only made
         ready, nothing drawn): placeholder cells, or None while it is being
         made or when it cannot be. 8.22.2: `halo`, a light - the sheet made
         from the logo with its halo (halo_picture), so its first frame is the
-        haloed logo that stands there the rest of the time."""
-        if rows * GLOW_FRAMES > IMAGE_MAX:
+        haloed logo that stands there the rest of the time. 8.22.6: `box`,
+        where the logo is in the frame (glow_room); `inner`, the cells its
+        halo picture is made for; `lit`, the sheet of the lit frames alone
+        (glow_sheet's plain False) - None at a step with no light."""
+        count = GLOW_FRAMES - 1 if lit else GLOW_FRAMES
+        if rows * count > IMAGE_MAX:
             return None
         colours = glow_colours(league, team)
-        key, cell = self.glow_key(league, ident, cols, rows, colours, halo)
+        key, cell = self.glow_key(league, ident, cols, rows, colours, halo, box, lit)
         tint = self.graphics.tint
 
         def make():
-            source = (halo_picture(png, cols, rows, cell, halo) or png) if halo else png
-            sheet = glow_sheet(source, cols, rows, cell, colours)
+            sheet = glow_sheet(glow_source(png, cols, rows, cell, halo, inner), cols, rows,
+                               cell, colours, box, plain=not lit)
             return tint(sheet) if sheet and tint else sheet
         sheet = self.sheets.get(key, make)
         if not sheet or phase is None:
             return None
-        image_id = self.graphics.place(key, sheet, cols, rows * GLOW_FRAMES, tinted=True,
+        frame = glow_frame(phase) - (1 if lit else 0)
+        if frame < 0:
+            return None
+        image_id = self.graphics.place(key, sheet, cols, rows * count, tinted=True,
                                        moving=True)
         if not image_id:
             return None
-        return image_cells(image_id, cols, rows, glow_frame(phase) * rows)
+        return image_cells(image_id, cols, rows, frame * rows)
+
+    def glow_art(self, league, team, ident, png, size, cols, rows, phase, halo=None,
+                 room=None):
+        """8.22.6: a logo that can glow, in a frame with room for all of its
+        glow (glow_plan): its glow sheet's frames while it pulses; the rest
+        of the time the logo as it stands in the frame - where the frame's
+        margins are whole cells, the logo itself in its own cells with blank
+        ones round it (Framed, as the glow's frames are); else a picture of
+        it set in from the frame's edges (glow_plain, made off the main
+        thread after the sheet is asked for, so first: the logo as it is in
+        the frame's cells until then). None where no frame will do."""
+        plan = self.glow_plan(size, cols, rows, halo, room)
+        if plan is None:
+            return None
+        frame_cols, frame_rows, box, whole, inner = plan
+        lines = self.glow_cells(league, team, ident, png, frame_cols, frame_rows, phase, halo,
+                                box, inner, whole)
+        cw, ch = max(1, round(self.cell[0])), max(1, round(self.cell[1]))
+        if whole:
+            left, top = box[0] // cw, box[1] // ch
+            if lines:
+                return Framed(lines, top)
+            c, r = box[2] // cw, box[3] // ch
+            key, picture = ("logo", league, ident), png
+            if halo:
+                made = self.halo_png(league, ident, png, c, r, halo)
+                if made:
+                    key, picture = made
+            # a step of the glow with no light: the logo as it is, moving
+            # with the glow's frames (CRT mode leaves it be)
+            image_id = self.graphics.place(key, picture, c, r, moving=phase is not None)
+            if not image_id:
+                return None
+            side = [(" " * left, "normal")] if left else []
+            right = frame_cols - left - c
+            edge = [(" " * right, "normal")] if right > 0 else []
+            middle = [Line(side + list(line) + edge) for line in image_cells(image_id, c, r)]
+            return Framed([blank() for _ in range(top)] + middle +
+                          [blank() for _ in range(frame_rows - top - r)], top)
+        if lines:
+            return lines
+        made = self.glow_plain_png(league, ident, png, frame_cols, frame_rows, box, halo, inner)
+        if made:
+            image_id = self.graphics.place(made[0], made[1], frame_cols, frame_rows,
+                                           tinted=True)
+            if image_id:
+                return image_cells(image_id, frame_cols, frame_rows)
+        c, r = fit_cells(size, frame_cols, frame_rows, self.cell)
+        image_id = self.graphics.place(("logo", league, ident), png, c, r) if c and r else None
+        return image_cells(image_id, c, r) if image_id else None
+
+    def glow_plain_png(self, league, ident, png, cols, rows, box, halo=None, inner=None):
+        """8.22.6: the picture of a logo standing in its glow's frame, set in
+        from its edges (glow_plain), made off the main thread: (its key, the
+        PNG), or None while it is being made or when it cannot be."""
+        cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
+        key = ("glowplain", league, ident, cols, rows, cell, tuple(box),
+               self.crt_phosphor) + ((tuple(halo),) if halo else ())
+        tint = self.graphics.tint
+
+        def make():
+            picture = glow_plain(glow_source(png, cols, rows, cell, halo, inner), cols, rows,
+                                 cell, box)
+            return tint(picture) if picture and tint else picture
+        made = self.sheets.get(key, make)
+        return (key, made) if made else None
 
     def small_logo(self, league, team, box_w, box_h):
         """A team's logo shrunk to fit box_w x box_h pixels (kept), or None
@@ -84588,8 +84836,11 @@ class App:
                                                                     "length": GLOW_FINAL}}
                 shown["frame"] = self.frames_drawn
 
-                def art(cols, rows, team=winner, glow=shown["glow"]):
-                    return self.team_art(self.league, team, cols, rows, glow=glow)
+                def art(cols, rows, space=None, team=winner, glow=shown["glow"]):
+                    # 8.22.6: its glow's frame takes the room the pane has
+                    # round it, so the logo keeps its size
+                    return self.team_art(self.league, team, cols, rows, glow=glow,
+                                         room=(cols, space) if space else None)
             ours = self.league in WIRE_LEAGUES and event["state"] in ("in", "post") \
                 and DETAIL_LEADERS.get(sport_of(self.league))
             if self.league == "chky" and event["state"] == "post":
