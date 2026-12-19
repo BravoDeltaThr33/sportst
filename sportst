@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.4"
+VERSION = "8.22.5"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -9759,7 +9759,9 @@ class LeaderBlinks:
     square outline blinks with them (the name, where there is no photo). A blink
     goes on and off a step at a time, BLINK_HALF seconds at least each
     way: a frame drawn late makes it slower, never one blink fewer or
-    shorter."""
+    shorter. 8.22.5: Broadcast asks instead for the photo's glow (glow):
+    its outline pulsing LEADER_GLOW_PULSES times in white, GLOW_PULSE's
+    steps GLOW_STEP seconds at least each, the same way a step a frame."""
 
     def __init__(self):
         self.game = None
@@ -9767,16 +9769,18 @@ class LeaderBlinks:
         self.seen = {}          # (player, tag, width) -> the line's text
         self.changes = {}       # (player, tag, width) -> [(start, end)] of its new numbers
         self.players = {}       # player -> {"step": 0 lit first .. 2 * BLINK_TIMES, "at"}
+        self.glows = {}         # 8.22.5: player -> {"step", "at"} of its photo's glow
 
     def follow(self, game):
         """The game the Game Center shows: another one starts afresh."""
         if game != self.game:
             self.game = game
-            self.seen, self.changes, self.players = {}, {}, {}
+            self.seen, self.changes, self.players, self.glows = {}, {}, {}, {}
 
     def advance(self, now):
         """A frame at `now`: each blink a step on whose step has lasted
-        BLINK_HALF (one step a frame at most), and those done dropped."""
+        BLINK_HALF (one step a frame at most), and those done dropped; each
+        glow the same with GLOW_STEP."""
         self.now = now
         for player, state in list(self.players.items()):
             if now - state["at"] < BLINK_HALF - 0.001:     # (a frame drawn when due)
@@ -9789,6 +9793,30 @@ class LeaderBlinks:
                 del self.players[player]
                 self.changes = {key: ranges for key, ranges in self.changes.items()
                                 if key[0] != player}
+        for player, state in list(self.glows.items()):
+            if state["step"] is None or now - state["at"] < GLOW_STEP - 0.001:
+                continue
+            state["step"] += 1
+            state["at"] = now
+            if state["step"] >= LEADER_GLOW_PULSES * len(GLOW_PULSE):
+                del self.glows[player]
+        # a change whose photo never asked for its glow (another style's
+        # frame) lets it go with its blink
+        for player in [p for p, s in self.glows.items()
+                       if s["step"] is None and p not in self.players]:
+            del self.glows[player]
+
+    def glow(self, player):
+        """8.22.5: the light (GLOW_PULSE's level, 0 none to 3) of the player's
+        photo's glow now, or None while none goes - asked by Broadcast's
+        photos each frame, so a change found in a frame of another style
+        never glows; the first ask after a change starts it."""
+        state = self.glows.get(player)
+        if state is None:
+            return None
+        if state["step"] is None:
+            state["step"], state["at"] = 0, self.now
+        return GLOW_PULSE[state["step"] % len(GLOW_PULSE)]
 
     def line(self, player, tag, width, line, now=None):
         """The line as it is drawn now, its new numbers blinking."""
@@ -9802,6 +9830,8 @@ class LeaderBlinks:
             if ranges:
                 self.changes[key] = ranges
                 self.players[player] = {"step": 0, "at": now}
+                # 8.22.5: its photo's glow, started when Broadcast asks for it
+                self.glows[player] = {"step": None, "at": now}
         ranges = self.changes.get(key)
         on = self.lit(player)
         if not ranges or on is None:
@@ -9821,9 +9851,42 @@ class LeaderBlinks:
         return restyle_ranges(line, [(0, length)], "blinkbox") if on else line
 
     def due(self, now=None):
-        """When the next blink step is due; None with none going."""
-        times = [state["at"] + BLINK_HALF for state in self.players.values()]
+        """When the next blink or glow step is due; None with none going."""
+        times = [state["at"] + BLINK_HALF for state in self.players.values()] + \
+            [state["at"] + GLOW_STEP for state in self.glows.values()
+             if state["step"] is not None]
         return min(times) if times else None
+
+
+class GlowBlinks:
+    """8.22.5: Broadcast's leaders' LeaderBlinks - their new numbers blink as
+    everywhere, but the photo's outline (glow_face; the name where there is
+    no photo) pulses LEADER_GLOW_PULSES times in a white glow, the way a
+    scoring team's logo pulses, instead of the yellow square blinking."""
+
+    def __init__(self, blinks):
+        self.blinks = blinks
+
+    def line(self, player, tag, width, line, now=None):
+        return self.blinks.line(player, tag, width, line, now)
+
+    def glow(self, player):
+        return self.blinks.glow(player)
+
+    def lit(self, player, now=None):
+        """While the player's glow goes, whether it shows now (True) or is
+        between pulses (False); None when it does not go."""
+        level = self.blinks.glow(player)
+        return None if level is None else level > 0
+
+    def name(self, line, player, length, now=None):
+        """The line with its first `length` characters (the name) lit white
+        at the glow's level: the outline, where there is no photo."""
+        level = self.blinks.glow(player)
+        if not level:
+            return line
+        light = "%02X%02X%02X" % glow_dim(LEADER_GLOW, level)
+        return restyle_ranges(line, [(0, length)], f"@111111:{light}~bg")
 
 
 # --------------------------------------------------------------------------
@@ -10086,6 +10149,11 @@ GLOW_APART = 9000       # colours closer than this (color_distance) are one ligh
 BLINK_HALF = 0.12
 BLINK_TIMES = 5
 BLINK_YELLOW = (255, 214, 0)
+# 8.22.5: in Broadcast the photo's outline pulses instead, LEADER_GLOW_PULSES
+# times in LEADER_GLOW (frames of a glow sheet: the photo, then three levels)
+LEADER_GLOW = (255, 255, 255)
+LEADER_GLOW_PULSES = 3
+LEADER_GLOW_FRAMES = 4
 
 
 def glow_phase(start, now, length):
@@ -17721,6 +17789,25 @@ MORE_STATS = {
                  "pitching.pitchCount", "pitching.strikes",
                  "fielding.doublePlays", "fielding.assists", "fielding.putouts"],
 }
+# 8.22.5: the team stats the Game Center's styles add under those bars where
+# their card has the rows (Square cards, Broadcast's football foot, Focus's
+# corner and its team stats view), in this order - none the game's numbers
+# beside them already show (basketball's points in the paint)
+GC_MORE_STATS = {
+    "football": ["completionAttempts", "yardsPerPass", "rushingAttempts",
+                 "yardsPerRushAttempt", "redZoneAttempts", "sacksYardsLost",
+                 "interceptions", "fumblesLost", "totalOffensivePlays", "yardsPerPlay",
+                 "firstDownsPassing", "firstDownsRushing", "firstDownsPenalty",
+                 "totalDrives", "defensiveTouchdowns"],
+    "basketball": ["fieldGoalsMade-fieldGoalsAttempted",
+                   "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+                   "freeThrowsMade-freeThrowsAttempted", "defensiveRebounds",
+                   "leadPercentage"],
+    "soccer": ["totalPasses", "accuratePasses", "totalTackles", "interceptions",
+               "blockedShots", "totalClearance", "totalCrosses", "totalLongBalls"],
+    "baseball": ["batting.RBIs", "batting.doubles", "batting.triples",
+                 "batting.totalBases", "pitching.pitchCount", "fielding.doublePlays"],
+}
 GRAPH_LABELS = {
     "batting.runs": "Runs", "batting.hits": "Hits", "batting.homeRuns": "Home Runs",
     "batting.extraBaseHits": "Extra-Base Hits", "batting.walks": "Walks",
@@ -17738,6 +17825,21 @@ GRAPH_LABELS = {
     "possessionPct": "Possession %", "totalShots": "Shots",
     "shotsOnTarget": "Shots on Target", "wonCorners": "Corners",
     "foulsCommitted": "Fouls", "yellowCards": "Yellow Cards", "redCards": "Red Cards",
+    # 8.22.5: GC_MORE_STATS's (a sport's own first: "football:interceptions")
+    "completionAttempts": "Comp/Att", "yardsPerPass": "Yards per Pass",
+    "rushingAttempts": "Rushes", "yardsPerRushAttempt": "Yards per Rush",
+    "redZoneAttempts": "Red Zone", "sacksYardsLost": "Sacks-Yards",
+    "football:interceptions": "INTs Thrown", "fumblesLost": "Fumbles Lost",
+    "totalOffensivePlays": "Total Plays", "yardsPerPlay": "Yards per Play",
+    "firstDownsPassing": "Passing 1st Downs", "firstDownsRushing": "Rushing 1st Downs",
+    "firstDownsPenalty": "Penalty 1st Downs", "totalDrives": "Drives",
+    "defensiveTouchdowns": "Def/ST TDs",
+    "fieldGoalsMade-fieldGoalsAttempted": "Field Goals",
+    "threePointFieldGoalsMade-threePointFieldGoalsAttempted": "3-Pointers",
+    "freeThrowsMade-freeThrowsAttempted": "Free Throws", "leadPercentage": "Percent Led",
+    "batting.RBIs": "RBIs", "batting.doubles": "Doubles", "batting.triples": "Triples",
+    "batting.totalBases": "Total Bases", "pitching.pitchCount": "Pitches Thrown",
+    "fielding.doublePlays": "Double Plays",
 }
 
 
@@ -17866,9 +17968,12 @@ def stat_bar(share, width, left_style, right_style, left_char="▄", right_char=
     return bar
 
 
-def team_stat_sections(summary, league, width):
+def team_stat_sections(summary, league, width, rows=None):
     """(graphic lines, remaining-stats table lines), away team on the left as
-    on ESPN's own page."""
+    on ESPN's own page. 8.22.5: with `rows` (the Game Center's styles) the
+    bars go on with the sport's GC_MORE_STATS while the graphic, its heading
+    line included, fits in that many rows, the labels cut short where the
+    width is tight."""
     teams = dig(summary, "boxscore", "teams", default=[]) or []
     home_block, away_block = split_by_side(teams, summary)
     if home_block is None or away_block is None:
@@ -17879,6 +17984,13 @@ def team_stat_sections(summary, league, width):
     keys = left_order + [k for k in right_order if k not in left]
     sport = LEAGUES[league]["sport"]
     wanted = [k for k in GRAPH_STATS.get(sport, []) if k in left or k in right]
+    if rows is not None:
+        for key in GC_MORE_STATS.get(sport, []):
+            if len(wanted) >= rows - 1:
+                break
+            if (key in left or key in right) and key not in wanted:
+                wanted.append(key)
+        wanted = wanted[:max(0, rows - 1)]
 
     away_style = THEME.style(league, away, fallback="away")
     home_style = THEME.style(league, home, fallback="home")
@@ -17890,12 +18002,15 @@ def team_stat_sections(summary, league, width):
     left_char = "▖▗" if clash else "▄"
 
     # one line a stat: label, away number, the two-colour bar, home number
-    labels = {key: GRAPH_LABELS.get(key) or (left.get(key) or right.get(key))[0]
-              for key in wanted}
+    labels = {key: GRAPH_LABELS.get(f"{sport}:{key}") or GRAPH_LABELS.get(key)
+              or (left.get(key) or right.get(key))[0] for key in wanted}
     values = {key: (left.get(key, ("", "-"))[1] or "-", right.get(key, ("", "-"))[1] or "-")
               for key in wanted}
     label_w = min(18, max([len(v) for v in labels.values()] + [6]))
     value_w = max([max(len(a), len(h)) for a, h in values.values()] + [3])
+    if rows is not None:
+        # 8.22.5: a narrow card (Focus's corner) cuts the labels, not the numbers
+        label_w = max(6, min(label_w, width - 2 * value_w - 4 - 12))
     bar_width = clamp(width - label_w - 2 * value_w - 4, 12, 60)
     pictures = UNDER["on"] and sport == "soccer"     # 8.7.0: soccer's as a picture
     items, c0 = [], label_w + 1 + value_w + 1
@@ -46580,7 +46695,8 @@ HELP_TEXT = [
     ("glow (Z)", "a team that scores: its logo's outline pulses in its two colours "
                  "for three seconds; a final's winner on the Scoreboard for five"),
     ("blink (Z)", "a leader's numbers that change blink five times, a yellow square "
-                  "round the photo with them"),
+                  "round the photo with them (in Broadcast the photo's outline pulses "
+                  "three times in a white glow, the name white without one)"),
     ("★ alerts", "your teams' starts, scores and finals flash on the bottom line; a "
                  "score flashes TOUCHDOWN ARKANSAS over the BottomLine for three seconds"),
     ("Settings O", "Game day: Around the Leagues on / off / auto, the live wire, "
@@ -65898,14 +66014,22 @@ class CenterParts:
             word = CENTER_PERIODS.get(self.sport, "BY PERIOD")
         return word, lines
 
-    def picture(self, w, h, big=False):
+    def picture(self, w, h, big=False, field=True):
         """(title, lines) of the sport's own picture, at most w x h, or None:
         the courts' shot charts, the drive chart or the field, the rink's
         shots on goal, the diamond or the scoring plays, the shot map. `big`
-        lets the courts grow past the Standard layout's cap (Focus)."""
+        lets the courts grow past the Standard layout's cap (Focus). 8.22.5:
+        `field` False (Broadcast) - a live football game's drive chart alone,
+        the down and distance under it, the field over it only while there
+        are no drives."""
         s, ev, sm, lg = self.sport, self.event, self.summary, self.league
         if self.pre:
             return None
+        if s == "football" and self.live and not field and sm:
+            chart = football_drive_chart(sm, ev, lg, min(w, 150), h, info_line=True,
+                                         pictures=self.pictures)
+            if chart:
+                return "DRIVE CHART", chart
         if s == "football" and self.live:
             # the field with the ball now, the game's drives under it where
             # they fit (between plays ESPN sometimes drops who has the ball;
@@ -66084,15 +66208,16 @@ class CenterParts:
         lines = render_winbar(self.summary, self.event, self.league, w, rows=rows)[1:]
         return (winprob_caption(self.summary), lines) if lines else None
 
-    def stats(self, w, h):
-        """The team stats as bars (hockey's fifteen, 8.11.0)."""
+    def stats(self, w, h, more=False):
+        """The team stats as bars (hockey's fifteen, 8.11.0). 8.22.5: `more`
+        goes on with the sport's GC_MORE_STATS while they fit in `h` rows."""
         if not self.summary or self.pre:
             return []
         if self.sport == "hockey":
             lines = hockey_center_stats(self.summary, self.event, self.league, w, h)
             if lines:
                 return lines
-        lines, _ = team_stat_sections(self.summary, self.league, w)
+        lines, _ = team_stat_sections(self.summary, self.league, w, rows=h if more else None)
         return lines
 
     def plays(self, w, count):
@@ -66449,6 +66574,11 @@ def gc_panel(canvas, y, x, h, w, title, lines):
     canvas.lines(y + 2, x + 1, lines, w - 2, h - 2)
 
 
+BROADCAST_FOOT = 19     # 8.22.5: football's foot at most - three leaders' photos a line apart
+BROADCAST_SHOT = 12     # 8.22.5: the main shot's rows at least where the photos grow the foot
+BROADCAST_STATS_SHOT = 15   # 8.22.5: and where only the team stats do (THE GAME whole beside it)
+
+
 def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
                  flash, now, bits, halo_art=None, ball_art=None):
     """Broadcast: a scorebug strip across the top in the teams' colours (the
@@ -66463,7 +66593,12 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
     scoreboard's dark in the team's tint (gc_slab), the bulbs and the clock
     on their own box's colour, the clock taking the middle's every column,
     thin rules under the strip. 8.22.3: football's ball beside the timeouts
-    of the team that has it (`ball_art`, a picture of it, else drawn)."""
+    of the team that has it (`ball_art`, a picture of it, else drawn); in
+    football the drive chart alone as the main shot (the field over it
+    gone, the down and distance under it) and the foot as tall as three
+    leaders or the team stats need, the team stats as many as the panel
+    holds; the leaders' photos pulsing three times in a white glow as their
+    numbers change (compose_center_style)."""
     y0, strip_h = 2, 5
     side_w = (width - 26) // 2
     mid_w = width - 2 * side_w          # 8.22.2: the clock takes the odd column
@@ -66553,12 +66688,30 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
         if plays:
             canvas.line(y, 12, plays[0], width - 13)
     y += 2
-    # the main shot: the sport's picture on the left, panels on the right
-    bottom_h = 13
+    # the main shot: the sport's picture on the left, panels on the right.
+    # 8.22.5: football's foot as tall as its three leaders (their photos a
+    # blank line apart) or its team stats need, whichever more - the main
+    # shot keeping BROADCAST_SHOT rows for the photos, BROADCAST_STATS_SHOT
+    # for the team stats - its drive chart alone at the top of it, the field
+    # over it gone
+    third = width // 3
+    bottom_h, players, stats = 13, None, None
+    football = parts.sport == "football" and not parts.pre
+    if football:
+        players = parts.players(third - 2, BROADCAST_FOOT - 2)
+        stats = parts.stats(third - 2, BROADCAST_FOOT - 2, more=True)
+        room = height - y - 1
+        bottom_h = max(13, min(len(players[1]) + 2 if players else 0, room - BROADCAST_SHOT),
+                       min(len(stats) + 2, room - BROADCAST_STATS_SHOT))
+        # (asked again below for the rows there are, where those were more)
+        if players and len(players[1]) > bottom_h - 2:
+            players = None
+        if len(stats) > bottom_h - 2:
+            stats = None
     main_h = height - y - bottom_h - 1
     right_w = 50
     left_w = width - right_w - 1
-    pic = parts.picture(left_w - 4, main_h - 2)
+    pic = parts.picture(left_w - 4, main_h - 2, field=not football)
     if pic:
         gc_panel(canvas, y, 0, main_h, left_w, pic[0], pic[1])
     word, by_period = parts.period()
@@ -66572,6 +66725,12 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
         # are the main shot
         gc_panel(canvas, y, 0, main_h, left_w, story[0], story[1])
         story = None
+    if football and story and by_period and len(story[1]) + 2 > y + main_h - ry:
+        # 8.22.5: short of rows over the taller foot the game's numbers close
+        # up - first the blank row over their panel, then those between parts
+        ry -= 1
+        if len(story[1]) + 2 > y + main_h - ry:
+            story = (story[0], [line for line in story[1] if line.text.strip()])
     for title, lines in ([story] if story else []) + parts.extra(right_w - 2):
         room = y + main_h - ry
         if room < 4:
@@ -66580,15 +66739,17 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
         gc_panel(canvas, ry, left_w + 1, tall, right_w, title, lines)
         ry += tall + 1
     # along the foot: players | team stats | win probability and plays
+    # (8.22.5: the team stats as many as the panel holds)
     by = height - bottom_h
-    third = width // 3
-    players = parts.players(third - 2, bottom_h - 2)
+    if players is None:
+        players = parts.players(third - 2, bottom_h - 2)
     if players:
         gc_panel(canvas, by, 0, bottom_h, third, players[0], players[1])
+    if stats is None:
+        stats = parts.stats(third - 2, bottom_h - 2, more=True)
     gc_panel(canvas, by, third + 1, bottom_h, third - 1, "TEAM STATS",
-             parts.stats(third - 2, bottom_h - 2) or
-             [Line().add("Not started yet." if parts.pre else "None kept for this game.",
-                         "muted")])
+             stats or [Line().add("Not started yet." if parts.pre else
+                                  "None kept for this game.", "muted")])
     win = parts.win(width - 2 * third - 4, rows=4)
     top = by
     if win:
@@ -66615,6 +66776,7 @@ def gc_win_now(summary):
 GC_STRIPE = "▎"             # 8.22.2: a thin LED stripe, Square cards' win gauge
 GC_CARDS_BIG_CLOCK = 134    # 8.22.2: Square cards' clock in big bulbs from this width
 GC_FOCUS_WIDE = 130         # 8.22.2: Focus's clock gets more room from this width
+FOCUS_STATS_ROWS = 5        # 8.22.5: the rows Focus's corner needs for its team stats
 
 
 def gc_win_gauge(win, width, colors):
@@ -66649,7 +66811,9 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
     win probability as an LED gauge, gc_win_gauge; 8.22.3, football's ball
     between the logo and the score of the team that has it, `ball_art`'s
     picture of it, else drawn); the picture, the line score and the game's
-    numbers, the players; win probability; the team stats and the plays."""
+    numbers, the players; the team stats and the plays (8.22.5: the win
+    probability chart's card gone - the gauge says it - and the team stats
+    as many as their card holds)."""
     edge = "4A5563"
     card_h = 11
     gc_box(canvas, 1, 0, card_h, width, "SCORE", edge)
@@ -66722,12 +66886,10 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
         gauge = gc_win_gauge(win, min(34, mid_w) - 2, colors)
         canvas.line(gauge_y, mx + max(0, (mid_w - len(gauge.text)) // 2), gauge, mid_w)
     y = card_h + 1
-    # win probability gets its own card only where the sport has it; its rows
-    # go to the team stats and plays otherwise
-    win = parts.win(width - 4, rows=3)
-    win_h = 5 if win else 0
-    low_h = 12 if win else 17
-    top_h = height - y - win_h - low_h
+    # 8.22.5: the win probability only as the gauge under the clock - the
+    # chart's card went, its rows to the team stats and plays
+    low_h = 17
+    top_h = height - y - low_h
     # the middle column is as wide as the game's numbers need (hockey's and
     # basketball's run longer); the players' column gives up the room
     mid_w = 36
@@ -66820,13 +66982,9 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
         canvas.lines(ry + 1, px + 2, lines, ply_w - 4, tall - 2)
         ry += tall
     y += top_h
-    if win:
-        gc_box(canvas, y, 0, win_h, width, win[0], edge)
-        canvas.lines(y + 1, 2, win[1], width - 4, win_h - 2)
-    y += win_h
     half = width // 2
     gc_box(canvas, y, 0, low_h, half, "TEAM STATS", edge)
-    canvas.lines(y + 1, 2, parts.stats(half - 4, low_h - 2) or
+    canvas.lines(y + 1, 2, parts.stats(half - 4, low_h - 2, more=True) or
                  [Line().add("Not started yet." if parts.pre else "None kept for this game.",
                              "muted")], half - 4, low_h - 2)
     title, plays = parts.plays(width - half - 4, low_h - 2)
@@ -66867,7 +67025,9 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
     goes with the line score and the game's numbers beside or under it, 2
     each team's box score side by side, 3 the team stats as long bars, 4
     every play, 5 the win probability as a tall chart (hockey's and
-    soccer's timeline where there is none)."""
+    soccer's timeline where there is none). 8.22.5: in 1 the team stats
+    fill what the column beside the picture leaves (as many as fit), and in
+    3 as many as the view holds."""
     y0 = 2
     # 8.22.2: on a wide screen more room round the clock, so the scores
     # and the clock's bulbs do not run together
@@ -66974,6 +67134,12 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
             canvas.put(sy, sx, gc_title_text(title).split("  ")[0], "title")
             canvas.lines(sy + 1, sx, lines, side_w - 2, height - sy - 1)
             sy += len(lines) + 2
+        # 8.22.5: the team stats in what is left of the column, as many as fit
+        stats = parts.stats(side_w - 2, height - sy - 1, more=True) \
+            if height - sy >= FOCUS_STATS_ROWS else []
+        if len(stats) > 1:
+            canvas.put(sy, sx, "TEAM STATS", "title")
+            canvas.lines(sy + 1, sx, stats, side_w - 2, height - sy - 1)
     elif view == 2:
         # every player: each team's box score side by side, the away team's
         # on the left; the top performers where the game has no box score
@@ -66996,7 +67162,8 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
                 [Line().add("No box score for this game yet.", "muted")]
             canvas.lines(y + 1, 3, lines, width - 6, room - 1)
     elif view == 3:
-        stats = parts.stats(min(width - 6, 120), room - 1) or \
+        # 8.22.5: as many as the view holds, as many as the corner's at least
+        stats = parts.stats(min(width - 6, 120), room - 1, more=True) or \
             [Line().add("No team stats for this game yet.", "muted")]
         canvas.lines(y + 1, max(3, (width - 120) // 2), stats, min(width - 6, 120), room - 1)
     elif view == 4:
@@ -67031,12 +67198,30 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
         canvas.lines(y + 1, 3, lines, width - 6, room - 1)
 
 
+def glow_face(face, blink):
+    """8.22.5: Broadcast's face(ref, cols, rows) - a player's photo with its
+    outline glowing in white while `blink` (GlowBlinks) says (ref["glow"],
+    the App's center_face), never in the blinking yellow square
+    (ref["outline"]). The player is known by the ref's id, as on the leaders'
+    cards."""
+    def lit_face(ref, cols, rows):
+        ident = str(ref.get("id") or ref.get("name") or "")
+        return face(dict(ref, outline=None, glow=blink.glow(ident)), cols, rows)
+    return lit_face
+
+
 def compose_center_style(style, event, summary, league, width, height, now, flash,
                          favorites, context, art, face, bulb_art, positions, pictures,
                          hockey, blink, view=1, zones=None, halo_art=None, ball_art=None):
     """The Game Center in a style other than the Standard one (8.21.0), as
     [Line] - `height` rows of `width` columns."""
     canvas = Canvas(width, height)
+    if style == "broadcast" and blink is not None:
+        # 8.22.5: Broadcast's players' photos (their names without one) pulse
+        # in a white glow as their numbers change, not in the yellow square
+        blink = GlowBlinks(blink)
+        if face is not None:
+            face = glow_face(face, blink)
     parts = CenterParts(event, summary, league, face, blink, positions, pictures)
     gc_header(canvas, width, event, league, context, style, summary, zones)
     bits = gc_live_bits(event, summary, league, hockey)
@@ -68463,17 +68648,23 @@ INFO_GAME_CENTER = [
                    "gold lower third, the sport's picture as the main shot with the "
                    "line score and the game's numbers on gold-plated panels beside it, "
                    "and the players, team stats, win probability and plays along the "
-                   "foot. SQUARE CARDS: every part on a square card with its title in "
+                   "foot (football's drive chart alone as the main shot, the down and "
+                   "distance under it, and a taller foot with three leaders and more "
+                   "team stats, 8.22.5; a leader's photo pulses three times in a white "
+                   "glow as their numbers change). SQUARE CARDS: every part on a square "
+                   "card with its title in "
                    "the border, in the same place in every sport - the score card (the "
                    "scores, football's ball between the logo and the score of the team "
                    "that has it, and between them the clock in bulbs, the period under it, "
                    "the win probability as an LED gauge of thin stripes with each "
-                   "side's number at its end), the picture, the line score and the "
-                   "game's numbers, the players, win probability, team stats and plays. "
+                   "side's number at its end - the only win probability there), the "
+                   "picture, the line score and the game's numbers, the players, the "
+                   "team stats (as many as their card holds, 8.22.5) and plays. "
                    "FOCUS: a slim score strip (the clock in bulbs between the scores) "
                    "and one view at a time, as big as the window lets it - "
-                   "1 the picture (basketball's courts as wide as the screen), 2 both "
-                   "box scores side by side, 3 the team stats as long bars, 4 every "
+                   "1 the picture (basketball's courts as wide as the screen; else the "
+                   "line score, the game's numbers and the team stats beside it), 2 "
+                   "both box scores side by side, 3 the team stats as long bars, 4 every "
                    "play, 5 win probability as a tall chart (hockey's and soccer's "
                    "timeline, goals and cards where there is none); 1 to 5, Tab or a "
                    "click on a tab picks one. Every style keeps the title bars, the "
@@ -68586,7 +68777,9 @@ INFO_GAME_CENTER = [
                     "drive a bar outlined in a light shade of the offense's colours with "
                     "a point where it ended and a strip of grass between it and the next, "
                     "a small football for the ball and a yellow line to gain, and each "
-                    "result on an outlined card of its own"),
+                    "result on an outlined card of its own. In the Broadcast style it is "
+                    "the main shot alone while the game is on, the down and distance "
+                    "under it (8.22.5)"),
     ("the field", "football, THE FIELD when the screen has no room for the drive chart: "
                   "the ball, the blue line of scrimmage, the yellow line to gain, the end "
                   "zones in the teams' colours; down and distance under it"),
@@ -68598,7 +68791,10 @@ INFO_GAME_CENTER = [
                 "Kitty, Ghostty or WezTerm each in his photo. As many of the three as the room "
                 "holds. When a leader's numbers change, the new ones blink five times "
                 "before they stay, and a square yellow outline blinks round the photo "
-                "with them (the name lights up yellow without one) (7.5.0)"),
+                "with them (the name lights up yellow without one) (7.5.0); in the "
+                "Broadcast style the photo's outline pulses three times in a white "
+                "glow instead, as a scoring team's logo does, and the name lights "
+                "up white without one (8.22.5)"),
     ("the diamond", "baseball, THE DIAMOND: ◆ a runner on that base (in the batting "
                     "team's colour), the count, the outs, who is pitching to whom and how "
                     "each is doing today"),
@@ -68624,7 +68820,9 @@ INFO_GAME_CENTER = [
                        "rebounds and assists; in Kitty, Ghostty or WezTerm each team's best is in "
                        "the player's photo. Where the screen has no room for the card, THE GAME "
                        "names each side's top scorer. A player's numbers that change blink "
-                       "five times, the photo's square yellow outline with them (7.5.0)"),
+                       "five times, the photo's square yellow outline with them (7.5.0; in "
+                       "Broadcast the photo's outline pulses three times in a white glow, "
+                       "8.22.5)"),
     ("GOALS, GOALIES", "hockey, under the home team's logo: every goal - period, time, "
                        "team, scorer, PP, SH or EN, the assists where they fit - and "
                        "each goalie's saves; BY PERIOD and THE GAME (shots, the strength, "
@@ -87106,7 +87304,10 @@ class App:
         square yellow outline, False for it without (frames of one picture,
         made off the main thread, which is asked for whenever the photo is
         drawn so it is ready when the numbers change). 8.2.0: the photo from
-        photo_for, so MLS's and College Hockey News's players have theirs."""
+        photo_for, so MLS's and College Hockey News's players have theirs.
+        8.22.5: ref["glow"] given (Broadcast's), the photo's outline glowing
+        in white at that level (LeaderBlinks.glow, 0 to 3; None: the photo
+        as it is) - frames of its glow sheet, made the same way."""
         if not (ref.get("id") and self.graphics.enabled):
             return []
         url, name = self.photo_for(league, ref)
@@ -87118,7 +87319,21 @@ class App:
         if not size:
             return []
         c, r = fit_cells(size, cols, rows, self.cell)
-        if c and r and 2 * r <= IMAGE_MAX:
+        if c and r and "glow" in ref and LEADER_GLOW_FRAMES * r <= IMAGE_MAX:
+            cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
+            key = ("leaderglow", name, c, r, cell, self.crt_phosphor)
+            tint = self.graphics.tint
+
+            def make():
+                sheet = glow_sheet(png, c, r, cell, (LEADER_GLOW,))
+                return tint(sheet) if sheet and tint else sheet
+            sheet = self.sheets.get(key, make)
+            if sheet and ref.get("glow") is not None:
+                image_id = self.graphics.place(key, sheet, c, LEADER_GLOW_FRAMES * r,
+                                               tinted=True, moving=True)
+                if image_id:
+                    return image_cells(image_id, c, r, ref["glow"] * r)
+        elif c and r and 2 * r <= IMAGE_MAX:
             cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
             key = ("outline", name, c, r, cell, self.crt_phosphor)
             tint = self.graphics.tint
