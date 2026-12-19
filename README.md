@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.21.1 to 8.22.0)
+### Upgrading from an earlier version (for example 8.21.2 to 8.22.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -626,7 +626,7 @@ Every sport adds WIN PROBABILITY (ESPN's model: the game's swing as a line, each
 | Style | The layout |
 | --- | --- |
 | **Standard** | the score band with the logos and bulbs, the sport's picture, and the cards under it (all of the above) |
-| **Broadcast** | TV graphics: a scorebug strip across the top in the teams' colours (each logo and title bar outside, the score in bulbs on a dark slab, the clock between on black with a gold rim), the last play on a gold lower third, the sport's picture as the main shot with the line score and the game's numbers on gold-plated panels beside it, and the players, team stats, win probability and plays along the foot |
+| **Broadcast** | TV graphics: a scorebug strip across the top in the teams' colours (each logo straight on its team's colour, the title bar beside it with the shots on goal, fouls or timeouts under the name on chips of a darker shade, the score in bulbs on a dark slab, the clock between on black with a gold rim), the last play on a gold lower third, the sport's picture as the main shot with the line score and the game's numbers on gold-plated panels beside it, and the players, team stats, win probability and plays along the foot |
 | **Square cards** | every part on a square card with its title in the border, in the same place in every sport: the score card (title bars, logos, bulbs, the state and a win-probability bar), then the picture, the line score and the game's numbers, the players, win probability, team stats and plays |
 | **Focus** | a slim score strip and one view at a time, as big as the window lets it: 1 the sport's picture (basketball's courts as wide as the screen) with the line score and the game's numbers, 2 both box scores side by side, 3 the team stats as long bars, 4 every play, 5 win probability as a tall chart (hockey's and soccer's timeline, goals and cards, where there is none); 1 to 5, Tab or a click on a tab picks the view |
 
