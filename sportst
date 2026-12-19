@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.21.2"
+VERSION = "8.22.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -8007,6 +8007,8 @@ class LineBook:
                 self.dirty = True
         if read.get("pick") and not entry.get("first"):
             entry["first"] = {"t": read.get("t") or int(time.time()), "pick": read["pick"]}
+            if read.get("v"):
+                entry["first"]["v"] = read["v"]        # 8.22.0: the sportst that made it
             self.dirty = True
         # 8.18.0: the news as sportst first saw it, for game_news to tell what
         # has broken since; the read itself is kept without it
@@ -14258,13 +14260,15 @@ RESULT_HAIR = "subborder"   # 8.12.3: the rule under a group's column headers
 
 def read_of(row):
     """sportst's read on one game from its Betting row, kept small for the
-    line book: {"t", "pick" (the bet it rates highest, if any), "lean"
-    (the side it gives the best chance: home, away, or a soccer draw), "proj"
-    (its projected score)} - None without a projection."""
+    line book: {"t", "v" (8.22.0: the sportst that read it, so a track
+    record can tell one version's reads from another's), "pick" (the bet it
+    rates highest, if any), "lean" (the side it gives the best chance: home,
+    away, or a soccer draw), "proj" (its projected score)} - None without a
+    projection."""
     model = (row or {}).get("model")
     if not model:
         return None
-    read = {"t": int(time.time())}
+    read = {"t": int(time.time()), "v": VERSION}
     pick = row.get("pick")
     if pick:
         read["pick"] = {key: (round(pick[key], 4) if isinstance(pick.get(key), float)
@@ -34818,6 +34822,21 @@ STALE_SHARE = 0.5       # explain_edge: a book's price alone off the fair line b
 EXPLAINED_MOST = 2.0    # ... and an edge it explains no more than this many warning
                         # bars: further off is a market the book has stopped minding
 MOVED_AGAINST = 0.03    # ... the market's chance of the bet down this much since the open
+# 8.22.0: an early read - an edge past the warning bar on a college basketball
+# spread or total, read OPEN_HOURS or more before the start, no news against
+# it and the market not moved against it since the open - is the reads ahead
+# of the market, not news it has: the line moves its way by the close more
+# often than not. Rebuilt from public data at the opening line 13 hours out
+# (Nov 3 - Dec 18 2026), such edges beat the closing line by 6.8% +/- 1.6% a
+# bet on the 127 games the week that suggested it never saw (men's 9.6% +/-
+# 3.3% on 31, women's 5.9% +/- 1.8% on 96), and by 8.1% +/- 3.0% on 23 with
+# the weights fitted only on the weeks before each game; the moneylines there,
+# nine of ten underdogs, did not (-3.8% +/- 1.7%, 10). Near the start an edge
+# that big is still news more often than not (the line book's Dec 12-13
+# picks). The bet is rated at the warning bar's edge, two stars at most
+# (STAR_CAPPED).
+EARLY_LEAGUES = ("cbb", "wcbb")
+EARLY_KINDS = ("spread", "total")
 # 8.18.0: ESPN's injury report, league-wide - where it lists more than its
 # game files do (men's college basketball's and college football's are empty)
 INJURY_LEAGUES = {"nfl", "nba", "wnba", "nhl", "mlb"}
@@ -35423,6 +35442,9 @@ def explain_edge(bet, model, league):
       not honour - no bet;
     'moved': no news found, but the market has moved against it since the
       open by MOVED_AGAINST or more - no bet;
+    'early' (8.22.0): none of those, on a spread or total in EARLY_LEAGUES
+      read OPEN_HOURS or more before the start, the open line known - the
+      reads ahead of the market: the bet stands at the warning bar's edge;
     'none': no news found - no bet.
     `edge` is None where the bet goes."""
     dec = bet.get("dec")
@@ -35468,12 +35490,19 @@ def explain_edge(bet, model, league):
         gone = (then_p - bare_p) * 100
         return "moved", f"moved {gone:.0f} pts of chance against it since the open, " \
             "no news found", None
+    hours = (model or {}).get("hours")
+    if league in EARLY_LEAGUES and kind in EARLY_KINDS and hours is not None and \
+            hours >= OPEN_HOURS and then_p is not None and bare_p is not None:
+        # 8.22.0: the reads ahead of the market (EARLY_LEAGUES)
+        return "early", f"early read, {hours:.0f}h out: edge held to " \
+            f"{BETTING.edge_warn:g}%", BETTING.edge_warn / 100.0
     return "none", "no news found", None
 
 
 # 8.18.0: why sportst made a pick, kept with it for the track record
-WHY_WORDS = {"open": "at the open", "news": "after news", "stale": "stale line",
-             "rest": "rest", "wind": "wind"}
+# (8.22.0: an early read, explain_edge's)
+WHY_WORDS = {"open": "at the open", "early": "early read", "news": "after news",
+             "stale": "stale line", "rest": "rest", "wind": "wind"}
 # 8.18.0: why a flagged bet stays flagged (explain_edge's), where room is short:
 # "no bet: " and these fit the Ledger's narrowest bet column (17)
 WARN_SHORT = {"news": "news", "off": "off mkt", "moved": "moved", "none": "no news"}
@@ -35494,13 +35523,14 @@ def news_age(when):
 
 def pick_why(pick, model):
     """Why sportst made a pick (8.18.0, WHY_WORDS' keys; '' for none of
-    them): the news or the stale line explain_edge found; else a move still
-    to come that makes half or more of sportst's difference with the fair
-    line (rest, news, the wind); else a read made OPEN_HOURS or more before
-    the start of a line that has not moved since the open."""
+    them): the news, the stale line or the early read (8.22.0) explain_edge
+    found; else a move still to come that makes half or more of sportst's
+    difference with the fair line (rest, news, the wind); else a read made
+    OPEN_HOURS or more before the start of a line that has not moved since
+    the open."""
     if not pick or not model:
         return ""
-    if pick.get("why") in ("stale", "news"):
+    if pick.get("why") in ("stale", "news", "early"):
         return pick["why"]
     market = "total" if pick["kind"] == "total" else "margin"
     fair = model.get("fair") or {}
@@ -35968,7 +35998,9 @@ def rate_bet(bet, event, model, min_edge):
     Settings, Betting, Check the news is off): news against the bet's side
     drops it; a stale line, or an edge the moves still to come make alone,
     is rated on the fair line and those moves, two stars at most; a price
-    further off, or no news found, stays flagged."""
+    further off, or no news found, stays flagged. 8.22.0: an early read (a
+    college basketball spread or total 12 hours or more out, EARLY_LEAGUES)
+    is rated at the warning bar's edge, two stars at most."""
     ev = bet["ev"]
     stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     agree, disagree = [], []
@@ -43718,8 +43750,9 @@ def info_track(app, league):
            "league's picks earn an edge-rating star once 200 of them have beaten the close "
            "by one standard error, two by two, and lose one once 50 have lost to it by "
            "two. By why (8.18.0): the picks against the close by why each was made - at "
-           "the open (a line that had not moved yet), after news, a stale line, or a "
-           "move still to come for rest or the wind.")] + track_report(records, league))
+           "the open (a line that had not moved yet), an early read (8.22.0), after news, "
+           "a stale line, or a move still to come for rest or the wind.")] +
+          track_report(records, league))
 
 
 def info_betting(league):
@@ -43823,7 +43856,11 @@ def info_betting(league):
          "or better than the market's even at the open, is flagged 'off the market'; "
          "with no news found it is flagged 'no news found' (or 'moved, no news', the "
          "market having moved against it since the open), not rated: an edge that big "
-         "is nearly always news sportst lacks. Moneylines of +300 or longer are never picked or flagged; a price of "
+         "is nearly always news sportst lacks. 8.22.0: in college basketball a spread "
+         "or total read 12 hours or more before the start is an early read instead - "
+         "the reads ahead of the market, which moves their way by the close more often "
+         "than not - rated with its edge held to the warning bar, two stars at most. "
+         "Moneylines of +300 or longer are never picked or flagged; a price of "
          "+200 or more stops at two (8.16.0: the signals no longer count)"),
         ("STAKE", "a suggested bet size in units, where 1u is 1% of your bankroll: one "
          "eighth of the Kelly-criterion stake, capped at 2u. Kelly is the bet size "
@@ -43856,9 +43893,9 @@ def info_betting(league):
         ("no edge", "the bets with no edge, on one line; their prices are in the books' "
                     "table"),
         ("why", "why sportst made its bet (8.18.0: what explained an edge over the "
-                "warning - a stale line, a move still to come - else at the open, after "
-                "news, rest or the wind), then the reads and signals for and against it: "
-                "shown, not counted in its rating (8.16.0)"),
+                "warning - a stale line, a move still to come, an early read (8.22.0) - "
+                "else at the open, after news, rest or the wind), then the reads and "
+                "signals for and against it: shown, not counted in its rating (8.16.0)"),
         ("BAL by 2.2", "sportst's projected winning margin, both win chances, and the "
          "projected score"),
         ("Fair line 90%", "where sportst starts (8.16.0): the books' consensus with the "
@@ -78445,7 +78482,9 @@ SETTING_GROUPS = [
          "help": "An edge bigger than this is checked against the news (Check the "
                  "news) and flagged instead of rated where nothing explains it: one "
                  "that big almost always means news the market has and sportst does "
-                 "not (a player ruled out), not a bargain. A price of +300 or longer "
+                 "not (a player ruled out), not a bargain. In college basketball a "
+                 "spread or total 12 hours or more out is an early read instead, "
+                 "rated at this edge (two stars at most). A price of +300 or longer "
                  "is never rated, nor flagged."},
         {"key": "betting_news", "label": "Check the news", "kind": "bool",
          "help": "An edge past the Edge warning is checked against the news before it "
@@ -78454,8 +78493,10 @@ SETTING_GROUPS = [
                  "the open. News against the bet's side drops the bet; a stale line (a "
                  "book still where the market opened), or an edge the moves still to "
                  "come make alone (rest, the wind, news), is rated on the market and "
-                 "those moves (two stars at most); a price further off, or no news "
-                 "found, stays flagged - the reason shown either way. News since "
+                 "those moves (two stars at most), and an early read in college "
+                 "basketball at the Edge warning (two stars at most); a price further "
+                 "off, or no news found, stays flagged - the reason shown either way. "
+                 "News since "
                  "sportst first read a game also moves its line. Off: such an edge is "
                  "only flagged."},
         {"key": "betting_weather", "label": "Weather at the start", "kind": "bool",
