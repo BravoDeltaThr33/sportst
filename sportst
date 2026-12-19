@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.2"
+VERSION = "8.22.4"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -9253,15 +9253,21 @@ WIKIMEDIA_HOST = "upload.wikimedia.org"
 # 8.0.0: Wikimedia's thumbnail host (Wikipedia's own pages use it) serves
 # the college baseball marks. Wikimedia's robot policy is against a program
 # that says it is a browser (upload.wikimedia.org often answers sportst's
-# USER_AGENT HTTP 429), so the thumbnail host is asked with sportst's own name.
+# USER_AGENT HTTP 429), so the thumbnail host is asked with sportst's own
+# name - and since 8.22.4 upload.wikimedia.org too (http_bytes).
 WIKIMEDIA_THUMBS = "thumb.wikimedia.org"
 WIKIMEDIA_AGENT = f"sportst/{VERSION} (terminal sports app; Python urllib)"
+# 8.22.4: the files sportst reads itself (image_decode); a drawing (SVG) or a
+# WebP comes only as a thumbnail, which Wikimedia makes a PNG
+WIKIMEDIA_READABLE = (".png", ".jpg", ".jpeg")
+WIKIMEDIA_AS_PNG = (".svg", ".webp")
 
 
 def wikimedia_url(name, px=0):
     """A file on Wikimedia's image servers: a thumbnail `px` wide (always a
-    PNG, even for an SVG), or with no px the original. Names starting "en:"
-    live on English Wikipedia rather than Commons."""
+    PNG for an SVG and, since 8.22.4, a WebP: Wikimedia makes the PNG when
+    the thumbnail's name ends .png), or with no px the original. Names
+    starting "en:" live on English Wikipedia rather than Commons."""
     import hashlib
     repo = "commons"
     if name.startswith("en:"):
@@ -9272,16 +9278,29 @@ def wikimedia_url(name, px=0):
     base = f"https://{WIKIMEDIA_HOST}/wikipedia/{repo}"
     if not px:
         return f"{base}/{digest[0]}/{digest[:2]}/{quoted}"
-    tail = ".png" if name.lower().endswith(".svg") else ""
+    tail = ".png" if name.lower().endswith(WIKIMEDIA_AS_PNG) else ""
     return f"{base}/thumb/{digest[0]}/{digest[:2]}/{quoted}/{px}px-{quoted}{tail}"
 
 
 def wikimedia_thumb(name, px=250):
     """A file's thumbnail `px` wide from Wikimedia's thumbnail host (always
-    a PNG for an SVG), as wikimedia_url gives it on upload.wikimedia.org
-    (8.0.0). Use a width Wikimedia keeps ready (120, 250)."""
+    a PNG for an SVG or a WebP), as wikimedia_url gives it on
+    upload.wikimedia.org (8.0.0). Use a width Wikimedia keeps ready (120,
+    250, 330, 500 ...): it answered 200 pixels HTTP 400 (8.22.4)."""
     return wikimedia_url(name, px).replace(f"https://{WIKIMEDIA_HOST}/",
                                            f"https://{WIKIMEDIA_THUMBS}/", 1)
+
+
+def wikimedia_urls(name, px=250):
+    """Where a Wikimedia file's picture comes from, in turn (8.22.4): its
+    thumbnail `px` wide from the thumbnail host, the same thumbnail from
+    upload.wikimedia.org, then the file itself where sportst reads it (a
+    PNG or a JPEG; a drawing or a WebP comes only as a thumbnail). A
+    thumbnail wider than its file is the file, scaled up."""
+    urls = [wikimedia_thumb(name, px), wikimedia_url(name, px)]
+    if name.lower().endswith(WIKIMEDIA_READABLE):
+        urls.append(wikimedia_url(name))
+    return urls
 
 
 def on_wikimedia(url):
@@ -9489,10 +9508,10 @@ def shrink_image(image, target=LOGO_SOURCE_PX):
 
 
 def http_bytes(url, timeout=15):
-    # Wikimedia's thumbnail host is asked as sportst (WIKIMEDIA_AGENT,
-    # 8.0.0); everything else as before
-    agent = WIKIMEDIA_AGENT if urllib.parse.urlsplit(url).hostname == WIKIMEDIA_THUMBS \
-        else USER_AGENT
+    # Wikimedia's image servers are asked as sportst (WIKIMEDIA_AGENT): the
+    # thumbnail host since 8.0.0, upload.wikimedia.org since 8.22.4 (its robot
+    # policy turned the browser's name away); everything else as before
+    agent = WIKIMEDIA_AGENT if on_wikimedia(url) else USER_AGENT
     request = urllib.request.Request(url, headers={"User-Agent": agent,
                                                    "Accept": "image/png,*/*"})
     return net_read(request, timeout)[0]
@@ -15624,6 +15643,18 @@ def render_upset_banner(event, width):
     return [Line().add("▲ Upset  ", "upset").add(upset["note"], "upsetsoft")]
 
 
+def wrap_banner(line, width):
+    """An upset line (render_upset_banner) in lines no wider than `width`
+    (8.22.4: beside a College Football Playoff game's corner): a live
+    game's bar on a line of its own when the two do not fit, its note
+    wrapped under it."""
+    if len(line.text) <= width:
+        return [line]
+    if line[0][1] == "upsetbar":
+        return [Line(line[:1])] + wrap_words(Line(line[1:]), width)
+    return wrap_words(line, width)
+
+
 def render_betting(event, league, width, max_moves=8):
     line = event.get("line")
     lines = []
@@ -16198,9 +16229,21 @@ CFB_CONFERENCE_NAMES = [
 ]
 CFB_CONFERENCE_LOGO = "https://a.espncdn.com/i/teamlogos/ncaa_conf/500/{}.png"
 
+# The College Football Playoff's own pictures on Wikimedia Commons: its mark
+# and its title game's logo - the bracket's (8.10.0) and, since 8.22.4, the
+# Scoreboard corner's for the first round and the National Championship
+CFP_MARK = "College_Football_Playoff_Logo_(2026_Update).svg"
+CFP_TITLE_LOGO = "College_Football_National_Championship_logo.svg"
+
 # A bowl from the game's note (ESPN's, sponsor and all): its name and its
-# logo on Wikipedia ("en:" files live there, not on Commons). The six big
-# bowls come before the Playoff, whose games they host.
+# logo on Wikipedia ("en:" files live there, not on Commons), the one its
+# article's infobox shows, fetched as Wikimedia's 250-pixel thumbnail
+# (corner_ref). A row is named as the bowl is now, with its older names in
+# its pattern. The six big bowls come before the Playoff, whose games they
+# host. 8.22.4: every bowl ESPN lists from 2024-25 to 2026-27 has its logo,
+# and the Playoff's games theirs (in 8.22.2, 17 of 2026-27's 48 games had
+# none: ten named no file, two a file Wikipedia no longer has, and five
+# bowls new that season had no row, so no corner at all).
 CFB_BOWLS = [
     (r"\brose bowl\b", "Rose Bowl", "en:Rose_Bowl_Game_logo.svg"),
     (r"\bsugar bowl\b", "Sugar Bowl", "en:Sugar_Bowl_Logo.svg"),
@@ -16208,11 +16251,11 @@ CFB_BOWLS = [
     (r"\bcotton bowl\b", "Cotton Bowl", "en:Cotton_Bowl_logo.svg"),
     (r"\bfiesta bowl\b", "Fiesta Bowl", "en:Fiesta_Bowl_Logo.svg"),
     (r"\bpeach bowl\b", "Peach Bowl", "en:Peach_Bowl_logo.svg"),
-    (r"\bcitrus bowl\b", "Citrus Bowl", "en:Citrus_Bowl_logo_2026.png"),
+    (r"\bcitrus bowl\b", "Citrus Bowl", "en:Ethos_Citrus_Bowl.png"),
     (r"\breliaquest bowl\b|\boutback bowl\b", "ReliaQuest Bowl", "en:ReliaQuest_Bowl_logo.png"),
     (r"\bgator bowl\b", "Gator Bowl", "en:TaxSlayer_Gator_Bowl_logo.svg"),
     (r"\balamo bowl\b", "Alamo Bowl", "en:Valero_Alamo_Bowl_logo.svg"),
-    (r"\bholiday bowl\b", "Holiday Bowl", "en:Holiday_Bowl_26.png"),
+    (r"\bholiday bowl\b", "Holiday Bowl", "en:The_Onion_Holiday_Bowl_logo.png"),
     (r"\blas vegas bowl\b", "Las Vegas Bowl", "en:Las_Vegas_Bowl_35.png"),
     (r"\bsun bowl\b", "Sun Bowl", "en:Old_El_Paso_Sun_Bowl_logo.png"),
     (r"\bliberty bowl\b", "Liberty Bowl", "en:AutoZone_Liberty_Bowl_logo.svg"),
@@ -16234,22 +16277,30 @@ CFB_BOWLS = [
     (r"\bla bowl\b", "LA Bowl", "en:LA_Bowl_Logo.png"),
     (r"\bnew mexico bowl\b", "New Mexico Bowl", "en:New_Mexico_Bowl_logo.png"),
     (r"\bfrisco bowl\b", "Frisco Bowl", "en:Frisco_Bowl_logo_26.png"),
+    (r"\bfrisco football classic\b|\bxbox bowl\b", "Frisco Football Classic",
+     "en:Frisco_Football_Classic.png"),
     (r"\bboca raton bowl\b", "Boca Raton Bowl", "en:Cure_Boca_Raton_Bowl_logo.png"),
     (r"\bmyrtle beach bowl\b", "Myrtle Beach Bowl", "en:Myrtle_Beach_Bowl_logo_26.png"),
     (r"\bcure bowl\b", "Cure Bowl", "en:CureBowlLogo24.svg"),
     (r"\bpotato bowl\b", "Famous Idaho Potato Bowl", "en:Famous_Idaho_Potato_Bowl_Logo.svg"),
-    (r"\bcamellia bowl\b", "Camellia Bowl", ""),
-    (r"\bnew orleans bowl\b", "New Orleans Bowl", ""),
-    (r"\b68 ventures bowl\b", "68 Ventures Bowl", ""),
-    (r"\bbahamas bowl\b", "Bahamas Bowl", ""),
-    (r"\bsalute to veterans bowl\b", "Salute to Veterans Bowl", ""),
-    (r"\bxbox bowl\b", "Xbox Bowl", ""),
-    (r"\bgameabove sports bowl\b|\bquick lane bowl\b", "GameAbove Sports Bowl", ""),
-    (r"\brate bowl\b", "Rate Bowl", ""),
-    (r"\bpop-tarts bowl\b", "Pop-Tarts Bowl", ""),
-    (r"\bcelebration bowl\b", "Celebration Bowl", ""),
-    (r"\bnational championship\b", "National Championship", ""),
-    (r"\bcollege football playoff\b", "College Football Playoff", ""),
+    (r"\bsalute to veterans bowl\b|\bcamellia bowl\b", "Salute to Veterans Bowl",
+     "en:Salute_to_Veterans_Bowl_logo.webp"),
+    (r"\bnew orleans bowl\b", "New Orleans Bowl", "en:AWM_New_Orleans_Bowl_logo.png"),
+    (r"\b68 ventures bowl\b", "68 Ventures Bowl", "en:68_Ventures_Bowl_Logo.png"),
+    (r"\bbahamas bowl\b", "Bahamas Bowl", "en:Bahamas_Bowl_logo.webp"),
+    (r"\bgameabove sports bowl\b|\bquick lane bowl\b", "GameAbove Sports Bowl",
+     "en:GameAbove_Sports_Bowl.png"),
+    (r"\bcactus bowl\b|\brate bowl\b", "Cactus Bowl", "en:Cactus_Bowl_logo.webp"),
+    (r"\bpop-tarts bowl\b", "Pop-Tarts Bowl", "en:Pop-Tarts_Bowl.png"),
+    (r"\bpoinsettia bowl\b", "Poinsettia Bowl", "en:Poinsettia_Bowl_logo.svg"),
+    (r"\bsan juan bowl\b", "San Juan Bowl", "en:San_Juan_Bowl_logo.png"),
+    (r"\bpuerto rico bowl\b", "Puerto Rico Bowl", "en:Puerto_Rico_Bowl_logo.png"),
+    (r"\bcelebration bowl\b", "Celebration Bowl", "en:Celebration_Bowl_Logo.png"),
+    # the BCS's title game (to January 2014) is not given the Playoff's logo:
+    # a drawn cup over its name, as before
+    (r"\bbcs national championship\b", "National Championship", ""),
+    (r"\bnational championship\b", "National Championship", CFP_TITLE_LOGO),
+    (r"\bcollege football playoff\b", "College Football Playoff", CFP_MARK),
 ]
 
 # The College Football Playoff's own trophy (8.22.1), on every game of the
@@ -16375,11 +16426,34 @@ CORNER_GAP = 3            # columns kept clear between the text and the corner
 CORNER_MIN_ROWS = 4
 CORNER_MAX_ROWS = 14
 CORNER_MAX_COLS = 30
+# 8.22.4: a College Football Playoff game's corner is always this many rows
+# - its trophy about nine rows tall over the game's name, or as tall as the
+# corner beside the game's logo - the lines beside it wrapped or moved down
+# to leave the room (clear_corner); it had what the first lines left it, so
+# a game's upset line, last play or betting rule could leave four rows
+CFP_CORNER_ROWS = 11
 CORNER_CAPTION = "@F5CE4E~b"   # a trophy's name, in its gold
+# 8.22.4: a bowl's logo that shows under this share of its detail on the dark
+# screen is lettered for a light page (bowl_on_screen): the Playoff's mark
+# (0.68 of it shows), the Rose Bowl's (0.58), the First Responder Bowl's
+# (0.35), the title game's (0.25); every other bowl's shows 0.82 or more
+BOWL_DIM = 0.75
 
 
 def _corner_slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def bowl_logo_id(name, image):
+    """The logo cache's name for a bowl's logo (8.22.4): the bowl's and a
+    short hash of its file, so a bowl given another file (a new sponsor's
+    logo) is fetched afresh, not shown as it was kept. The Scoreboard's
+    corner and the bracket's box share it."""
+    import hashlib
+    ident = "bowl-" + _corner_slug(name)
+    if not image:
+        return ident
+    return f"{ident}-{hashlib.md5(image.encode('utf-8')).hexdigest()[:6]}"
 
 
 def cfp_trophy():
@@ -16407,7 +16481,8 @@ def cfb_corner(event, league):
     championship, the two teams of one conference), then a rivalry's trophy
     from the two teams - or None. The same before, during and after it.
     A College Football Playoff game's bowl (8.22.1) has the Playoff's trophy
-    too, as "trophy" (cfp_trophy)."""
+    too, as "trophy" (cfp_trophy); one that no bowl hosts has the Playoff's
+    own logo (8.22.4: CFP_MARK, the title game CFP_TITLE_LOGO)."""
     if league != "cfb" or not event:
         return None
     away, home = event.get("away") or {}, event.get("home") or {}
@@ -16415,14 +16490,15 @@ def cfb_corner(event, league):
     playoff = bool(note and CFP_NOTE.search(note))
     for pattern, name, image in CFB_BOWLS:
         if note and re.search(pattern, note):
-            spot = {"kind": "bowl", "id": "bowl-" + _corner_slug(name), "name": name,
+            spot = {"kind": "bowl", "id": bowl_logo_id(name, image), "name": name,
                     "image": image}
             if playoff or (name in CFP_HOSTS and CFP_HOST_ROUND.search(note)):
                 spot["trophy"] = cfp_trophy()
             return spot
     if playoff:                                # a Playoff game no row names (8.22.1)
-        return {"kind": "bowl", "id": "bowl-college-football-playoff",
-                "name": "College Football Playoff", "image": "", "trophy": cfp_trophy()}
+        name = "College Football Playoff"
+        return {"kind": "bowl", "id": bowl_logo_id(name, CFP_MARK), "name": name,
+                "image": CFP_MARK, "trophy": cfp_trophy()}
     if "championship" in note and "fcs" not in note:
         conference = str(away.get("conference") or "")
         if conference != str(home.get("conference") or "") or \
@@ -16585,13 +16661,11 @@ def trophy_id(name, image, crop=None):
 def trophy_photo_urls(image, crop=None):
     """Where a trophy's photo comes from (CFB_TROPHIES): your own, by its
     key, read with no request (picture_bytes, 8.0.0); else a Wikimedia
-    file's thumbnail, then the file itself where it is not a drawing."""
+    file's thumbnail, then the file itself where sportst reads it
+    (wikimedia_urls: the thumbnail host first since 8.22.4)."""
     if image.startswith("sportst:"):
         return [image]
-    urls = [wikimedia_url(image, 500 if crop else 250)]
-    if not image.lower().endswith(".svg"):
-        urls.append(wikimedia_url(image))
-    return urls
+    return wikimedia_urls(image, 500 if crop else 250)
 
 
 def crop_rgba(image, box):
@@ -16645,13 +16719,37 @@ def bowl_and_trophy(bowl, trophy, cols, rows, cell):
     return png_encode(width, height, canvas), used
 
 
+def bowl_on_screen(image):
+    """A bowl's logo (RGBA) as the Scoreboard's dark corner shows it
+    (8.22.4). One that shows under BOWL_DIM of its detail there
+    (dark_on_screen) - black words, made for a light page - has its black
+    made white, as the bracket shows the Playoff's own marks (light_on_dark,
+    8.10.0), or, where that still shows too little, goes on the racing
+    corner's light plate (on_plate, 8.8.0); any other is as it is."""
+    if not dark_on_screen(image, BOWL_DIM):
+        return image
+    light = light_on_dark(image)
+    return on_plate(image) if dark_on_screen(light, BOWL_DIM) else light
+
+
+def bowl_screen_png(png):
+    """bowl_on_screen for a logo's PNG (8.22.4): the PNG of it as the corner
+    shows it; b"" where it shows as it came, or sportst cannot read it."""
+    image = png_decode(png)
+    if image is None:
+        return b""
+    shown = bowl_on_screen(image)
+    return b"" if shown is image else png_encode(*shown)
+
+
 def corner_ref(item):
     """The corner's picture as the logo store asks for it ("corner" league):
-    a bowl's logo, a Wikimedia file's thumbnail then the file itself where
-    it is not a drawing (one smaller than the thumbnail has none); a
-    trophy's photo (trophy_photo_urls), with how to cut it; a conference's
-    logo from ESPN. None when it has no picture to fetch (a drawn trophy).
-    An item that carries its own (cfp_trophy, 8.22.1) is taken at its word."""
+    a bowl's logo, its Wikimedia file's thumbnail - from the thumbnail host,
+    then upload.wikimedia.org (8.22.4) - then the file itself where sportst
+    reads it (wikimedia_urls); a trophy's photo (trophy_photo_urls), with
+    how to cut it; a conference's logo from ESPN. None when it has no
+    picture to fetch (a drawn trophy). An item that carries its own
+    (cfp_trophy, 8.22.1) is taken at its word."""
     if not item:
         return None
     if "ref" in item:
@@ -16666,10 +16764,7 @@ def corner_ref(item):
             return None                     # none of yours: drawn (8.0.0)
         return {"id": item["id"], "urls": trophy_photo_urls(image, item.get("crop")),
                 "photo": True, "crop": item.get("crop")}
-    urls = [wikimedia_url(image, 250)]
-    if not image.lower().endswith(".svg"):
-        urls.append(wikimedia_url(image))
-    return {"id": item["id"], "urls": urls}
+    return {"id": item["id"], "urls": wikimedia_urls(image, 250)}
 
 
 def corner_width(width):
@@ -16688,13 +16783,34 @@ def corner_rows(lines, start):
     return CORNER_MAX_ROWS
 
 
-def set_corner(lines, corner, width, side):
+def clear_corner(lines, start, rows, keep=1):
+    """`lines` with their first `rows` all ending CORNER_GAP short of column
+    `start` (8.22.4: a College Football Playoff game's corner, always
+    CFP_CORNER_ROWS): the first that does not, with the lines of its block
+    above it (back to a blank line), moved down to start below the corner;
+    the lines as they were when they leave the room already, or when that
+    would move any of the first `keep` (the game's own: its teams, time,
+    place and score, in a pane too narrow for them beside the corner)."""
+    index = corner_rows(lines, start)
+    if index >= rows:
+        return lines
+    first = index
+    while first and "".join(text for text, _ in lines[first - 1]).strip():
+        first -= 1
+    if first < max(1, keep):
+        return lines
+    return lines[:first] + [blank() for _ in range(rows - index)] + lines[first:]
+
+
+def set_corner(lines, corner, width, side, rows=None):
     """The pane's lines with `corner(cols, rows)` - Lines no wider than cols
     - laid in their top right corner, `side` columns wide and as tall as the
-    first lines leave room; the lines as they were when there is not room
-    for CORNER_MIN_ROWS or the corner gives nothing."""
+    first lines leave room, or `rows` tall where they leave that (8.22.4: a
+    College Football Playoff game's, clear_corner); the lines as they were
+    when there is not room for CORNER_MIN_ROWS or the corner gives nothing."""
     start = width - side
-    rows = min(CORNER_MAX_ROWS, corner_rows(lines, start))
+    room = corner_rows(lines, start)
+    rows = rows if rows and room >= rows else min(CORNER_MAX_ROWS, room)
     if side < 8 or rows < CORNER_MIN_ROWS:
         return lines
     try:
@@ -16862,7 +16978,7 @@ def game_winner(event):
 
 def render_game_preview(event, league, width, favorites=None, height=None,
                         logo=None, logo_style="sextants", art=None, leaders=True,
-                        corner=None):
+                        corner=None, corner_height=None):
     """The right-hand pane. With a height, the content is trimmed until it
     fits without scrolling, leaving room under it for the winner's logo -
     `art(cols, rows)` when given (a badge or a real picture), else `logo`
@@ -16871,23 +16987,31 @@ def render_game_preview(event, league, width, favorites=None, height=None,
     `corner(cols, rows)` (7.6.0), Lines for the top right corner - a
     college game's trophy (8.0.0: in every college sport but
     softball), a football title game or bowl - is laid in the room the
-    first lines leave there; they wrap to leave it some."""
+    first lines leave there; they wrap to leave it some. `corner_height`
+    (8.22.4: a College Football Playoff game's, CFP_CORNER_ROWS), the
+    corner's height whatever the lines: those beside it wrap, and what
+    cannot moves down below it (clear_corner)."""
     winner = game_winner(event) if logo_style != "off" or art else None
     reserve = (LOGO_MIN_ROWS + 1) if winner else 0
     side = corner_width(width) if corner else 0
+    tall = (corner_height or 0) if side else 0
 
-    def fitted(prose):
+    def fitted(prose, tall=0):
         lines = []
         for trims in PREVIEW_TRIMS:
             if not leaders:
                 trims = dict(trims, leaders=False)
-            lines = preview_lines(event, league, width, favorites, prose=prose, **trims)
+            marks = {}
+            lines = preview_lines(event, league, width, favorites, prose=prose,
+                                  beside=tall, marks=marks, **trims)
+            if tall:
+                lines = clear_corner(lines, width - side, tall, marks.get("score", 0) + 1)
             if height is None or len(lines) + reserve <= height:
                 break
         return lines
-    lines = fitted(width - side - CORNER_GAP if side else None)
+    lines = fitted(width - side - CORNER_GAP if side else None, tall)
     if side:
-        placed = set_corner(lines, corner, width, side)
+        placed = set_corner(lines, corner, width, side, tall or None)
         # no room for it after all: the first lines as wide as they like
         lines = placed if placed is not lines else fitted(None)
     if winner and (logo or art):
@@ -16904,16 +17028,24 @@ def render_game_preview(event, league, width, favorites=None, height=None,
 
 
 def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
-                  notes=True, compact=False, prose=None):
+                  notes=True, compact=False, prose=None, beside=0, marks=None):
     """The game pane's lines; `prose` (7.6.0), a narrower width the first
     lines - the teams, the time, the venue - wrap to, leaving the top right
-    corner free."""
+    corner free; with `beside` (8.22.4: a College Football Playoff game's
+    corner, CFP_CORNER_ROWS), the upset line and a live game's last play
+    wrap to it too where they start in the pane's first `beside` lines.
+    `marks` (8.22.4), a dict given the score line's index as "score"."""
     favorites = favorites or {}
     away, home = event["away"], event["home"]
     lines = []
 
     def add_prose(line):
         lines.extend(wrap_words(line, prose) if prose else [line])
+
+    def narrow():
+        """The width a line starting now wraps to: `prose` beside the
+        corner (8.22.4), else the pane's."""
+        return prose if prose and len(lines) < beside else width
 
     title = Line()
     title.add(team_label(away, 30, league in RANKED_LEAGUES),
@@ -16946,6 +17078,8 @@ def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
         score.add("  —  ", "muted")
         score.add(f"{home['abbr']} ", THEME.style(league, home, bold=True))
         score.add(str(home["score"] if home["score"] is not None else "-"), "bold")
+    if marks is not None:
+        marks["score"] = len(lines)
     lines.append(score)
     if event.get("shootout_note"):          # 8.0.0: a college hockey tie's
         lines.append(Line().add(f"{'':<16}{event['shootout_note']}", "dim"))
@@ -16964,9 +17098,8 @@ def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
                 row.add(f"  {side['probable_record']}", "dim")
             lines.append(row)
 
-    banner = render_upset_banner(event, width)
-    if banner:
-        lines.extend(banner)
+    for line in render_upset_banner(event, width):
+        lines.extend(wrap_banner(line, narrow()))
 
     situation = event["situation"]
     if event["state"] == "in" and situation and is_baseball(league):
@@ -16993,7 +17126,7 @@ def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
             lines.append(Line().add(f"{down}  {spot}".strip(), "accent"))
         last_play = clean(dig(situation, "lastPlay", "text", default=""))
         if last_play:
-            lines.extend(wrap_spans(last_play, width, "dim"))
+            lines.extend(wrap_spans(last_play, narrow(), "dim"))
 
     lines.append(blank())
     linescore = render_linescore(event, league)
@@ -28258,10 +28391,8 @@ def cfp_pane_lines(info, width, favorites, art=None, odds=None):
 # and day in the top edge, a team a line, the wire to the next game from
 # the line between them. The pictures come from Wikimedia while sportst
 # runs, as the Scoreboard corner's bowl logos do (7.6.0): none is packed in
-# the program.
+# the program. (CFP_MARK and CFP_TITLE_LOGO are with CFB_BOWLS since 8.22.4.)
 
-CFP_MARK = "College_Football_Playoff_Logo_(2026_Update).svg"
-CFP_TITLE_LOGO = "College_Football_National_Championship_logo.svg"
 CFP_TROPHY_PHOTO = "2019_CFP_-_trophy_on_the_sidelines_(crop).jpg"
 # the trophy in its photo: the box it stands in (left, top, right, bottom),
 # then its outline down its height - (y, left, right) - all as fractions of
@@ -28315,8 +28446,7 @@ def cfp_logo_ref(name):
                 "crop": CFP_TROPHY_CROP}
     for _, full, image in CFB_BOWLS:
         if full == f"{name} Bowl" and image:
-            return {"id": "bowl-" + _corner_slug(full),
-                    "urls": [wikimedia_thumb(image, 250), wikimedia_url(image, 250)]}
+            return {"id": bowl_logo_id(full, image), "urls": wikimedia_urls(image, 250)}
     return None
 
 
@@ -42107,11 +42237,17 @@ def info_scoreboard(league):
                        "~/.local/share/sportst/trophies/ (8.0.0; the README says how); a "
                        "conference title "
                        "game's logo over CHAMPIONSHIP "
-                       "in its colours; a bowl's logo. A College Football Playoff game "
+                       "in its colours; a bowl's logo, every bowl's (8.22.4), and the "
+                       "Playoff's own in the first round and its title game's in the "
+                       "final, from Wikipedia as sportst runs (a drawn cup over the "
+                       "name until one comes), one lettered in black with its black "
+                       "made white, as the bracket shows the Playoff's marks. "
+                       "A College Football Playoff game "
                        "(8.22.1) has the Playoff's trophy too, from your own photo of it "
-                       "(cfp-national-championship-trophy.png in the same folder): beside "
-                       "the bowl's logo, or over the game's name in the first round and "
-                       "the final. In a terminal without pictures: "
+                       "(cfp-national-championship-trophy.png in the same folder), beside "
+                       "the game's logo, in a corner always the same size (8.22.4: "
+                       "eleven rows, the lines beside it wrapped or moved down to "
+                       "leave the room). In a terminal without pictures: "
                        "a drawn trophy, the conference's badge, the bowl's name (its "
                        "logo drawn when Team logos is drawn). Off with Team logos"))
     elif league in COLLEGE_TROPHY_LEAGUES:
@@ -44596,7 +44732,9 @@ def info_trophy(event, league):
     elif playoff:
         text = (f"none yet - save one as {os.path.join(TROPHY_DIR, key + '.png')} (a "
                 "PNG or a JPEG) and every Playoff game shows it in a terminal that "
-                "shows pictures: beside the bowl's logo, or over the game's name")
+                "shows pictures: beside the game's logo (the bowl's, the Playoff's "
+                "or its title game's), or over the game's name, the same size in "
+                "every Playoff game")
     else:
         text = (f"drawn - save one as {os.path.join(TROPHY_DIR, key + '.jpg')} (a "
                 "JPEG or a PNG) and it shows instead in a terminal that shows "
@@ -46543,8 +46681,10 @@ HELP_TEXT = [
     ("corner (college)", "top right of the game: its rivalry trophy (7.6.0; in "
                          "basketball, hockey and baseball 8.0.0), a "
                          "football title game's conference and CHAMPIONSHIP, or "
-                         "a bowl's logo - with the College Football Playoff's "
-                         "trophy on a Playoff game, from your photo of it (8.22.1)"),
+                         "a bowl's logo (every bowl's, the Playoff's and its title "
+                         "game's, 8.22.4) - with the College Football Playoff's "
+                         "trophy on a Playoff game, from your photo of it (8.22.1), "
+                         "always the same size (8.22.4)"),
     ("", ""),
     ("Data", ""),
     ("R", "refresh now (in a Settings card, R puts the picked setting back)"),
@@ -71661,15 +71801,16 @@ def picture_detail(image, back):
     return total
 
 
-def dark_on_screen(image):
+def dark_on_screen(image, dim=CORNER_PLATE_DIM):
     """Whether a picture would all but vanish on a dark screen: it shows
-    under CORNER_PLATE_DIM of the detail there that it shows on the light
-    plate, judged on a copy 96 pixels wide (8.8.0's judgment for the
-    corner; 8.9.0 on its own, for F1's circuit map too)."""
+    under `dim` (CORNER_PLATE_DIM) of the detail there that it shows on the
+    light plate, judged on a copy 96 pixels wide (8.8.0's judgment for the
+    corner; 8.9.0 on its own, for F1's circuit map too; 8.22.4 a bowl's
+    logo, BOWL_DIM)."""
     w, h, _ = image
     small = scale_rgba(image, 96, max(1, int(round(h * 96 / w)))) if w > 96 else image
     return picture_detail(small, CORNER_SCREEN) < \
-        CORNER_PLATE_DIM * picture_detail(small, CORNER_PLATE)
+        dim * picture_detail(small, CORNER_PLATE)
 
 
 def on_plate(image):
@@ -79045,8 +79186,9 @@ DATA_SOURCES = [
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft", "chky", "mls", "nwsl", "epl", "nascar", "pga", "tennis"}),
     (WIKIMEDIA_HOST, "Wikimedia Commons",
-     "college football's bowl logos, for a game's corner on the Scoreboard; (8.10.0) "
-     "and for the playoff bracket's games where the thumbnail host fails",
+     "college football's bowl logos where the thumbnail host fails, for a game's "
+     "corner on the Scoreboard and (8.10.0) the playoff bracket's games; asked for "
+     "as sportst (8.22.4), as Wikimedia's robot policy wants",
      {"cfb"}),
     (WIKIMEDIA_THUMBS, "Wikimedia thumbnails",
      "the caps' own marks of the college baseball programs that wear one (Arkansas's "
@@ -79060,7 +79202,9 @@ DATA_SOURCES = [
      "(8.9.0) a circuit's map and a NASCAR driver's car photo again, large, for their "
      "pop-ups, at the width each needs (500, 960, 1280 or 1920 pixels); (8.10.0) for "
      "college football's playoff bracket, the six bowls' logos, the College Football "
-     "Playoff's mark, its title game's logo and the trophy's photo",
+     "Playoff's mark, its title game's logo and the trophy's photo; (8.22.4) every "
+     "bowl's logo, the Playoff's mark and its title game's for a game's corner on "
+     "the Scoreboard, each a PNG (a WebP's too, which Wikimedia turns into one)",
      {"cbase", "cfb", "f1", "nascar", "pga", "tennis"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
@@ -83436,7 +83580,8 @@ class App:
         return self.corner_text(item, cols, rows)
 
     def corner_picture(self, item, cols, rows):
-        """The corner as a picture: the bowl's logo; the conference's logo
+        """The corner as a picture: the bowl's logo (its black made white
+        where it is lettered in black, 8.22.4); the conference's logo
         and CHAMPIONSHIP as one picture, made off the main thread; the
         trophy's photo, or a drawn trophy, with its name in text under it.
         A College Football Playoff game with your photo of its trophy
@@ -83476,9 +83621,18 @@ class App:
         caption = corner_caption(item["name"], cols) if kind == "trophy" or not png else []
         room = rows - len(caption)
         if png:
-            c, r = fit_cells(png_size(png) or (1, 1), cols, room, self.cell)
-            image_id = self.graphics.place(("corner", item["id"]), png, c, r) \
-                if c and r else None
+            shown, key = png, ("corner", item["id"])
+            if kind == "bowl":
+                # a logo lettered in black, its black made white (8.22.4:
+                # bowl_screen_png), judged off the main thread
+                judged = ("bowlshown", item["id"])
+                made = self.sheets.get(judged, lambda: bowl_screen_png(png))
+                if made is None and not self.sheets.ready(judged):
+                    return [blank()]                # being judged: its room kept
+                if made:
+                    shown, key = made, ("corner", item["id"], "shown")
+            c, r = fit_cells(png_size(shown) or (1, 1), cols, room, self.cell)
+            image_id = self.graphics.place(key, shown, c, r) if c and r else None
             return corner_group([image_cells(image_id, c, r), caption], cols) \
                 if image_id else None
         c, r = fit_cells((int(TROPHY_ASPECT * 100), 100), cols, room, self.cell)
@@ -83501,10 +83655,12 @@ class App:
     def corner_playoff(self, item, png, cols, rows, cell):
         """A College Football Playoff game's corner with your own photo of
         the Playoff's trophy (8.22.1; item["trophy"], cfp_trophy): beside the
-        bowl's logo (`png`), the two as one picture made off the main thread
-        (bowl_and_trophy), where a bowl hosts the game; else over the game's
-        name, as a rivalry's trophy is. [] while the photo is on its way;
-        None to draw the corner as before: no photo of it, or no room."""
+        game's logo (`png`: the bowl's, or since 8.22.4 the Playoff's own or
+        its title game's), the two as one picture made off the main thread
+        (bowl_and_trophy; a logo lettered in black with its black made
+        white, bowl_on_screen); over the game's name, as a rivalry's trophy is,
+        where there is no logo. [] while the photo is on its way; None to
+        draw the corner as before: no photo of it, or no room."""
         cup = item["trophy"]
         ref = corner_ref(cup)
         if not ref:
@@ -83518,7 +83674,11 @@ class App:
         tint = self.graphics.tint
 
         def make():
-            made = bowl_and_trophy(png_decode(png), png_decode(photo), cols, rows, cell)
+            logo, cup = png_decode(png), png_decode(photo)
+            if not (logo and cup):
+                return None
+            # a logo lettered in black with its black made white (8.22.4)
+            made = bowl_and_trophy(bowl_on_screen(logo), cup, cols, rows, cell)
             if not made:
                 return None
             return (tint(made[0]) if tint else made[0]), made[1]
@@ -84123,10 +84283,14 @@ class App:
                 summary = self.load_summary(event["id"]).data
                 if summary:
                     event = with_summary_halves(event, summary)
+            # 8.22.4: a College Football Playoff game's corner (its trophy)
+            # is always CFP_CORNER_ROWS tall, whatever the lines beside it
             detail = render_game_preview(event, self.league, detail_width,
                                          self.favorites, height=height - 2,
                                          logo_style=self.logo_style, art=art,
-                                         leaders=not ours, corner=corner)
+                                         leaders=not ours, corner=corner,
+                                         corner_height=CFP_CORNER_ROWS
+                                         if spot and spot.get("trophy") else None)
             if self.league in WIRE_LEAGUES:
                 extra = game_detail_extras(event, self.league, detail_width)
                 if extra:
