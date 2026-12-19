@@ -67202,8 +67202,8 @@ def glow_face(face, blink):
     """8.22.5: Broadcast's face(ref, cols, rows) - a player's photo with its
     outline glowing in white while `blink` (GlowBlinks) says (ref["glow"],
     the App's center_face), never in the blinking yellow square
-    (ref["outline"]). The player is known by the ref's id, as the leaders'
-    cards know him."""
+    (ref["outline"]). The player is known by the ref's id, as on the leaders'
+    cards."""
     def lit_face(ref, cols, rows):
         ident = str(ref.get("id") or ref.get("name") or "")
         return face(dict(ref, outline=None, glow=blink.glow(ident)), cols, rows)
@@ -68651,7 +68651,7 @@ INFO_GAME_CENTER = [
                    "foot (football's drive chart alone as the main shot, the down and "
                    "distance under it, and a taller foot with three leaders and more "
                    "team stats, 8.22.5; a leader's photo pulses three times in a white "
-                   "glow as his numbers change). SQUARE CARDS: every part on a square "
+                   "glow as their numbers change). SQUARE CARDS: every part on a square "
                    "card with its title in "
                    "the border, in the same place in every sport - the score card (the "
                    "scores, football's ball between the logo and the score of the team "
