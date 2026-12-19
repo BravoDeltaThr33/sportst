@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.0"
+VERSION = "8.22.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -16121,6 +16121,25 @@ CFB_BOWLS = [
     (r"\bcollege football playoff\b", "College Football Playoff", ""),
 ]
 
+# The College Football Playoff's own trophy (8.22.1), on every game of the
+# Playoff - the first round, the quarterfinals and semifinals the six big
+# bowls host, the National Championship - from your own photo of it, as a
+# rivalry's is (TROPHY_DIR/cfp-national-championship-trophy.png or .jpg):
+# beside the bowl's logo where a bowl hosts the game, over the game's name
+# where none does; with no photo the corner is as it was (the bowl's logo,
+# or a drawn cup). A Playoff game's note names the Playoff ("College
+# Football Playoff Quarterfinal at the ...", "CFP Semifinal at the ...", "CFP
+# National Championship ...") or, in its first years, only a big bowl's
+# semifinal ("Allstate Sugar Bowl - Semifinal"); the BCS's title game and
+# the FCS's are not its.
+CFP_TROPHY_NAME = "CFP National Championship Trophy"
+CFP_TROPHY_KEY = "cfp-national-championship-trophy"
+CFP_NOTE = re.compile(r"\bcollege football playoff\b|\bcfp\b")
+CFP_HOST_ROUND = re.compile(r"\b(?:quarter|semi)-?final\b")
+CFP_HOSTS = tuple(name for _, name, _ in CFB_BOWLS[:6])    # Rose ... Peach
+CFP_PHOTO_LOOK = 5.0    # seconds between looks for your photo of it (cfp_trophy)
+_CFP_CUP = {"dir": None}    # cfp_trophy's last look: when, in which folder, what it made
+
 # A rivalry's trophy by its two teams' ESPN ids: its name and its photo's
 # key, "sportst:KEY" - your own photo of it, TROPHY_DIR/KEY.jpg (8.0.0;
 # trophy_photo_path), shown with no request; drawn while there is none
@@ -16232,20 +16251,47 @@ def _corner_slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def cfp_trophy():
+    """The College Football Playoff's trophy as the corner takes it (8.22.1;
+    CFP_TROPHY_KEY): a rivalry trophy's makings, for your own photo of it,
+    with the logo store's ref for that photo ("ref", None without one).
+    Every frame of a Playoff game asks for it, so TROPHY_DIR is looked in at
+    most every CFP_PHOTO_LOOK seconds: a file check lets a busy thread hold
+    the frame up while it waits for the interpreter's lock."""
+    now = time.monotonic()
+    seen = _CFP_CUP
+    if seen["dir"] != TROPHY_DIR or not 0 <= now - seen["at"] < CFP_PHOTO_LOOK:
+        image = "sportst:" + CFP_TROPHY_KEY
+        item = {"kind": "trophy", "id": trophy_id(CFP_TROPHY_NAME, image),
+                "name": CFP_TROPHY_NAME, "image": image, "crop": None, "shape": "cup"}
+        item["ref"] = corner_ref(item)
+        seen.update(dir=TROPHY_DIR, at=now, item=item)
+    return dict(seen["item"])
+
+
 def cfb_corner(event, league):
     """What goes in the top right corner of a college football game's pane
     (7.6.0): {"kind": "bowl" | "title" | "trophy", "id", "name", ...} - a
     bowl from its note, then a conference title game (a note naming a
     championship, the two teams of one conference), then a rivalry's trophy
-    from the two teams - or None. The same before, during and after it."""
+    from the two teams - or None. The same before, during and after it.
+    A College Football Playoff game's bowl (8.22.1) has the Playoff's trophy
+    too, as "trophy" (cfp_trophy)."""
     if league != "cfb" or not event:
         return None
     away, home = event.get("away") or {}, event.get("home") or {}
     note = " ".join(str(n) for n in (event.get("notes") or []) if n).lower()
+    playoff = bool(note and CFP_NOTE.search(note))
     for pattern, name, image in CFB_BOWLS:
         if note and re.search(pattern, note):
-            return {"kind": "bowl", "id": "bowl-" + _corner_slug(name), "name": name,
+            spot = {"kind": "bowl", "id": "bowl-" + _corner_slug(name), "name": name,
                     "image": image}
+            if playoff or (name in CFP_HOSTS and CFP_HOST_ROUND.search(note)):
+                spot["trophy"] = cfp_trophy()
+            return spot
+    if playoff:                                # a Playoff game no row names (8.22.1)
+        return {"kind": "bowl", "id": "bowl-college-football-playoff",
+                "name": "College Football Playoff", "image": "", "trophy": cfp_trophy()}
     if "championship" in note and "fcs" not in note:
         conference = str(away.get("conference") or "")
         if conference != str(home.get("conference") or "") or \
@@ -16442,14 +16488,43 @@ def corner_photo(image, crop=None):
     return image
 
 
+def bowl_and_trophy(bowl, trophy, cols, rows, cell):
+    """A College Football Playoff game's corner as one picture (8.22.1): the
+    bowl's logo with the Playoff's trophy on its right, a column apart - the
+    trophy as tall as the corner, the logo as big as the room beside it lets
+    it be (at most three quarters of that height) and centred on it. `bowl`
+    and `trophy` RGBA, each cut to what shows of it; `cell` a cell's pixels.
+    (PNG, columns used) - the picture is that many columns by `rows` - or
+    None when the logo would be under three columns wide."""
+    cw, ch = cell
+    height = rows * ch
+    cup = fit_rgba(trophy, cols * cw, height)
+    if not cup:
+        return None
+    room = cols * cw - cup[0] - cw
+    logo = fit_rgba(bowl, room, height * 3 // 4) if room >= 3 * cw else None
+    if not logo:
+        return None
+    used = min(cols, -(-(logo[0] + cw + cup[0]) // cw))
+    width = used * cw
+    canvas = bytearray(width * height * 4)
+    paste_rgba(canvas, width, height, logo, max(0, width - cup[0] - cw - logo[0]),
+               (height - logo[1]) // 2)
+    paste_rgba(canvas, width, height, cup, width - cup[0], height - cup[1])
+    return png_encode(width, height, canvas), used
+
+
 def corner_ref(item):
     """The corner's picture as the logo store asks for it ("corner" league):
     a bowl's logo, a Wikimedia file's thumbnail then the file itself where
     it is not a drawing (one smaller than the thumbnail has none); a
     trophy's photo (trophy_photo_urls), with how to cut it; a conference's
-    logo from ESPN. None when it has no picture to fetch (a drawn trophy)."""
+    logo from ESPN. None when it has no picture to fetch (a drawn trophy).
+    An item that carries its own (cfp_trophy, 8.22.1) is taken at its word."""
     if not item:
         return None
+    if "ref" in item:
+        return item["ref"]
     if item["kind"] == "title":
         return {"id": item["id"], "logo": CFB_CONFERENCE_LOGO.format(item["conference"])}
     image = item.get("image") or ""
@@ -28093,12 +28168,17 @@ def cfp_logo_ref(name):
     pictures: 'cfp' the Playoff's mark, 'title' the title game's logo,
     'trophy' the trophy's photo (cut to its box), else a bowl ('Fiesta') -
     the Scoreboard corner's own logo (7.6.0), kept once for both. None for a
-    bowl with no logo."""
+    bowl with no logo. The trophy is your own photo of it where you keep
+    one (8.22.1; CFP_TROPHY_KEY, the Scoreboard corner's), marked "own": it
+    is not cut out as Wikimedia's is."""
     if name == "cfp":
         return {"id": "cfp-mark", "urls": [wikimedia_thumb(CFP_MARK, 250)]}
     if name == "title":
         return {"id": "cfp-title-game", "urls": [wikimedia_thumb(CFP_TITLE_LOGO, 500)]}
     if name == "trophy":
+        own = corner_ref(cfp_trophy())
+        if own:
+            return dict(own, own=True)
         return {"id": trophy_id("cfp", CFP_TROPHY_PHOTO, CFP_TROPHY_CROP),
                 "urls": [wikimedia_thumb(CFP_TROPHY_PHOTO, 500)], "photo": True,
                 "crop": CFP_TROPHY_CROP}
@@ -41896,7 +41976,11 @@ def info_scoreboard(league):
                        "~/.local/share/sportst/trophies/ (8.0.0; the README says how); a "
                        "conference title "
                        "game's logo over CHAMPIONSHIP "
-                       "in its colours; a bowl's logo. In a terminal without pictures: "
+                       "in its colours; a bowl's logo. A College Football Playoff game "
+                       "(8.22.1) has the Playoff's trophy too, from your own photo of it "
+                       "(cfp-national-championship-trophy.png in the same folder): beside "
+                       "the bowl's logo, or over the game's name in the first round and "
+                       "the final. In a terminal without pictures: "
                        "a drawn trophy, the conference's badge, the bowl's name (its "
                        "logo drawn when Team logos is drawn). Off with Team logos"))
     elif league in COLLEGE_TROPHY_LEAGUES:
@@ -44366,17 +44450,26 @@ def info_clubhouse(app):
 
 def info_trophy(event, league):
     """The Scoreboard's I pop-up on a rivalry game (8.0.0): the trophy's
-    name and the file your own photo of it goes in (sportst carries none)."""
+    name and the file your own photo of it goes in (sportst carries none);
+    on a College Football Playoff game (8.22.1) the Playoff's trophy."""
     corner = scoreboard_corner(event, league) if event else None
+    playoff = (corner or {}).get("trophy")
+    corner = playoff or corner
     image = str((corner or {}).get("image") or "")
     if not corner or corner.get("kind") != "trophy" or not image.startswith("sportst:"):
         return []
     key = image[len("sportst:"):]
     path = trophy_photo_path(key)
-    text = (f"yours, {path}" if path else
-            f"drawn - save one as {os.path.join(TROPHY_DIR, key + '.jpg')} (a "
-            "JPEG or a PNG) and it shows instead in a terminal that shows "
-            "pictures")
+    if path:
+        text = f"yours, {path}"
+    elif playoff:
+        text = (f"none yet - save one as {os.path.join(TROPHY_DIR, key + '.png')} (a "
+                "PNG or a JPEG) and every Playoff game shows it in a terminal that "
+                "shows pictures: beside the bowl's logo, or over the game's name")
+    else:
+        text = (f"drawn - save one as {os.path.join(TROPHY_DIR, key + '.jpg')} (a "
+                "JPEG or a PNG) and it shows instead in a terminal that shows "
+                "pictures")
     return [("This game's trophy", [("trophy", corner.get("name") or key),
                                     ("photo", text)])]
 
@@ -46319,7 +46412,8 @@ HELP_TEXT = [
     ("corner (college)", "top right of the game: its rivalry trophy (7.6.0; in "
                          "basketball, hockey and baseball 8.0.0), a "
                          "football title game's conference and CHAMPIONSHIP, or "
-                         "a bowl's logo"),
+                         "a bowl's logo - with the College Football Playoff's "
+                         "trophy on a Playoff game, from your photo of it (8.22.1)"),
     ("", ""),
     ("Data", ""),
     ("R", "refresh now (in a Settings card, R puts the picked setting back)"),
@@ -47955,8 +48049,9 @@ def info_cfp_bracket():
         ("the stage", "in the room under the National Championship (under the "
                       "whole bracket where that is too narrow): the title game's logo, "
                       "the place for the champion's logo (dashed until there is one), "
-                      "the trophy, and NATIONAL CHAMPION; drawn in text where the "
-                      "terminal shows no pictures"),
+                      "the trophy - your own photo of it where you keep one "
+                      "(cfp-national-championship-trophy.png, 8.22.1) - and NATIONAL "
+                      "CHAMPION; drawn in text where the terminal shows no pictures"),
         ("-1450  +895", "a game to come (8.11.0): each team's moneyline beside its "
                         "name, Action Network's consensus as the Betting tab has it "
                         "(ESPN's line where Action Network has none); -6.5 +6.5 each "
@@ -83076,7 +83171,9 @@ class App:
         """The corner as a picture: the bowl's logo; the conference's logo
         and CHAMPIONSHIP as one picture, made off the main thread; the
         trophy's photo, or a drawn trophy, with its name in text under it.
-        [] while it is on its way; None to draw it in text instead."""
+        A College Football Playoff game with your photo of its trophy
+        (8.22.1): corner_playoff. [] while it is on its way; None to draw it
+        in text instead."""
         kind = item["kind"]
         ref = corner_ref(item)
         png = None
@@ -83086,6 +83183,10 @@ class App:
                 return [blank()]                    # on its way: its room kept
         cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
         tint = self.graphics.tint
+        if item.get("trophy"):
+            art = self.corner_playoff(item, png, cols, rows, cell)
+            if art is not None:
+                return art
         if kind == "title":
             if not png:
                 return None
@@ -83127,6 +83228,37 @@ class App:
             return None if self.sheets.ready(key) else [blank()]
         image_id = self.graphics.place(key, picture, c, r, tinted=True)
         return corner_group([image_cells(image_id, c, r), caption], cols) \
+            if image_id else None
+
+    def corner_playoff(self, item, png, cols, rows, cell):
+        """A College Football Playoff game's corner with your own photo of
+        the Playoff's trophy (8.22.1; item["trophy"], cfp_trophy): beside the
+        bowl's logo (`png`), the two as one picture made off the main thread
+        (bowl_and_trophy), where a bowl hosts the game; else over the game's
+        name, as a rivalry's trophy is. [] while the photo is on its way;
+        None to draw the corner as before: no photo of it, or no room."""
+        cup = item["trophy"]
+        ref = corner_ref(cup)
+        if not ref:
+            return None
+        photo = self.logos.get("corner", ref, raw=True)
+        if photo is None:
+            return None if self.logos.missing("corner", ref, raw=True) else [blank()]
+        if not png:
+            return self.corner_picture(dict(cup, name=item["name"]), cols, rows)
+        key = ("cfpcorner", item["id"], cup["id"], cols, rows, cell, self.crt_phosphor)
+        tint = self.graphics.tint
+
+        def make():
+            made = bowl_and_trophy(png_decode(png), png_decode(photo), cols, rows, cell)
+            if not made:
+                return None
+            return (tint(made[0]) if tint else made[0]), made[1]
+        made = self.sheets.get(key, make)
+        if not made:
+            return None if self.sheets.ready(key) else [blank()]
+        image_id = self.graphics.place(key, made[0], made[1], rows, tinted=True)
+        return corner_group([image_cells(image_id, made[1], rows)], cols) \
             if image_id else None
 
     def corner_text(self, item, cols, rows):
@@ -87824,14 +87956,17 @@ class App:
         if not pngs.get("title") and not pngs.get("trophy"):
             return None
         cell = self.cfp_cell()
+        # 8.22.1: your own photo of the trophy where you keep one, as it is
+        cup = cfp_logo_ref("trophy") or {}
         key = ("cfpstage", cols, rows, cell, str((champion or {}).get("id") or ""),
-               bool(badge), self.crt_phosphor)
+               bool(badge), self.crt_phosphor, cup.get("id"))
         tint = self.graphics.tint
 
         def make():
             title = light_on_dark(png_decode(pngs["title"])) if pngs.get("title") else None
-            trophy = cfp_trophy_cutout(png_decode(pngs["trophy"])) if pngs.get("trophy") \
-                else None
+            trophy = png_decode(pngs["trophy"]) if pngs.get("trophy") else None
+            if trophy is not None and not cup.get("own"):
+                trophy = cfp_trophy_cutout(trophy)
             logo = png_decode(badge) if badge else None
             picture = cfp_stage_picture(title, logo, trophy, cols * cell[0], rows * cell[1],
                                         cell[1])
