@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.0"
+VERSION = "8.22.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -9081,9 +9081,11 @@ def quadrant_cell(pixels):
     return block_cell(pixels, QUADRANT_CHARS)
 
 
-def render_logo(image, max_cols, max_rows, style="sextants", indent=0, glow=None):
+def render_logo(image, max_cols, max_rows, style="sextants", indent=0, glow=None,
+                halo=None):
     """Lines for a logo no larger than max_cols x max_rows cells; `glow`, a
-    light, lights its outline (7.5.0).
+    light, lights its outline (7.5.0); `halo`, a light, rings it (8.22.2,
+    halo_cells: Broadcast's logos on their team's colour).
 
     sextants    2 x 3 pixels per cell (Unicode 13, 2020); what "blocks", the
                 default, means too
@@ -9116,7 +9118,9 @@ def render_logo(image, max_cols, max_rows, style="sextants", indent=0, glow=None
             tall, cell = 2, quadrant_cell
         else:
             tall, cell = 3, sextant_cell
-        grid = trim_grid(quantize(logo_cells(image, cols, rows, box, 2, tall), limit=6),
+        grid = halo_cells(image, cols, rows, box, 2, tall, halo) if halo else None
+        grid = trim_grid(grid if grid is not None else
+                         quantize(logo_cells(image, cols, rows, box, 2, tall), limit=6),
                          2, tall)
         if glow and grid:
             grid = glow_outline(grid, glow)
@@ -9130,7 +9134,9 @@ def render_logo(image, max_cols, max_rows, style="sextants", indent=0, glow=None
             lines.append(merge_spans(line))
         return lines
 
-    grid = trim_grid(quantize(logo_cells(image, cols, rows, box), limit=6))
+    grid = halo_cells(image, cols, rows, box, 1, 2, halo) if halo else None
+    grid = trim_grid(grid if grid is not None else
+                     quantize(logo_cells(image, cols, rows, box), limit=6))
     if not grid:
         return []
     if glow:
@@ -10243,6 +10249,130 @@ def glow_outline(grid, light):
                     None in (grid[y - 1][x], grid[y + 1][x], grid[y][x - 1], grid[y][x + 1]):
                 out[y][x] = light
     return out
+
+
+# -- a logo's halo on its team's colour (8.22.2) --------------------------------
+#
+# Broadcast lays each logo straight on its team's panel (8.21.2), where a logo
+# in the team's own colour - Indiana's crimson trident on its crimson - all
+# but vanishes. So there the logo's outline glows, steady, in the team's
+# alternate colour (ESPN's): a solid ring hugging the logo that fades into
+# the panel. With pictures the logo and its glow are one picture
+# (halo_picture), made off the main thread at the cells' size in pixels; a
+# logo drawn in blocks gets a ring of pixels round it (halo_outline); a
+# badge keeps its own rim. Where the alternate colour would not show on the
+# panel (BYU's navy on its navy) the team's other colour stands in, else
+# white, or near-black on a panel too light for white (halo_light).
+HALO_RING = 0.10        # the solid ring round the logo, a share of a cell's height
+HALO_REACH = 0.32       # how far the glow reaches past the logo, the same way
+HALO_CONTRAST = 2.0     # a light shows on a panel this much lighter or darker (WCAG)
+HALO_APART = 60000      # or this far from it (color_distance): plainly another hue
+HALO_WHITE = (255, 255, 255)
+
+
+def halo_shows(light, panel):
+    """Whether a light (RGB) stands out on a panel's colour (RGB): lighter or
+    darker enough, or plainly another hue (Oklahoma City's orange on its
+    blue)."""
+    return _contrast(light, panel) >= HALO_CONTRAST or \
+        color_distance(light, panel) >= HALO_APART
+
+
+def halo_light(league, team, panel):
+    """8.22.2: the light (RGB) of the glowing outline round a team's logo on a
+    panel of `panel` (hex; Broadcast's, gc_team): the team's alternate colour
+    (ESPN's) - or, where that would not show on the panel, its own colour
+    (the panel is its alternate when the two teams' colours clash) or ESPN's
+    (Michigan's navy on sportst's maize) - else white, or near-black on a
+    panel too light for white."""
+    back = hex_to_rgb("#" + str(panel or "").lstrip("#")) or (90, 90, 90)
+    for value in (team.get("alt_color"), team_hex(league, team), team.get("color")):
+        rgb = hex_to_rgb("#" + str(value or "").lstrip("#"))
+        if rgb is not None and halo_shows(rgb, back):
+            return rgb
+    return HALO_WHITE if _contrast(HALO_WHITE, back) >= HALO_CONTRAST else BADGE_DARK
+
+
+def halo_picture(image, cols, rows, cell, light):
+    """8.22.2: a logo as one PNG of cols x rows cells at the cell's size, its
+    outline glowing in `light`: the logo cut to what shows of it and set in
+    from the edges by the glow's reach, a solid ring round it HALO_RING of a
+    cell's height thick, and past that a glow fading into the clear by
+    HALO_REACH; the logo's own pixels as they are. None when the logo will
+    not do or the box is too small for a glow."""
+    if isinstance(image, (bytes, bytearray)):
+        image = png_decode(image)
+    if not image or cols < 1 or rows < 1 or not light:
+        return None
+    cw, ch = max(1, round(cell[0])), max(1, round(cell[1]))
+    width, height = cols * cw, rows * ch
+    ring = max(1, round(ch * HALO_RING))
+    reach = max(ring + 1, round(ch * HALO_REACH))
+    inner_w, inner_h = width - 2 * reach, height - 2 * reach
+    box = opaque_box(image, 8)
+    if box is None or inner_w < 4 or inner_h < 4:
+        return None
+    src_w, _, data = image
+    x0, y0, x1, y1 = box
+    shown = (x1 - x0, y1 - y0, bytearray(b"".join(
+        bytes(data[(y * src_w + x0) * 4:(y * src_w + x1) * 4]) for y in range(y0, y1))))
+    logo = fitted_rgba(shown, inner_w, inner_h)
+    canvas = bytearray(width * height * 4)
+    for y in range(inner_h):
+        at = ((reach + y) * width + reach) * 4
+        canvas[at:at + inner_w * 4] = logo[y * inner_w * 4:(y + 1) * inner_w * 4]
+    # the ring: the logo's shape grown by `ring` pixels; the glow: the ring
+    # spread outward, fading
+    solid = [255 if a >= 24 else 0
+             for a in box_blur(canvas[3::4], width, height, ring)]
+    spread = max(1, (reach - ring) // 2)
+    soft = box_blur(box_blur(solid, width, height, spread), width, height, spread)
+    red, green, blue = light
+    out = bytearray(canvas)
+    for i in range(width * height):
+        at = i * 4
+        la = canvas[at + 3] / 255
+        if la >= 0.996:
+            continue
+        ha = max(0.95 if solid[i] else 0.0, min(1.0, soft[i] / 255 * 1.4) * 0.85) * (1 - la)
+        out_a = la + ha
+        if out_a <= 0.004:
+            continue
+        out[at] = min(255, round((canvas[at] * la + red * ha) / out_a))
+        out[at + 1] = min(255, round((canvas[at + 1] * la + green * ha) / out_a))
+        out[at + 2] = min(255, round((canvas[at + 2] * la + blue * ha) / out_a))
+        out[at + 3] = min(255, round(out_a * 255))
+    return png_encode(width, height, bytes(out))
+
+
+def halo_outline(grid, light):
+    """8.22.2: a logo's pixels (rows of RGB, None clear) with a ring of
+    `light` round it, for text: every clear pixel touching it (corners too)
+    lit, its own pixels as they are."""
+    height = len(grid)
+    width = len(grid[0]) if height else 0
+    out = [row[:] for row in grid]
+    for y in range(height):
+        for x in range(width):
+            if grid[y][x] is None and any(
+                    grid[yy][xx] is not None
+                    for yy in range(max(0, y - 1), min(height, y + 2))
+                    for xx in range(max(0, x - 1), min(width, x + 2))):
+                out[y][x] = light
+    return out
+
+
+def halo_cells(image, cols, rows, box, sub_x, sub_y, light):
+    """8.22.2: render_logo's pixels for a logo with its ring (halo_outline):
+    the logo a pixel in from every side of its cols x rows cells, so the ring
+    has room, its colours snapped as render_logo's are; None where the cells
+    are too few for a ring."""
+    width, height = cols * sub_x, rows * sub_y
+    if width < 4 or height < 4:
+        return None
+    inner = quantize(logo_cells(image, width - 2, height - 2, box, 1, 1), limit=6)
+    grid = [[None] * width] + [[None] + row + [None] for row in inner] + [[None] * width]
+    return halo_outline(grid, light)
 
 
 def changed_numbers(old, new):
@@ -65032,7 +65162,8 @@ def center_title(team, width, bar, favourite=False, ranked=True, college=False):
 def compose_center(event, summary, league, width, height, now=None, flash=None,
                    favorites=None, context="", art=None, corners=None, face=None,
                    ball_art=None, bulb_art=None, positions=None, pictures=False,
-                   hockey=None, blink=None, style="standard", view=1, zones=None):
+                   hockey=None, blink=None, style="standard", view=1, zones=None,
+                   halo_art=None):
     """The whole Game Center as [Line], `height` rows of `width` columns.
     `art(side, cols, rows)`, when given, is each team's badge or logo, set
     beside its score when the screen is big enough; basketball's parts are
@@ -65050,7 +65181,9 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
     when given, gets the clickable places: ("style", y, x0, x1, None) for
     the style's name, ("view", y, x0, x1, number) for Focus's tabs, and
     ("error", 0, 0, 0, text) when a style failed and the Standard one was
-    drawn instead."""
+    drawn instead. 8.22.2: `halo_art(side, cols, rows, light)`, when given,
+    is Broadcast's logo with its outline glowing in `light` (halo_light;
+    art's where it is not given)."""
     now = now or time.time()
     style = center_style_key(style)
     if style != "standard" and not is_olympic(league) and \
@@ -65058,7 +65191,8 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
         try:
             return compose_center_style(style, event, summary, league, width, height, now,
                                         flash, favorites, context, art, face, bulb_art,
-                                        positions, pictures, hockey, blink, view, zones)
+                                        positions, pictures, hockey, blink, view, zones,
+                                        halo_art)
         except Exception as exc:  # noqa: BLE001 - a style that fails: the Standard one
             if zones is not None:
                 zones[:] = [("error", 0, 0, 0, f"{type(exc).__name__}: {exc}")]
@@ -65913,15 +66047,16 @@ def gc_panel(canvas, y, x, h, w, title, lines):
 
 
 def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-                 flash, now, bits):
+                 flash, now, bits, halo_art=None):
     """Broadcast: a scorebug strip across the top in the teams' colours (the
-    logo and title bar outside, under the name the live line - hockey's shots
-    on goal and power play, basketball's fouls, football's timeouts - on
-    chips of the slab's colour (8.21.2), the score in bulbs on a dark slab,
-    the clock between on black with a gold rim), the last play on a lower
-    third, the sport's picture as the main shot with the line score and the
-    game's numbers on panels beside it, and the players, team stats, win
-    probability and plays along the foot."""
+    logo - with `halo_art`, its outline glowing in the team's alternate
+    colour, 8.22.2 - and title bar outside, under the name the live line -
+    hockey's shots on goal and power play, basketball's fouls, football's
+    timeouts - on chips of the slab's colour (8.21.2), the score in bulbs on
+    a dark slab, the clock between on black with a gold rim), the last play
+    on a lower third, the sport's picture as the main shot with the line
+    score and the game's numbers on panels beside it, and the players, team
+    stats, win probability and plays along the foot."""
     y0, strip_h, mid_w = 2, 5, 26
     side_w = (width - mid_w) // 2
     for side, x0 in (("away", 0), ("home", width - side_w)):
@@ -65936,7 +66071,13 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
         if digits:
             dw = len(digits[0].text)
             canvas.lines(y0, sx + (slab_w - dw) // 2, digits, dw)
-        logo = gc_logo_on(art(side, 10, strip_h), color) if art else []
+        if halo_art:
+            # 8.22.2: the logo's outline glowing in the team's alternate
+            # colour, so a logo in the panel's own colour still shows
+            logo = halo_art(side, 10, strip_h, halo_light(league, team, color))
+        else:
+            logo = art(side, 10, strip_h) if art else []
+        logo = gc_logo_on(logo, color)
         lw = max((len(l.text) for l in logo), default=0)
         name_w = side_w - slab_w - (lw + 3 if lw else 2) - 2
         title = gc_team_line(team, league, name_w, gc_ink(ink, color), favorites)
@@ -66415,7 +66556,7 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
 
 def compose_center_style(style, event, summary, league, width, height, now, flash,
                          favorites, context, art, face, bulb_art, positions, pictures,
-                         hockey, blink, view=1, zones=None):
+                         hockey, blink, view=1, zones=None, halo_art=None):
     """The Game Center in a style other than the Standard one (8.21.0), as
     [Line] - `height` rows of `width` columns."""
     canvas = Canvas(width, height)
@@ -66424,7 +66565,7 @@ def compose_center_style(style, event, summary, league, width, height, now, flas
     bits = gc_live_bits(event, summary, league, hockey)
     if style == "broadcast":
         gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
-                     flash, now, bits)
+                     flash, now, bits, halo_art)
     elif style == "cards":
         gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorites,
                  flash, now, bits)
@@ -67834,10 +67975,11 @@ INFO_GAME_CENTER = [
                    "the cursor moves to it, enter keeps it and esc puts the one before "
                    "back. STANDARD: the score band, the sport's picture and the cards "
                    "below. BROADCAST: TV graphics - a scorebug strip across the top in "
-                   "the teams' colours (each logo straight on its team's colour, the "
-                   "title bar beside it with the shots on goal, fouls or timeouts under "
-                   "the name on chips of a darker shade, the score in bulbs on a dark "
-                   "slab, the clock between on black), the last play on a "
+                   "the teams' colours (each logo straight on its team's colour, its "
+                   "outline glowing in the team's alternate colour so that it stands "
+                   "out there, the title bar beside it with the shots on goal, fouls or "
+                   "timeouts under the name on chips of a darker shade, the score in "
+                   "bulbs on a dark slab, the clock between on black), the last play on a "
                    "gold lower third, the sport's picture as the main shot with the "
                    "line score and the game's numbers on gold-plated panels beside it, "
                    "and the players, team stats, win probability and plays along the "
@@ -83154,7 +83296,7 @@ class App:
         art = trophy_lines(item.get("shape") or "cup", cols, rows - len(caption))
         return corner_group([art, caption], cols) if art else []
 
-    def team_art(self, league, team, cols, rows, glow=None):
+    def team_art(self, league, team, cols, rows, glow=None, halo=None):
         """A team's logo for a box of at most cols x rows cells: the real logo
         where the terminal shows pictures, else its badge or its logo drawn in
         blocks (Settings: Team logos, Logo art); [] for none. The caller has
@@ -83166,14 +83308,21 @@ class App:
         off the main thread: a glow given without a start is made ready and
         starts once its sheet is), in text its outline's pixels lit. The
         sheet is asked for whenever `glow` is given, so it is ready when a
-        glow starts."""
+        glow starts.
+
+        `halo` (8.22.2), a light (RGB): the logo's outline glowing in it,
+        steady (Broadcast's logos on their team's colour, halo_light) - with
+        pictures a picture of the logo and its glow (halo_picture, made off
+        the main thread: the logo as it is until then), the glow sheet made
+        from it; drawn in blocks, a ring of pixels round it; a badge as it
+        is, its rim its own outline."""
         if not team or self.team_logos == "off" or self.logo_style == "off":
             return []
         now = time.monotonic()
         phase = None
         if glow is not None:
             if glow.get("start") is None and glow.get("length"):
-                if self.glow_ready(league, team, cols, rows):
+                if self.glow_ready(league, team, cols, rows, halo):
                     glow["start"] = now
                 else:
                     self.animate(now + 0.25)        # look again soon
@@ -83189,11 +83338,15 @@ class App:
                 c, r = fit_cells(size, cols, rows, self.cell)
                 ident = str(team.get("id") or team.get("abbr") or "")
                 if glow is not None and c and r:
-                    lines = self.glow_cells(league, team, ident, png, c, r, phase)
+                    lines = self.glow_cells(league, team, ident, png, c, r, phase, halo)
                     if lines:
                         return lines
-                key = ("logo", league, ident)
-                image_id = self.graphics.place(key, png, c, r) if c and r else None
+                key, picture = ("logo", league, ident), png
+                if halo and c and r:
+                    made = self.halo_png(league, ident, png, c, r, halo)
+                    if made:
+                        key, picture = made
+                image_id = self.graphics.place(key, picture, c, r) if c and r else None
                 if image_id:
                     return image_cells(image_id, c, r)
         light = None
@@ -83204,7 +83357,7 @@ class App:
             image = self.logos.get(league, team)
             if image is not None:
                 lines = render_logo(image, min(cols, LOGO_MAX_COLS), min(rows, LOGO_MAX_ROWS),
-                                    self.logo_style, glow=light)
+                                    self.logo_style, glow=light, halo=halo)
         if lines is None:
             # the badge: always to hand, so the layout never waits for a download
             lines = render_badge(team, league, cols, rows, glow=light)
@@ -83214,13 +83367,25 @@ class App:
                            else style) for text, style in line) for line in lines]
         return lines
 
-    def glow_key(self, league, ident, cols, rows, colours):
+    def glow_key(self, league, ident, cols, rows, colours, halo=None):
         cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
-        return ("glow", league, ident, cols, rows, cell, colours, self.crt_phosphor), cell
+        key = ("glow", league, ident, cols, rows, cell, colours, self.crt_phosphor)
+        # 8.22.2: a sheet made from the logo with its halo is another sheet
+        return key + ((tuple(halo),) if halo else ()), cell
 
-    def glow_ready(self, league, team, cols, rows):
+    def halo_png(self, league, ident, png, cols, rows, light):
+        """8.22.2: the picture of a logo with its outline glowing in `light`
+        (halo_picture), made off the main thread: (its key, the PNG), or
+        None while it is being made or when it cannot be."""
+        cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
+        key = ("halo", league, ident, cols, rows, cell, tuple(light))
+        made = self.sheets.get(key, lambda: halo_picture(png, cols, rows, cell, light))
+        return (key, made) if made else None
+
+    def glow_ready(self, league, team, cols, rows, halo=None):
         """Whether a glow on this logo can start: in text at once; with
-        pictures once its sheet is made (or could not be), asking for it."""
+        pictures once its sheet is made (or could not be), asking for it
+        (8.22.2: the sheet made from the logo with its halo, `halo` given)."""
         if not self.graphics.enabled:
             return True
         png = self.logos.get(league, team, raw=True)
@@ -83231,22 +83396,25 @@ class App:
         if not (c and r) or r * GLOW_FRAMES > IMAGE_MAX:
             return True
         ident = str(team.get("id") or team.get("abbr") or "")
-        key, _ = self.glow_key(league, ident, c, r, glow_colours(league, team))
-        self.glow_cells(league, team, ident, png, c, r, None)
+        key, _ = self.glow_key(league, ident, c, r, glow_colours(league, team), halo)
+        self.glow_cells(league, team, ident, png, c, r, None, halo)
         return self.sheets.ready(key)
 
-    def glow_cells(self, league, team, ident, png, cols, rows, phase):
+    def glow_cells(self, league, team, ident, png, cols, rows, phase, halo=None):
         """A logo's glow sheet at the frame for `phase` (None: only made
         ready, nothing drawn): placeholder cells, or None while it is being
-        made or when it cannot be."""
+        made or when it cannot be. 8.22.2: `halo`, a light - the sheet made
+        from the logo with its halo (halo_picture), so its first frame is the
+        haloed logo that stands there the rest of the time."""
         if rows * GLOW_FRAMES > IMAGE_MAX:
             return None
         colours = glow_colours(league, team)
-        key, cell = self.glow_key(league, ident, cols, rows, colours)
+        key, cell = self.glow_key(league, ident, cols, rows, colours, halo)
         tint = self.graphics.tint
 
         def make():
-            sheet = glow_sheet(png, cols, rows, cell, colours)
+            source = (halo_picture(png, cols, rows, cell, halo) or png) if halo else png
+            sheet = glow_sheet(source, cols, rows, cell, colours)
             return tint(sheet) if sheet and tint else sheet
         sheet = self.sheets.get(key, make)
         if not sheet or phase is None:
@@ -89199,7 +89367,11 @@ class App:
                               pictures=self.graphics.enabled,
                               hockey=self.hockey_live(event), blink=self.blinks,
                               style=self.center_style(), view=center.get("view", 1),
-                              zones=zones)
+                              zones=zones,
+                              # 8.22.2: Broadcast's logos, their outline glowing
+                              halo_art=lambda side, cols, rows_, light, ev=event:
+                              self.team_art(league, ev[side], cols, rows_,
+                                            glow=glows.get(side) or {}, halo=light))
         for y, line in enumerate(rows[:height]):
             self.put_spans(y, 0, line)
         # 8.21.0: the style's name opens the picker, Focus's tabs pick a view
