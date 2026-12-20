@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.6"
+VERSION = "8.23.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -9404,15 +9404,251 @@ def cbase_logo_urls(team, size):
     return [url for group in cbase_logo_groups(team, size) for url in group]
 
 
+# College basketball's retro logos (8.23.0). Men's and women's college
+# basketball show a school's mark from its past in place of its logo of
+# today - Michigan's wolverine in a sailor's cap, UCLA's Joe Bruin,
+# Florida's gator in his F sweater - as college baseball shows its caps'
+# marks: ESPN's school id (the same in both leagues) -> where the mark is
+# on Chris Creamer's SportsLogos.Net, under content.sportslogos.net/logos/
+# (a PNG 450 to 1,100 pixels a side, served to any program; the site asks
+# for credit with a link: CREDITS, the README). Each was picked from the
+# school's logo history there to read on a dark screen, at a list row's
+# size too; a school whose past marks are a Native American's likeness or
+# Confederate, or no different from today's, keeps its own logo. A file
+# added here must be a PNG (sportst reads no GIF). The mark is cut to its
+# drawing and kept LOGO_IMAGE_PX a side (retro_logo_image), one file for
+# both sizes; until it can be had, the school's logo stands in, shown but
+# not kept, as for a caps' mark (LogoStore).
+SPORTSLOGOS_HOST = "content.sportslogos.net"
+SPORTSLOGOS = f"https://{SPORTSLOGOS_HOST}/logos/"
+RETRO_LOGO_LEAGUES = ("cbb", "wcbb")
+CBB_RETRO_LOGOS = {
+    # the ACC
+    # Boston College: the eagle between B and C (1946-77)
+    "103": "30/618/full/boston_college_eagles_logo_primary_19464878.png",
+    # California: the bear in his C sweater (1951)
+    "25": "30/630/full/california_golden_bears_logo_secondary_19516434.png",
+    # Clemson: the tiger over the C (1978-92)
+    "228": "30/643/full/8868_clemson_tigers-mascot-1978.png",
+    # Duke: the Blue Devil and his pitchfork (1948-54)
+    "150": "31/663/full/1942_duke_blue_devils-primary-1948.png",
+    # Georgia Tech: the yellow jacket on the T (1938-67)
+    "59": "31/690/full/georgia-tech-yellow-jackets-logo-primary-1938-7105.png",
+    # Louisville: the cardinal dunking (a throwback since 2019)
+    "97": "32/734/full/louisville_cardinals_logo_throwback_2019_sportslogosnet-5554.png",
+    # Miami: Sebastian the Ibis (1984-2000)
+    "2390": "32/748/full/miami_hurricanes_logo_mascot_1984sportslogosnet5069.png",
+    # NC State: the strutting wolf (1967-97)
+    "152": "33/777/full/north_carolina_state_wolfpack_logo_primary_19672426.png",
+    # North Carolina: the ram in his UNC cap (1983-98)
+    "153": "33/775/full/2596_north_carolina_tar_heels-alternate-1983.png",
+    # Notre Dame: the leprechaun (1964-90)
+    "87": "33/789/full/notre_dame_fighting_irish_logo_secondary_19675646.png",
+    # Pittsburgh: the panther dribbling (1959)
+    "221": "33/803/full/pittsburgh_panthers_logo_secondary_1959_sportslogosnet-4192.png",
+    # SMU: the running mustang (1968-82)
+    "2567": "34/842/full/2632.png",
+    # Stanford: STANFORD BASKETBALL (1999-2003)
+    "24": "34/854/full/2644.png",
+    # Syracuse: Otto the Orange (1980-2004)
+    "183": "34/859/full/syracuse_orange_logo_mascot_19801572.png",
+    # Virginia: the Cavalier on his horse in its ring (1995-2005)
+    "258": "35/898/full/8whxw03kbohzgxfr14rr35r6u.png",
+    # Virginia Tech: TECH over Virginia (1971-74)
+    "259": "35/901/full/virginia_tech_hokies_logo_primary_19711172.png",
+    # Wake Forest: the Demon Deacon in his ring (1968-92)
+    "154": "35/903/full/3520_wake_forest_demon_deacons-primary-1968.png",
+
+    # the Big Ten
+    # Iowa: Herky with a basketball (1974-84)
+    "2294": "32/712/full/iowa_hawkeyes_logo_mascot_1974_sportslogosnet-2996.png",
+    # Maryland: the terrapin with the M (1970-83)
+    "120": "32/743/full/maryland_terrapins_logo_primary_19737774.png",
+    # Michigan: the wolverine in a sailor's cap (a throwback since 2016)
+    "130": "32/750/full/michigan_wolverines_logo_throwback_2016_sportslogosnet-5184.png",
+    # Michigan State: the Spartan's head over MSU (1955-77)
+    "127": "32/751/full/michigan_state_spartans_logo_alternate_19649579.png",
+    # Minnesota: Goldy leaning on the M (since 1986)
+    "135": "32/753/full/bi3fnohutcve3yvj2c7ive4hv.png",
+    # Nebraska: Herbie Husker spinning a basketball (1984-2003)
+    "158": "33/766/full/nebraska_cornhuskers_logo_mascot_19847139.png",
+    # Northwestern: Willie the Wildcat (since 1998)
+    "77": "33/787/full/gzxrvh7g9cxed45s22e0.png",
+    # Ohio State: Brutus Buckeye (1987-2006)
+    "194": "33/791/full/ohio_state_buckeyes_logo_mascot_19874213.png",
+    # Oregon: the duck through the O (1974-93)
+    "2483": "33/797/full/ehrrx1qjof2owakh79jq.png",
+    # Penn State: the lion's head (1996-2008)
+    "213": "33/801/full/penn_state_nittany_lions_logo_secondary_19963585.png",
+    # Purdue: Purdue Pete with a basketball (1980-2006)
+    "2509": "33/809/full/purdue_boilermakers_logo_mascot_19801359.png",
+    # Rutgers: the knight's helmet on New Jersey (1972-81)
+    "164": "33/817/full/rutgers_scarlet_knights_logo_primary_1972_sportslogosnet-1974.png",
+    # UCLA: Joe Bruin over UCLA (1964-96)
+    "26": "35/882/full/ucla_bruins_logo_secondary_19644588.png",
+    # USC: the Trojan over USC (1976-83)
+    "30": "34/840/full/southern_california_trojans_logo_primary_19768147.png",
+    # Washington: the husky over the W (1959-71)
+    "264": "35/904/full/washington_huskies_logo_primary_19596317.png",
+    # Wisconsin: Bucky Badger in his W sweater (1970-2003)
+    "275": "35/914/full/98ghwjc5b9qrrvjzxph8.png",
+
+    # the Big 12
+    # Arizona: ARIZONA under its cactus (1981-89)
+    "12": "30/603/full/arizona_wildcats_logo_alternate_19817006.png",
+    # Arizona State: Sparky and his pitchfork over ASU (1972-96)
+    "9": "30/604/full/7299.png",
+    # Baylor: the bear in his B cap (1948-69)
+    "239": "30/613/full/7368.png",
+    # BYU: the cougar in his BYU cap (1957-82)
+    "252": "30/622/full/brigham_young_cougars_logo_primary_1964_sportslogosnet-9988.png",
+    # Cincinnati: the bearcat under CINCINNATI (1944-76)
+    "2132": "30/642/full/cincinnati_bearcats_logo_primary_19442951.png",
+    # Colorado: the buffalo with CU (1981-85)
+    "38": "30/647/full/colorado_buffaloes_logo_primary_19811845.png",
+    # Houston: Shasta the cougar (1996-2003)
+    "248": "31/700/full/houston_cougars_logo_mascot_1996_sportslogosnet-7355.png",
+    # Iowa State: Cy dribbling (1970-74)
+    "66": "32/713/full/iowa-state-cyclones-mascot-logo-1970-7269.png",
+    # Kansas: the Jayhawk of 1929-40
+    "2305": "32/718/full/4491_kansas_jayhawks-primary-1929.png",
+    # Kansas State: Willie the Wildcat and his K-STATE flag (1964-2019)
+    "2306": "32/719/full/kansas_state_wildcats_logo_mascot_1964sportslogosnet1259.png",
+    # Oklahoma State: Pistol Pete (1973-2018)
+    "197": "33/794/full/6764_oklahoma_state_cowboys-mascot-2001.png",
+    # TCU: the horned frog with TCU (1965-77)
+    "2628": "34/868/full/tcu_horned_frogs_logo_primary_1965_sportslogosnet-2174.png",
+    # Texas Tech: the Masked Rider by the Double T (1963-99)
+    "2641": "34/870/full/texas-tech-red-raiders-alternate-logo-1963-87087791963.png",
+    # UCF: the Citronaut (a throwback since 2012)
+    "2116": "30/635/full/central_florida_knights_logo_throwback_2012_sportslogosnet-4321.png",
+    # West Virginia: WVU on West Virginia (1970-80)
+    "277": "35/907/full/west_virginia_mountaineers_logo_primary_19707665.png",
+
+    # the SEC
+    # Alabama: the elephant in his A blanket (1952-58)
+    "333": "30/597/full/alabama_crimson_tide_logo_primary_19528240.png",
+    # Arkansas: the razorback on the A (1958-2001)
+    "8": "30/606/full/arkansas_razorbacks_logo_secondary_19582958.png",
+    # Auburn: the tiger in his A cap (1945-83)
+    "2": "30/610/full/auburn_tigers_logo_alternate_19457661.png",
+    # Florida: the gator in his F sweater (1980-94)
+    "57": "31/675/full/r7e2q09sw3hdlvfbetu3.png",
+    # Georgia: the bulldog in his G cap (1958-64)
+    "61": "31/687/full/georgia_bulldogs_logo_primary_1958_sportslogosnet-9421.png",
+    # Kentucky: the wildcat on UK with a basketball (1986-2005)
+    "96": "32/721/full/kentucky_wildcats_logo_secondary_19868423.png",
+    # LSU: the tiger in his LSU cap (1955-67)
+    "99": "32/723/full/1256_lsu_tigers-primary-1962.png",
+    # Mississippi State: the bulldog in his MSU sweater (1967-86)
+    "344": "32/755/full/mississippi_state_bulldogs_logo_primary_19672457.png",
+    # Missouri: the leaping tiger (1977-95)
+    "142": "32/757/full/missouri_tigers_logo_secondary_1977_sportslogosnet-2366.png",
+    # Oklahoma: OKLAHOMA Sooners through the net (1996-2005)
+    "201": "33/793/full/oklahoma_sooners_logo_secondary_1996_sportslogosnet-6356.png",
+    # South Carolina: Cocky (1998-2005)
+    "2579": "34/834/full/south_carolina_gamecocks_logo_mascot_19983430.png",
+    # Tennessee: the rifleman over VOLS (1987-97)
+    "2633": "34/861/full/tennessee_volunteers_logo_secondary_19878273.png",
+    # Texas: the longhorn in his T hat (1966-76)
+    "251": "34/865/full/texas_longhorns_logo_secondary_19666597.png",
+    # Texas A&M: the Aggie under TEXAS AGGIES (1972-80)
+    "245": "34/866/full/3354_texas_a%26m_aggies-primary-1972.png",
+    # Vanderbilt: the V and its star (1984-91)
+    "238": "35/895/full/vanderbilt-commodores-logo-primary-1984-2169.png",
+
+    # the Big East
+    # Butler: the bulldog in its BUTLER ring (1969-85)
+    "2086": "30/625/full/butler_bulldogs_logo_primary_1969_sportslogosnet-1103.png",
+    # Creighton: Billy Bluejay (1972-94)
+    "156": "30/652/full/creighton_bluejays_logo_primary_19722835.png",
+    # DePaul: the Blue Demon over the net (1969-99)
+    "305": "31/656/full/depaul-blue-demons-secondary-logo-1969-2935.png",
+    # Georgetown: Jack the bulldog in his G cap (1985-95)
+    "46": "31/686/full/2485.png",
+    # Marquette: the golden eagle (1994-2005)
+    "269": "32/741/full/marquette_golden_eagles_logo_secondary_19943954.png",
+    # St. John's: the Red Storm's horse (1994-2003)
+    "2599": "34/850/full/st_johns_red_storm_logo_secondary_19948538.png",
+    # Seton Hall: the pirate (1982-98)
+    "2550": "34/831/full/seton_hall_pirates_logo_primary_19828655.png",
+    # UConn: the husky in its CONNECTICUT HUSKIES ring (1981-2002)
+    "41": "35/884/full/uconn_huskies_logo_primary_19819385.png",
+    # Villanova: the wildcat on the V (1958-94)
+    "222": "35/897/full/villanova_wildcats_logo_primary_19589498.png",
+    # Xavier: the musketeer with a basketball (1983-96)
+    "2752": "35/919/full/xavier_musketeers_logo_secondary_1983_sportslogosnet-1198.png",
+
+    # the Mountain West and the American
+    # Boise State: the bronco in Idaho (a throwback since 2021)
+    "68": "30/617/full/boise_state_broncos_logo_throwback_2021_sportslogosnet-6962.png",
+    # Tulane: the pelican riding a wave (1920-24)
+    "2655": "34/877/full/tulane_green_wave_logo_primary_1920_sportslogosnet-8698.png",
+}
+# 8.23.0: the clear pixels left round a retro mark kept LOGO_IMAGE_PX a
+# side - as many as ESPN leaves round its logos, so a mark stands as big
+# as the logo of the school it plays
+RETRO_LOGO_MARGIN = 10
+
+
+def retro_logo_url(league, team):
+    """Where a college basketball school's retro mark is (CBB_RETRO_LOGOS,
+    8.23.0), or "" for a school, or a league, without one."""
+    if league not in RETRO_LOGO_LEAGUES:
+        return ""
+    path = CBB_RETRO_LOGOS.get(str(team.get("id") or ""), "")
+    return SPORTSLOGOS + path if path else ""
+
+
+def retro_logo_tag(url):
+    """In the logo cache's file name of a school with a retro mark (8.23.0):
+    its logo of today, kept by an earlier version, is not reused, and a
+    mark changed in CBB_RETRO_LOGOS is fetched afresh."""
+    import hashlib
+    return "rl" + hashlib.md5(url.encode("utf-8")).hexdigest()[:6]
+
+
+def on_sportslogos(url):
+    """Whether a picture is a retro mark from SportsLogos.Net (8.23.0)."""
+    return urllib.parse.urlsplit(url).hostname == SPORTSLOGOS_HOST
+
+
+def retro_logo_image(image, size=0):
+    """A retro mark as the logo store keeps it (8.23.0): a white sheet round
+    it cleared (clear_backdrop), cut to the drawing itself, scaled to fit
+    `size` pixels (LOGO_IMAGE_PX) a side less RETRO_LOGO_MARGIN all round,
+    and set in that margin. A file of 1,000 pixels is made small once, so
+    no frame works on more than it shows. The image as it was where
+    nothing of it shows."""
+    size = size or LOGO_IMAGE_PX
+    image = clear_backdrop(image)
+    margin = RETRO_LOGO_MARGIN
+    fitted = fit_rgba(image, max(1, size - 2 * margin), max(1, size - 2 * margin))
+    if fitted is None:
+        return image
+    width, height, data = fitted
+    out_w = width + 2 * margin
+    out = bytearray(out_w * (height + 2 * margin) * 4)
+    for y in range(height):
+        start = ((y + margin) * out_w + margin) * 4
+        out[start:start + width * 4] = data[y * width * 4:(y + 1) * width * 4]
+    return out_w, height + 2 * margin, out
+
+
 def logo_groups(league, team, size=LOGO_SOURCE_PX):
     """logo_urls in groups tried one after another (8.0.0): within a
     group the resized variants are weighed against each other (logo_score),
     and the first group that gives a picture is used. College baseball's
     first group is a program's own cap mark, its second the school's logo;
-    every other league has one group."""
+    every other league has one group. 8.23.0: a college basketball school
+    with a retro mark (CBB_RETRO_LOGOS) has that mark first, alone, and its
+    logo of today after it."""
     if league == "cbase":
         return cbase_logo_groups(team, size)
     urls = logo_urls(league, team, size)
+    retro = retro_logo_url(league, team)
+    if retro:
+        return [[retro]] + ([urls] if urls else [])
     return [urls] if urls else []
 
 
@@ -9561,15 +9797,28 @@ class LogoStore:
         return os.path.join(self.directory, re.sub(r"[^A-Za-z0-9_-]", "_",
                                                    "-".join(key)) + ".png")
 
+    @staticmethod
+    def _ident(league, team):
+        """A team's name in the store and in its files' names: its id (or
+        abbreviation), tagged where an earlier version kept another logo
+        for it - college baseball's (CBASE_LOGO_TAG, so 6.0's are not
+        reused), and since 8.23.0 a college basketball school's with a
+        retro mark (retro_logo_tag)."""
+        ident = str(team.get("id") or team.get("abbr") or "")
+        if not ident:
+            return ""
+        if league == "cbase":
+            return ident + "-" + CBASE_LOGO_TAG
+        retro = retro_logo_url(league, team)
+        return ident + "-" + retro_logo_tag(retro) if retro else ident
+
     def get(self, league, team, raw=False):
         """The decoded logo for drawing in blocks; with raw, the PNG file
         itself (LOGO_IMAGE_PX) for a terminal that shows real images. None
         while it loads, or when there is none."""
-        ident = str(team.get("id") or team.get("abbr") or "")
+        ident = self._ident(league, team)
         if not ident:
             return None
-        if league == "cbase":
-            ident += "-" + CBASE_LOGO_TAG      # a new file name, so 6.0's are not reused
         key = (league, ident, "png") if raw else (league, ident)
         with self.lock:
             if key in self.images:
@@ -9585,7 +9834,7 @@ class LogoStore:
     def missing(self, league, team, raw=False):
         """Whether a logo was looked for and could not be had (7.6.0: the
         corner of a college football game draws its own then)."""
-        ident = str(team.get("id") or team.get("abbr") or "")
+        ident = self._ident(league, team)
         key = (league, ident, "png") if raw else (league, ident)
         with self.lock:
             return key in self.failed
@@ -9640,6 +9889,11 @@ class LogoStore:
                             cleared = clear_backdrop(decoded)
                             if cleared is not decoded:
                                 decoded, changed = cleared, True
+                        elif on_sportslogos(url):
+                            # a college basketball school's retro mark
+                            # (8.23.0): cleared, cut to the drawing and made
+                            # LOGO_IMAGE_PX a side, once, before it is kept
+                            decoded, changed = retro_logo_image(decoded), True
                         if changed:
                             blob = png_encode(*decoded)
                         score = logo_score(decoded)
@@ -9665,8 +9919,9 @@ class LogoStore:
                     keep = not mark_failed
                     # one Wikimedia file serves both sizes, so it is kept for
                     # both: the other size then needs no request of its own
+                    # (8.23.0: a retro mark too)
                     paths = [path] if keep else []
-                    if on_wikimedia(used):
+                    if on_wikimedia(used) or on_sportslogos(used):
                         paths.append(self._path(key[:2] if raw else key + ("png",)))
                     try:
                         for target in paths:
@@ -42488,7 +42743,11 @@ def info_scoreboard(league):
            "that shows pictures (Kitty, Ghostty, WezTerm) each team's logo sits beside its name."
            + (" A college baseball program that wears a mark of its own on its caps "
               "shows that mark (Arkansas's A, Florida's F, LSU's interlocking "
-              "letters); the rest show their school's logo." if league == "cbase" else "")),
+              "letters); the rest show their school's logo." if league == "cbase" else "")
+           + (" A school with a retro mark shows that mark from its past (Michigan's "
+              "wolverine in a sailor's cap, UCLA's Joe Bruin, Florida's gator in his F "
+              "sweater), men's and women's alike, from SportsLogos.Net; the rest show "
+              "their school's logo." if league in RETRO_LOGO_LEAGUES else "")),
     ]), ("Columns", [
         ("away / home", "the two teams. A team that lost is dimmed; the winner is bright"),
         ("rec", "the team's record: " + (
@@ -46636,6 +46895,9 @@ HELP_TEXT = [
     ("CBASE logos", "college baseball shows the mark on a program's caps where it has one "
                     "of its own (Arkansas's A, Florida's F, LSU's letters), else the "
                     "school's logo"),
+    ("CBB logos", "men's and women's college basketball show a school's retro mark where "
+                  "it has one (Michigan's wolverine in a sailor's cap, UCLA's Joe Bruin, "
+                  "Florida's gator in his F sweater), else the school's logo"),
     ("", ""),
     ("Time", ""),
     ("h / l  ← →  [ ]", "previous / next day (week, in week mode; Games, in the Olympics)"),
@@ -79673,6 +79935,12 @@ DATA_SOURCES = [
      "bowl's logo, the Playoff's mark and its title game's for a game's corner on "
      "the Scoreboard, each a PNG (a WebP's too, which Wikimedia turns into one)",
      {"cbase", "cfb", "f1", "nascar", "pga", "tennis"}),
+    (SPORTSLOGOS_HOST, "SportsLogos.Net",
+     "college basketball's retro logos (8.23.0): a school's mark from its past - "
+     "Michigan's wolverine in a sailor's cap, UCLA's Joe Bruin, Florida's gator in his F "
+     "sweater - in men's and women's college basketball, from Chris Creamer's "
+     "SportsLogos.Net; each a PNG, fetched once and kept",
+     {"cbb", "wcbb"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
      "clips, its recap and condensed game; and everything Minor League Baseball "
@@ -79923,6 +80191,11 @@ CREDITS = (
                             "venues, race logos and some portraits",
        "each picture's licence and author are on its own file page (on Commons or "
        "Wikipedia); some logos are not free and belong to their owners", (WIKIMEDIA_HOST, WIKIMEDIA_THUMBS)),
+      ("SportsLogos.Net", "college basketball's retro logos, the schools' marks from "
+                          "their past (8.23.0)",
+       "Credit: Chris Creamer's SportsLogos.Net, www.sportslogos.net - shown for "
+       "personal, non-commercial reference, as the site allows; the logos are the "
+       "schools' trademarks", (SPORTSLOGOS_HOST,)),
       ("The CFP", "the College Football Playoff's mark, its title game's logo and a "
                   "photo of its trophy, in college football's bracket and on its "
                   "champion's stage",
