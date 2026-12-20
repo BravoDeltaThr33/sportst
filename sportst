@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.22.6"
+VERSION = "8.22.8"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -46668,10 +46668,10 @@ HELP_TEXT = [
                             "photo (and car), who he is, his season in tiles and "
                             "charts, his career from Wikipedia. F1 and NASCAR (8.7.0): "
                             "a tighter page - two charts to a row, the season race by "
-                            "race in bands - and the car small in the page's top right "
+                            "race in bands - and the car in the page's top right "
                             "corner: F1's (8.9.0) his team's as formula1.com shows it, "
-                            "NASCAR's (8.8.0) the photo of it from his Wikipedia "
-                            "article"),
+                            "the same size for every driver, NASCAR's (8.8.0) the photo "
+                            "of it from his Wikipedia article"),
     ("Race tab", "under the championship: the circuit or the track, its facts and "
                  "who has won there"),
     ("Results tab", "a round or race in full beside the list: its flow lap by lap in "
@@ -71441,11 +71441,16 @@ F1_CAR_SLUGS = {"red_bull": "redbullracing", "aston_martin": "astonmartin",
                 "kick_sauber": "kicksauber"}
 
 
-# 8.9.0: the team's car small in the top right corner of a driver's profile,
-# as NASCAR's since 8.8.0 (F1's picture is 640 by 141 pixels: 26 columns are
-# three rows)
-F1_CAR_COLS = 30        # its width at most
-F1_CAR_MIN = 16         # and at least, or it is left out
+# 8.9.0: the team's car in the top right corner of a driver's profile, as
+# NASCAR's since 8.8.0 (F1's picture is 640 by 141 pixels: 26 columns are
+# three rows). 8.22.8: the same size for every driver (App.f1_car_cols) -
+# F1_CAR_COLS wherever the pane leaves who he is F1_CAR_TEXT columns beside
+# it - where 8.9.0 gave it what his lines left (18 to 30 columns at 174x47)
+F1_CAR_COLS = 30        # its width
+F1_CAR_MIN = 16         # at least, or it is left out
+F1_CAR_TEXT = 24        # the columns kept beside it for who he is
+F1_PHOTO_COLS = 12      # his photo's width at most, left of who he is
+F1_PHOTO_ROWS = 6       # and its height
 
 
 def f1_car_url(team_id, year, width=640):
@@ -78785,8 +78790,9 @@ SOLO_INFO = {
                              "left won (dim once that is short of the leader). g switches "
                              "to the constructors'."),
         ("a driver", "The picked one in full beside the table: his photo (in Kitty and "
-                     "Ghostty), who he is with his team's car small in the page's top "
-                     "right corner (8.9.0), his season in tiles, his "
+                     "Ghostty), who he is with his team's car in the page's top "
+                     "right corner, the same size for every driver, his season in "
+                     "tiles, his "
                      "finishes a column a round (in Kitty and Ghostty a chart under its "
                      "labels, each column outlined, a win outlined in white, ✕ a race "
                      "not finished), his points against his nearest rival, "
@@ -95644,8 +95650,9 @@ class App:
 
     def f1_profile(self, code, season, standings, room):
         """An F1 driver in full beside the drivers' championship: his photo and
-        who he is, his team's car small in the top right corner (f1_car_corner,
-        8.9.0); THE SEASON's numbers; FINISHES and the points side by side
+        who he is, his team's car in the top right corner (f1_car_lines,
+        8.9.0), the same size for every driver (f1_car_cols, 8.22.8); THE
+        SEASON's numbers; FINISHES and the points side by side
         (charts_side_by_side); how he fares against his teammate; his career
         from Wikipedia; then ROUND BY ROUND, a column a round (f1_round_strips)."""
         table = (standings or {}).get("drivers") or []
@@ -95687,10 +95694,27 @@ class App:
             lines.append(Line().add(f"{leader - driver['points']:.0f} behind "
                                     f"{table[0]['name']}", "muted"))
         # 8.9.0: who he is in lines narrow enough to leave his car the top
-        # right corner, broken where a part ends (as NASCAR's, 8.8.0)
-        corner = room - 16 - F1_CAR_MIN - 2 >= 24
-        info_w = max(24, min(44, room - 16 - (F1_CAR_MIN + 2 if corner else 0)))
-        info = [part for l in lines for part in wrap_dots(l, info_w)]
+        # right corner, broken where a part ends (as NASCAR's, 8.8.0). 8.22.8:
+        # the car the same size for every driver - its width kept first
+        # (f1_car_cols), its picture asked for, and his lines wrapped to the
+        # room beside it on the rows it takes (worked out from F1's picture's
+        # shape while it loads) and to the pane's width under it - where 8.9.0
+        # kept F1_CAR_MIN for it, wrapped every line at 44 at most so that it
+        # had room, and gave it what his lines left
+        car_w = self.f1_car_cols(team.get("id"), year, room)
+        car = self.f1_car_lines(team.get("id"), year, car_w)
+        if car_w:
+            beside, under = room - F1_PHOTO_COLS - 4 - car_w, room - F1_PHOTO_COLS - 4
+            car_rows = len(car) or fit_cells(F1_CAR_SIZE, car_w, F1_PHOTO_ROWS, self.cell)[1]
+        else:
+            # no car (text badges, logos off, no picture of it to be had): his
+            # lines as 8.9.0 wrapped them, F1_CAR_MIN kept where the pane is wide
+            spare = F1_CAR_MIN + 2 if room - F1_PHOTO_COLS - 4 - F1_CAR_MIN - 2 >= 24 else 0
+            beside = under = max(24, min(44, room - F1_PHOTO_COLS - 4 - spare))
+            car_rows = 0
+        info = []
+        for l in lines:
+            info += wrap_dots(l, beside if len(info) < car_rows else under)
         # his photo: F1's own, else his article's
         photos = self.solo_get(("f1", "openf1", "drivers"),
                                Loader("api.openf1.org", openf1_drivers), ttl=6 * 3600,
@@ -95699,15 +95723,16 @@ class App:
         photo = self.picture_first(
             [(f"f1-{code}-{year}", url),
              (f"wiki-{page.get('title')}",
-              wikimedia_thumb(page["image"], 250) if page.get("image") else "")], 12, 6)
+              wikimedia_thumb(page["image"], 250) if page.get("image") else "")],
+            F1_PHOTO_COLS, F1_PHOTO_ROWS)
         if not photo and not getattr(self, "printing", False) and driver.get("number") and \
                 self.team_logos != "off" and self.logo_style != "off" and \
                 not self.graphics.enabled:
             photo = render_badge({"abbr": driver["number"], "color": team.get("color")},
-                                 "f1", 12, 6)
-        # 8.9.0: his team's car small in the profile's top right corner
-        body = self.f1_car_corner(self.profile_band(photo, info, [], room), team.get("id"),
-                                  year, room) + [blank()]
+                                 "f1", F1_PHOTO_COLS, F1_PHOTO_ROWS)
+        # 8.9.0: his team's car in the profile's top right corner
+        top = self.profile_band(photo, info, [], room)
+        body = (corner_lines(top, car, room) if car else top) + [blank()]
         # the season's numbers once for the data on hand, not every frame
         stats = next((r for r in self.kept_result("f1-stats", (season, standings),
                                                   lambda: f1_driver_stats(season, standings))
@@ -95841,22 +95866,39 @@ class App:
             body += [panel_title("ROUND BY ROUND", room, "grid · finish · points")] + strips
         return body
 
-    def f1_car_corner(self, top, team_id, year, room, gap=2):
-        """The top of an F1 driver's profile with his team's car in its top
-        right corner (8.9.0, as NASCAR's since 8.8.0): F1's own picture of the
-        season's car, side on, F1_CAR_COLS at most - as wide as the lines
-        beside it leave room for - and F1_CAR_MIN at least. The top as it was
-        where the room is narrower, the picture does not come (or not yet), in
-        the one-shot modes and where pictures are not shown."""
+    def f1_car_cols(self, team_id, year, room):
+        """How wide his team's car is in the top right corner of an F1
+        driver's profile (8.22.8): F1_CAR_COLS wherever the pane leaves
+        F1_CAR_TEXT columns for who he is between it and his photo, else as
+        wide as it can then be, down to F1_CAR_MIN - so the same for every
+        driver on a screen, however long his lines are, and f1_profile wraps
+        them to fit beside it. 8.9.0 gave the car what his lines left: at
+        174x47 Lewis Hamilton's 30 columns, Lando Norris's (his birthplace on
+        the same line as his birthday) 18. 0 for no car: in the one-shot
+        modes, where pictures are not shown, and where formula1.com has no
+        picture of the team's car (an answer of 404)."""
+        if getattr(self, "printing", False):
+            return 0
+        if not self.graphics.enabled and (self.team_logos != "drawn" or
+                                          self.logo_style == "off"):
+            return 0
         url = f1_car_url(team_id, year)
-        if getattr(self, "printing", False) or not top or not url:
-            return top
-        text_w = max(len(trim_line(line).text) for line in top)
-        car_w = min(F1_CAR_COLS, room - text_w - gap)
-        if car_w < F1_CAR_MIN:
-            return top
-        picture = self.picture_lines(f"f1car-{year}-{team_id}", url, car_w, max(2, len(top)))
-        return corner_lines(top, picture, room, gap) if picture else top
+        if not url or self.picture_missing(f"f1car-{year}-{team_id}", url):
+            return 0
+        cols = min(F1_CAR_COLS, room - F1_PHOTO_COLS - 4 - F1_CAR_TEXT)
+        return cols if cols >= F1_CAR_MIN else 0
+
+    def f1_car_lines(self, team_id, year, cols):
+        """F1's own picture of the team's car this season, side on, `cols`
+        wide (the width f1_car_cols gives) and no taller than his photo: its
+        lines of cells for the top right corner of an F1 driver's profile
+        (8.9.0, as NASCAR's since 8.8.0; 8.22.8: asked for before his lines
+        are wrapped, so they wrap beside it). [] for no car (cols 0), while it
+        loads, in the one-shot modes and where pictures are not shown."""
+        url = f1_car_url(team_id, year)
+        if getattr(self, "printing", False) or not url or cols < F1_CAR_MIN:
+            return []
+        return self.picture_lines(f"f1car-{year}-{team_id}", url, cols, F1_PHOTO_ROWS)
 
     def page_f1_standings(self, width):
         _, schedule, season, standings = self.f1_loads()
