@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.24.0
+sportst --version               # sportst 8.24.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.24.0
+py sportst --version            # sportst 8.24.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.23.0 to 8.24.0)
+### Upgrading from an earlier version (for example 8.24.0 to 8.24.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.24.0
+sportst --version               # sportst 8.24.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.24.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.24.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -640,9 +640,9 @@ Every sport adds WIN PROBABILITY (ESPN's model: the game's swing as a line, each
 | **Standard** | the score band with the logos and bulbs, the sport's picture, and the cards under it (all of the above) |
 | **Broadcast** | TV graphics: a scorebug strip across the top in the teams' colours (each logo straight on its team's colour, its outline glowing in the team's alternate colour so that it stands out there - Indiana's crimson trident on its crimson ringed in white - the title bar beside it with the shots on goal, fouls or timeouts under the name on chips of the slab's shade and football's ball beside the timeouts of the team that has it, the score in bulbs on a slab of the team's colour darkened almost to a scoreboard's black, the clock between on black with a gold rim, everything straight on its own colour and a thin rule under the strip), the last play on a gold lower third, the sport's picture as the main shot with the line score and the game's numbers on gold-plated panels beside it, and the players, team stats, win probability and plays along the foot. In football the drive chart is the main shot on its own (the down and distance under it while the game is on), and the foot is tall enough for three leaders and more team stats; when a leader's numbers change, the outline of their photo pulses three times in a white glow |
 | **Square cards** | every part on a square card with its title in the border, in the same place in every sport: the score card (title bars, logos, the scores in bulbs with football's ball between the logo and the score of the team that has it, and between them the clock in bulbs as the Standard style has it, the period under it, and the win probability as an LED gauge of thin stripes with each side's number at its end, 64 and 36, the only win probability on the screen), then the picture, the line score and the game's numbers, the players, and the team stats (as many as their card holds) and plays |
-| **Focus** | a slim score strip (the clock in bulbs between the scores) and one view at a time, as big as the window lets it: 1 the sport's picture (basketball's courts as wide as the screen) with the line score, the game's numbers and the team stats, as many as fit, beside it, 2 both box scores side by side, 3 the team stats as long bars, 4 every play, 5 win probability as a tall chart (hockey's and soccer's timeline, goals and cards, where there is none); 1 to 5, Tab or a click on a tab picks the view |
+| **Focus** | a slim score strip (the clock in bulbs between the scores) and one view at a time, as big as the window lets it: 1 the sport's picture (basketball's courts as wide as the screen) with the line score, the game's numbers and the team stats, as many as fit, beside it, 2 both box scores side by side, 3 the team stats as long bars until the view is full: after ESPN's own, numbers worked out from the box score, the plays and the drives (hockey's shot attempts and their share, shots from the slot, even-strength goals, time leading and goals and shots by period; basketball's bench points, effective FG % and true shooting %, points per 100 possessions and biggest run; football's touchdowns, plays of 20+ yards, scoring drives, three-and-outs, average drive start, pass rush and kicking game; soccer's pass, shot and tackle accuracy, expected goals and shots in and outside the box; baseball's OPS, biggest inning, strike % and the starter's and bullpen's innings), 4 every play, 5 win probability as a tall chart, or where there is none the TIMELINE: the game's flow across the top and two columns under it - hockey's running count of shot attempts with the goals, then every goal beside every penalty and the goalies; baseball's runs by inning as bars (the visitor's above the line, the home side's below, the score after each inning), then the scoring plays beside how the runs scored, situational hitting and pitch by pitch; basketball's and football's score margin, then the biggest runs (football's scoring plays) beside the score by quarter and the lead tracker; soccer's match timeline and momentum (and the xG race where there is room) over goals and cards; 1 to 5, Tab or a click on a tab picks the view |
 
-Every style keeps the title bars, the logos and bulbs, the Standard style's clock (in bulbs while the game is on, the countdown before the start), a score's flash and the live scorebugs (basketball's fouls and bonus, hockey's power play and empty net, football's ball and timeouts), and before the start shows the matchup and the season leaders. Broadcast and Square cards need a window of 120x34 and Focus 100x28: in a smaller one the Standard style is drawn, and the style's name says why.
+Every style keeps the title bars, the logos and bulbs, the Standard style's clock (in bulbs while the game is on, the countdown before the start), a score's flash, the live scorebugs (basketball's fouls and bonus, hockey's power play and empty net, football's ball and timeouts) and basketball's and the NHL's timeouts left as the Standard style has them under its logos, ● left and ○ used (Broadcast on a chip under the name, Square cards under the logo, Focus under the live line), and before the start shows the matchup and the season leaders. Broadcast and Square cards need a window of 120x34 and Focus 100x28: in a smaller one the Standard style is drawn, and the style's name says why.
 
 **The glow and the blink.** When a team scores, its logo's outline (in text, its badge's) pulses for three seconds in its two colours in turn: when LSU scores, purple, then gold. Highlighting a final on the Scoreboard lights the winner's logo the same way for five seconds. With pictures the logo stands with room round it, so the whole glow shows and fades out before the edge of its box: on the Scoreboard the glow takes the blank line over the logo and a line under it, and in the Game Center, whose logo boxes have no line to spare, each logo is drawn a little smaller in its box. While a game is on, a football LEADER's or basketball TOP PERFORMER's new numbers blink yellow five times, with a yellow outline blinking round his photo; in the Broadcast style the outline of the photo pulses three times in a white glow instead, the way a scoring team's logo does (the name lights up white where there is no photo). Both work in CRT mode.
 
