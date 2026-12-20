@@ -45,7 +45,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Game Center (Z): hockey | A team's page | Standings |
 | --- | --- | --- |
-| ![The Game Center: a finished NHL game with every shot on goal, the goalies and the goals](screenshots/04-game-center-hockey.png) | ![A team's page: the season game by game beside its dashboard](screenshots/05-team-page.png) | ![The NFL standings by division](screenshots/06-standings.png) |
+| ![The Game Center: a finished NHL game with every shot on goal, the goalies and the goals](screenshots/04-game-center-hockey.png) | ![A team's page: the Media guide: a masthead in the team's colours, the season in a few sentences, then numbered sections: the schedule with each opponent's logo, the division, the splits, the numbers, the next game, the season as a chart, the report card and the road ahead](screenshots/05-team-page.png) | ![The NFL standings by division](screenshots/06-standings.png) |
 
 | Scouting report | Plays: shot chart | Plays: pitch by pitch |
 | --- | --- | --- |
@@ -95,9 +95,9 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![College hockey's Plays tab: the scoring summary over the shot map in a box of its own as wide as the left pane, beside the shots by period and the penalties](screenshots/college-hockey-plays.png) | ![College hockey's Standings: every conference on one screen, two to a row](screenshots/college-hockey-standings.png) | ![College hockey's Playoffs: the poll and the field if the season ended today beside the championship odds, on one screen](screenshots/college-hockey-playoffs.png) |
 
-| The Premier League: a match's plays | NASCAR: a car's photo (m) | |
+| The Premier League: a match's plays | NASCAR: a car's photo (m) | A team's page in Focus (Y) |
 | --- | --- | --- |
-| ![The Premier League's Plays tab: a match's last events over its momentum minute by minute, the xG race shot by shot and each starter's average position on the ball, the teams' shapes on the pitch](screenshots/premier-league-plays.png) | ![NASCAR's car pop-up: the picked driver's car, the champion's No. 5 Chevrolet, in the photo from his Wikipedia article as large as the screen allows, who he is over it, his season under it, and the photo's file on Wikimedia Commons](screenshots/nascar-car.png) | |
+| ![The Premier League's Plays tab: a match's last events over its momentum minute by minute, the xG race shot by shot and each starter's average position on the ball, the teams' shapes on the pitch](screenshots/premier-league-plays.png) | ![NASCAR's car pop-up: the picked driver's car, the champion's No. 5 Chevrolet, in the photo from his Wikipedia article as large as the screen allows, who he is over it, his season under it, and the photo's file on Wikimedia Commons](screenshots/nascar-car.png) | ![A team's page in Focus, view 4 of 5: the team's leaders on cards with their photos and their numbers in light bulbs, the stat sheet, and the team's own numbers with their rank in the league](screenshots/team-page-focus.png) |
 
 ## Contents
 
@@ -133,7 +133,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows and a leader's new numbers blink. Four styles to pick from (Y) for every sport and league: Standard, Broadcast, Square cards and Focus. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a sortable Stats tab of every team's numbers and each team's players, standings, the playoff bracket (or the playoff picture) with championship odds, and filters by conference, division and the Top 25.
-- **Every team:** a team page, the season game by game beside a dashboard of it, and its roster with a card for every player.
+- **Every team:** a team page in two styles - the Media guide, a masthead, the season in a few sentences and numbered sections, or Focus, one view at a time (the schedule, the season, the standings, the players with their photos, the outlook) - and its roster with a card for every player.
 - **Betting:** every sportsbook's line (averaged, the best price, or one book) and the Kalshi and Polymarket exchanges' prices, the public's bets and money, line moves, Kalshi's price, sportst's own projection (a fair line from the books and the exchanges, moved by ESPN's predicted margin and adjusted ratings only as far as each has earned on past games, and by what still moves a line before the close: rest, back-to-backs, the wind at the start and the news) with value picks rated out of five stars and an edge too big to trust checked against the news, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs or from cron (had you bet them, won or lost, by how much and how each settled), each pick measured against the closing line with sportst's track record kept, and Ask Kim ($) for the week's three best bets; five styles to pick from (Y) for every sport and league: the Ledger, the Face-off, the Bet slips, the Stadium board and the Report.
 - **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs), every round's results, both championships with the points still to race for, the circuit or track of the weekend and who has won there (an F1 circuit's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.23.0
+sportst --version               # sportst 8.24.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.23.0
+py sportst --version            # sportst 8.24.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.22.9 to 8.23.0)
+### Upgrading from an earlier version (for example 8.23.0 to 8.24.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.23.0
+sportst --version               # sportst 8.24.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.23.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.24.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -560,21 +560,33 @@ Divisions flow into as many columns as fit (the whole NFL at 190 columns); c sho
 - **College hockey:** the conferences two to a row, the columns as even as they can be and a long name shortened (Long Island U.) where a column needs it, so every team fits on one screen at 174 columns.
 - **College football and basketball** fit one screen of boxes: the conferences (each with its leader and average margin), the picked conference's table (poll rank, records, points, streak, margin) with its games, Hot and cold, and the poll with the ranked teams by conference (college football's the AP Top 25; every poll is on the Rankings tab). h / l jump a conference; a narrower screen drops the poll, then stacks the boxes.
 
-**A team's page.** Enter (or a second click) on a team opens its page: the season game by game on the left (W 27-20 OT with the record after it; games to come with the time and network; football by week with the bye; the series standing in the playoffs) and the season at a glance on the right:
+**A team's page.** Enter (or a second click) on a team opens its page, in one of two styles, the same in every league; Y switches between them and Settings keeps the choice (Game day → Focus team page).
 
-| Panel | Shows |
+**The Media guide**, the page sportst opens with, reads like a team's media guide: a masthead with the place, the nickname in big block letters in the team's colour and its logo beside the league, the season and its place; the season in a few plain sentences (the record and the place, the last result, home and away, the next game: who, where, when, on which network); then numbered sections in three columns (two on a narrower screen), each shown only where it fits whole:
+
+| Section | Shows |
 | --- | --- |
-| the band | the name on the team's colours, the season and its place, its logo, its record in big digits, the streak and last five, home and away, points for and against |
-| THE SEASON SO FAR | a bar a game, up for a win and down for a loss, as tall as the margin |
-| NEXT UP | the opponent's record and place, when and where, the line, any earlier meeting |
-| the standings | the team's division (its conference in college), your teams starred |
+| THE SCHEDULE | a game a row: the date, vs or at, the opponent's logo and name, the result (a green mark for a win, red for a loss) or the start time; each month a heading with its record (football by week with the bye); it scrolls with the picked game |
+| the standings | the team's division (its conference in college) with the columns that fit, your teams starred |
 | SPLITS | home, away, division, conference, against teams at .500 or better (and ranked teams in college), one-score games, overtime or extra innings |
 | BY THE NUMBERS | the biggest win, the worst loss, the most scored, the fewest allowed, the longest runs, shutouts |
+| NEXT UP | the opponent's logo, record and place, when and where, the network, the line, any earlier meeting (LIVE NOW while it is on) |
+| THE SEASON | a bar a game, up for a win and down for a loss, as tall as the margin |
 | REPORT CARD | the offense, defense and margin graded A+ to F against the league |
 | THE ROAD AHEAD | games left home and away, the opponents' win % so far and to come, the toughest three in a row |
 | TITLE ODDS | the team's chance to win it all |
 
-Below 120 columns V switches between the games and the dashboard. Schedules come from ESPN (HockeyTech for the AHL); college baseball and the Olympic tournaments have none, so the Scoreboard and the calendar have their games.
+**Focus** shows one thing at a time: a slim strip with the logo, the name, the record (and in light bulbs on the right), the place, the season, the streak, home and away and points for and against, over five views picked from a row of tabs:
+
+| View | Shows |
+| --- | --- |
+| 1 SCHEDULE | the whole season a game a line: the opponent and its record, the result, the margin as a bar (right and green for a win, left and red for a loss), the record after it, the network and the venue |
+| 2 SEASON | the season's chart across the screen, then the splits, the numbers, the report card, the next game, the road ahead and the title odds on cards |
+| 3 STANDINGS | the division (the conference in college) with every column that fits; HEAD TO HEAD, the team's games with those teams, played and to come; a small division adds its conference by playoff seed; the title odds beside them |
+| 4 PLAYERS | the team's leaders on cards, each with a photo and the number in light bulbs; the stat sheet with each column's best in bold; and TEAM STATS, the team's numbers with their rank in the league |
+| 5 OUTLOOK | the next game face to face (when, where, the network, the line), the road ahead, the title odds and every game still to come with the opponent's win % |
+
+A window too small for the style shows the plain page: the season game by game beside the season at a glance, the games and the season taking turns below 120 columns (V). Schedules come from ESPN (HockeyTech for the AHL); college baseball and the Olympic tournaments have none, so the Scoreboard and the calendar have their games. The leaders come from ESPN's team statistics (the scorers and the assists for MLS, the NWSL and the Premier League); the AHL, Minor League Baseball and the college leagues besides football and basketball publish none there.
 
 **The roster** (M on a team's page). The players run down a thin list on the left (football by side and position, then injured reserve and the practice squad; hockey and baseball by position; basketball by number) and the picked player's card fills the right, from ESPN's player pages (HockeyTech's for the AHL): who he is beside his photo (the league's own for an MLS, NWSL or Premier League player, College Hockey News's for a college hockey one; any status but active in orange); LATEST, RotoWire's newest note or his latest headline; STATS for this season, his last five, his career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls. College baseball and the Olympic tournaments have no rosters.
 
@@ -1411,13 +1423,16 @@ In the highlights card:
 
 | Key | Does |
 | --- | --- |
-| `j` `k`, `J` `K` | pick a game; jump ten games |
+| `Y` | Standings: the Media guide / Focus, in every league (a click on Y focus or Y media guide at the top right too) |
+| `1` - `5` | Focus: the schedule, the season, the standings, the players, the outlook (a click on a tab too) |
+| ← →, `h` `l`, tab, shift-tab | Focus: the next / previous view |
+| `j` `k`, `J` `K` | pick a game; jump ten games (Focus: in view 1) |
 | enter | open it: its scouting report, or its box score |
 | `Z` | put it in the Game Center |
 | `T` | back to the next game |
 | `M` | the team's roster on a card (a click on M roster at the top right too) |
-| `V` | narrow terminal: the games / the season at a glance (j k scroll it) |
-| esc, backspace | back to the standings (or to the Stats table) |
+| `V` | Focus: the schedule / the season; the plain page of a narrow terminal: the games / the season at a glance (j k scroll it) |
+| esc, backspace | back to the standings (or to the Stats table; a click on The standings at the top left too) |
 
 ### A team's roster (M on its page)
 
@@ -1631,6 +1646,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `score_bell` | `false` | ring the terminal bell with each score alert |
 | `card_cycle_seconds` | `8` | how often your teams' cards on the Overview turn to the next page when they do not all fit: 5, 8, 12, 20 or 30, or 0 for never |
 | `center_style` | `standard` | the Game Center's style in every sport and league: standard, broadcast, cards or focus; Y sets it in the app |
+| `team_focus` | `false` | a team's page in Standings drawn as Focus, one view at a time, instead of the Media guide, in every league; Y on a team's page sets it in the app |
 | `score_flash` | `true` | flash a banner in the team's colours over the BottomLine for three seconds when one of your teams scores (basketball: a three) |
 | `mouse` | `true` | clicks and the wheel; false leaves the mouse to the terminal |
 
@@ -1750,7 +1766,7 @@ Every source is free and public: no key, no account.
 | Source | Host | Supplies |
 | --- | --- | --- |
 | ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT, MLS, the NWSL and the Premier League; each team's schedule; an F1 weekend's sessions, their running order and TV; tennis's matches, draws and rankings; soccer's season leaders for the Golden Boot; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news; each league's injury report (the NFL's, NBA's, WNBA's, NHL's and MLB's), for the Betting tab's news check |
-| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; the NASCAR Cup standings, for its drivers' photos |
+| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers (with a team's leaders, their photos and the team's numbers with their league ranks for a team's page in Focus), rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; the NASCAR Cup standings, for its drivers' photos |
 | ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds, MLS's, the NWSL's and the Premier League's team stats, and a match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers; every action's spot and minute, for the Plays tab's momentum, xG race and average positions; the College Football Playoff committee's rankings and its seeds, for college football's bracket; ESPN's predicted margin (and, in the NBA, total) for a game still to start, for the Betting tab's read, in the NFL, CFB, NBA, WNBA, CBB and WCBB |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
@@ -1808,7 +1824,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **Logos** decode with a small PNG reader built on zlib (png_decode), and JPEGs (College Hockey News's photos, your trophy photos) with a pure-Python reader for baseline and progressive files (jpeg_decode), so no imaging library is needed. Curses has only about 250 colour pairs, so logo art gets its own block of 48, recycled for each logo. Badges (render_badge) use a 5 x 7 pixel font (BADGE_FONT, with BADGE_BOLD for letters that do not survive a doubled stroke), two pixels to a cell.
 - **Real pictures** use the Kitty graphics protocol's Unicode placeholders. A picture is sent once into one of twelve slots (200 to 211) and shows wherever cells hold U+10EEEE with that number as their 256-colour foreground and combining marks for the cell's row and column (past column 64 the mark is left off and the terminal counts on, so a picture can be 400 cells wide). To curses those cells are text, so image_cells() returns them as ordinary Lines and Graphics.flush() sends new pictures after curses draws the frame. Slots are keyed by content; the least recently shown is reused. A list's small logos are one picture per column (logo_strip, shrunk with scale_rgba), and cells on a highlighted row ask for the highlight's background (":s" on their style). title_picture() draws the title in pure Python in a few hundredths of a second.
 - **WezTerm** shows Kitty's pictures but not its placeholder cells, so there TERMINAL["placements"] is set and Graphics lays the pictures itself: App.put writes spaces where a picture goes and notes the cells (note_picture, cover_cells), and after curses draws the frame flush_laid() lays each picture over them with a=p (one placement a picture, cells joined into blocks by join, pictures under text at z -1 by lay_under) and deletes the ones that went. These placements carry no number on purpose: WezTerm copies a numbered placement into every cell another picture is laid on. The CRT glass follows the same rules (CrtGlass with placements=True): its still layers are one picture made once (build_seal, kitty_blend), the only numbered one, laid last; the flicker and hum bar are one picture of frames WezTerm plays itself (build_motion, kitty_loop); and settle() lays the lot again in order when something changed, at most once a second (CRT_MEND). The Windows bundle is that WezTerm with ConPTY 1.25 beside it (which passes the pictures' escape codes through untouched), an embedded Python, and a WezTerm config that sets SPORTST_PICTURES and keeps the cell size in SPORTST_CELL_FILE (read by told_cell()); its build script is attached to the release beside the zip.
-- **A team's page** is built from season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines(). A new panel is one function and one entry in that list.
+- **A team's page** is built from season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines() for the plain page. The two styles start from TeamPageFacts (those numbers and the team's leaders, worked out once a frame) and draw on a canvas: tp_guide() the Media guide, its sections in tp_guide_sections() (each a title and a function giving its lines for the rows it is offered), and tp_focus() Focus, one function a view (tp_focus_schedule, tp_focus_season, tp_focus_table, tp_focus_players, tp_focus_outlook). A new section is one entry in tp_guide_sections() and a key in the column stacks of tp_guide().
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
 - **A league from somewhere other than ESPN** is an adapter that speaks ESPN. Every API method returns (source, [fallbacks]), a source being a URL or a Loader, a function that makes its own requests and returns ESPN-shaped JSON through the same cache and background threads. The AHL adapter turns HockeyTech's games, summaries and standings into ESPN's payloads, so every NHL screen works for the AHL unchanged. Minor League Baseball is MLB's Stats API made to speak ESPN (milb_scoreboard, milb_summary with its pitch-by-pitch plays, milb_standings and the rest), its play text put into ESPN's past tense (MILB_TENSE) so that everything that reads a play's words reads it unchanged. MODEL_LEAGUE names the league each new one follows (the WNBA the NBA, women's college basketball men's, the minors MLB, softball college baseball), like() answers "which rules?" where the code asks, and _borrow_tables() fills every per-league table the new league lacks.
