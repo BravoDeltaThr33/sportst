@@ -232,7 +232,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.22.9
+sportst --version               # sportst 8.23.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -285,7 +285,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.22.9
+py sportst --version            # sportst 8.23.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -300,7 +300,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.22.8 to 8.22.9)
+### Upgrading from an earlier version (for example 8.22.9 to 8.23.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -324,10 +324,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.22.9
+sportst --version               # sportst 8.23.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.22.9 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.23.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -1035,6 +1035,18 @@ With `"team_logos": "drawn"` the logo is ESPN's own artwork (the AHL's from its 
 ### College baseball logos
 
 ESPN numbers college baseball teams apart from its other college sports, so sportst takes their logos from ESPN's baseball data. The 26 programs whose caps carry a mark of their own show it instead of the school's logo: nine from ESPN, where the school's second logo is the caps' mark (Florida's F, Texas's T, Iowa's I, Army, Louisiana, Illinois State, Campbell, Penn and Rider), and seventeen as their Wikipedia articles show them, from Wikimedia's thumbnail host (Arkansas's A, LSU, Mississippi State, South Carolina, Clemson, Florida State, Arizona State, Kansas State, Ole Miss, Fresno State, Miami, San José State, Old Dominion, Florida Atlantic, New Mexico, Pepperdine and Wichita State). Each is fetched once and kept with the other logos; until it arrives, or while Wikimedia is busy, the school's logo stands in. Every other team shows the school's own mark from ESPN.
+
+### College basketball's retro logos
+
+Men's and women's college basketball show 75 schools' marks from their past in place of today's logos - Michigan's wolverine in a sailor's cap, Arizona State's Sparky over ASU, UCLA's Joe Bruin, Florida's gator in his F sweater, Texas's longhorn in his T hat - wherever the school's logo goes: beside the Game Center's score (glowing when the team scores), under a final on the Scoreboard (lit by the winner's glow), on a team's page and small down the lists. They cover most of the ACC, the Big Ten, the Big 12, the SEC and the Big East, and Boise State and Tulane:
+
+- **ACC:** Boston College, California, Clemson, Duke, Georgia Tech, Louisville, Miami, NC State, North Carolina, Notre Dame, Pittsburgh, SMU, Stanford, Syracuse, Virginia, Virginia Tech, Wake Forest
+- **Big Ten:** Iowa, Maryland, Michigan, Michigan State, Minnesota, Nebraska, Northwestern, Ohio State, Oregon, Penn State, Purdue, Rutgers, UCLA, USC, Washington, Wisconsin
+- **Big 12:** Arizona, Arizona State, Baylor, BYU, Cincinnati, Colorado, Houston, Iowa State, Kansas, Kansas State, Oklahoma State, TCU, Texas Tech, UCF, West Virginia
+- **SEC:** Alabama, Arkansas, Auburn, Florida, Georgia, Kentucky, LSU, Mississippi State, Missouri, Oklahoma, South Carolina, Tennessee, Texas, Texas A&M, Vanderbilt
+- **Big East:** Butler, Creighton, DePaul, Georgetown, Marquette, St. John's, Seton Hall, UConn, Villanova, Xavier
+
+Each comes from Chris Creamer's [SportsLogos.Net](https://www.sportslogos.net) (section 20), fetched once, cut to the mark and kept with the other logos: about half a second's work the first time a school shows, so a list of them fills in over a few seconds the first time; until a mark arrives the school's own logo stands in. A school whose old marks are a Native American likeness or Confederate, or no different from today's, keeps its own logo, as every other school does.
 
 ### Real pictures in Kitty, Ghostty and WezTerm
 
@@ -1773,6 +1785,7 @@ Every source is free and public: no key, no account.
 | Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables (the IOC's own live results feed is licensed to broadcasters only); the careers of F1 and NASCAR drivers, golfers and tennis players, and a Grand Prix, its circuit or a NASCAR track; a golf tournament's story, champions, records and purse, and its course; a tennis tournament's story, facts and champions (a Grand Slam's from its lists of champions) and its venue; the captions of the photos in a NASCAR driver's article, to find his car; a Grand Prix's and a NASCAR race's story and history for the Schedule tabs; read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ |
 | Wikimedia Commons | upload.wikimedia.org | college football's bowl logos, for a game's corner on the Scoreboard and for the playoff bracket's games where the thumbnail host fails, asked for as sportst as Wikimedia's robot policy wants; each fetched once and cached with the other logos |
 | Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; a Grand Prix's circuit map (for the circuit's pop-up again, at the width it needs: 500, 960, 1280 or 1920 pixels, kept for the run), a NASCAR track's picture, a NASCAR driver's car (from the photos in his article; for the car's pop-up again, at the width it needs, no wider than the photo), a NASCAR race's logo, a golf course's photo where its map is not to be had, a tennis venue's photo, a driver's, golfer's or tennis player's portrait where the sport's own sources have none, every bowl's logo for a college football game's corner on the Scoreboard (with the Playoff's mark and its title game's logo), as a PNG even where the file is a WebP, and for college football's playoff bracket the six bowls' logos, the College Football Playoff's mark, its title game's logo and the trophy's photo (unless you keep your own: section 14); each fetched once and cached with the other logos |
+| SportsLogos.Net | content.sportslogos.net | college basketball's retro logos (section 14): 75 schools' marks from their past, in men's and women's college basketball, as Chris Creamer's SportsLogos.Net shows them; each PNG fetched once and cached with the other logos |
 | OpenStreetMap Nominatim | nominatim.openstreetmap.org | where a golf tournament's course is, by its name and its town: one request a second at most, as its usage policy asks, under sportst's own name; only for a course sportst does not carry |
 | OpenStreetMap Overpass | overpass-api.de, maps.mail.ru | the course's ground (its outline, holes, tees, fairways, greens, bunkers, water, woods and trees) for the drawing of it in the course's pop-up on golf's Schedule tab. sportst carries the 2026 and 2027 seasons' courses inside it, as OpenStreetMap had them in December 2026 (under the same licence); a course not among them is fetched ahead in the background and kept on disk a month; from the main Overpass server, or a public copy of it when that does not answer. Map data © OpenStreetMap contributors, under the Open Database Licence (openstreetmap.org/copyright) |
 | YouTube | www.youtube.com | the public channel feeds (www.youtube.com/feeds/videos.xml) listing the NFL's and the AHL's latest uploads, for clips and highlights; a feed that fails, as they do now and then, is asked again a minute later, quietly |
@@ -1865,6 +1878,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | [Open-Meteo](https://open-meteo.com) | the weather forecast at a game's venue, and where its town is | [Weather data by Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), free for non-commercial use; the towns from [GeoNames](https://www.geonames.org), under CC BY 4.0 |
 | Wikipedia | Olympic results; careers; tournaments', races' and venues' stories and facts, shortened, under a Wikipedia label | text under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), by the authors in each article's history |
 | Wikimedia Commons | bowl logos, caps' marks, circuit maps, tracks, cars, venues, race logos and some portraits | each picture's licence and author are on its own file page (on Commons or Wikipedia); some logos are not free and belong to their owners |
+| [SportsLogos.Net](https://www.sportslogos.net) | college basketball's retro logos, the schools' marks from their past | Credit: Chris Creamer's SportsLogos.Net, [www.sportslogos.net](https://www.sportslogos.net); shown for personal, non-commercial reference, as the site allows; the logos are the schools' trademarks |
 | The CFP | the College Football Playoff's mark, its title game's logo and a photo of its trophy, in college football's bracket and on its champion's stage (the photo not asked for when you keep your own) | from Wikimedia Commons: the trophy's [photo](https://commons.wikimedia.org/wiki/File:2019_CFP_-_trophy_on_the_sidelines_(crop).jpg) by Legoktm, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), cut out by sportst; the mark and the logo are the College Football Playoff's trademarks |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | where a golf course is (Nominatim) and its ground (Overpass, at overpass-api.de or maps.mail.ru), for its map | map data © OpenStreetMap contributors, under the [Open Database Licence 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | YouTube | the NFL's and the AHL's channels' feeds, for clips | the videos belong to the channels that post them |
