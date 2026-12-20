@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.24.0"
+VERSION = "8.24.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -18236,7 +18236,79 @@ GRAPH_LABELS = {
     "batting.RBIs": "RBIs", "batting.doubles": "Doubles", "batting.triples": "Triples",
     "batting.totalBases": "Total Bases", "pitching.pitchCount": "Pitches Thrown",
     "fielding.doublePlays": "Double Plays",
+    # 8.24.1: FOCUS_MORE_STATS's own (team_stat_more names its worked-out ones)
+    "pointsInPaint": "Points in the Paint", "fastBreakPoints": "Fast Break Points",
+    "turnoverPoints": "Points off Turnovers", "largestLead": "Largest Lead",
+    "totalTechnicalFouls": "Technical Fouls", "flagrantFouls": "Flagrant Fouls",
+    "effectiveTackles": "Tackles Won", "accurateCrosses": "Accurate Crosses",
+    "accurateLongBalls": "Accurate Long Balls",
+    "batting.atBats": "At Bats", "batting.avg": "Batting Average",
+    "batting.onBasePct": "On-Base %", "batting.slugAvg": "Slugging %",
+    "batting.hitByPitch": "Hit by Pitch", "batting.GIDPs": "Grounded into DP",
+    "batting.caughtStealing": "Caught Stealing", "pitching.strikes": "Strikes Thrown",
+    "pitching.battersFaced": "Batters Faced", "pitching.wildPitches": "Wild Pitches",
+    "fielding.passedBalls": "Passed Balls", "fielding.assists": "Assists",
+    "fielding.putouts": "Putouts",
+    # team_stat_more's own
+    "sportst:passTD": "Passing TDs", "sportst:rushTD": "Rushing TDs",
+    "sportst:explosive": "Plays of 20+ Yards", "sportst:scoring": "Scoring Drives",
+    "sportst:threeOut": "Three-and-Outs", "sportst:start": "Avg Drive Start",
+    "sportst:sacks": "Sacks", "sportst:tfl": "Tackles for Loss", "sportst:qbHits": "QB Hits",
+    "sportst:qbHurries": "QB Hurries", "sportst:defended": "Passes Defended",
+    "sportst:fieldGoals": "Field Goals", "sportst:longFG": "Longest Field Goal",
+    "sportst:punts": "Punts", "sportst:puntAvg": "Punt Average",
+    "sportst:kickReturns": "Kick Return Yards", "sportst:puntReturns": "Punt Return Yards",
+    "sportst:longPass": "Longest Pass", "sportst:longRush": "Longest Rush",
+    "sportst:bench": "Bench Points", "sportst:twos": "2-Pointers",
+    "sportst:twoPct": "2-Point %", "sportst:efg": "Effective FG %",
+    "sportst:ts": "True Shooting %", "sportst:ortg": "Points per 100 Poss.",
+    "sportst:orebPct": "Off. Rebound %", "sportst:astPct": "Assisted FG %",
+    "sportst:astTo": "Assist/Turnover", "sportst:tovPct": "Turnover %",
+    "sportst:timeLed": "Time Leading", "sportst:run": "Biggest Run",
+    "sportst:passPct": "Pass Accuracy", "sportst:xg": "Expected Goals",
+    "sportst:xgShot": "xG per Shot", "sportst:shotPct": "Shot Accuracy",
+    "sportst:inBox": "Shots in the Box", "sportst:outBox": "Shots from Outside",
+    "sportst:savePct": "Save %", "sportst:tacklePct": "Tackle Success",
+    "sportst:crossPct": "Cross Accuracy", "sportst:longPct": "Long Ball Accuracy",
+    "sportst:pens": "Penalty Kicks", "sportst:ops": "OPS",
+    "sportst:bigInning": "Biggest Inning", "sportst:sacrifices": "Sacrifices",
+    "sportst:strikePct": "Strike %", "sportst:pitchers": "Pitchers Used",
+    "sportst:starterIP": "Starter's Innings", "sportst:bullpenIP": "Bullpen Innings",
 }
+# 8.24.1: the team stats Focus's TEAM STATS view (3) goes on with after
+# GRAPH_STATS and GC_MORE_STATS, so its bars fill the view - more of ESPN's
+# own and some worked out from what the summary already has: the box
+# score's players, the plays and the drives (team_stat_more's "sportst:"
+# keys). In this order, as many as the view holds; a stat either side lacks
+# is left out, and one of FOCUS_RARE_STATS where both sides have none.
+FOCUS_MORE_STATS = {
+    "football": ["sportst:passTD", "sportst:rushTD", "sportst:explosive", "sportst:scoring",
+                 "sportst:threeOut", "sportst:start", "sportst:sacks", "sportst:tfl",
+                 "sportst:qbHits", "sportst:qbHurries", "sportst:defended",
+                 "sportst:fieldGoals", "sportst:longFG", "sportst:punts", "sportst:puntAvg",
+                 "sportst:kickReturns", "sportst:puntReturns", "sportst:longPass",
+                 "sportst:longRush"],
+    "basketball": ["pointsInPaint", "fastBreakPoints", "turnoverPoints", "sportst:bench",
+                   "sportst:twos", "sportst:twoPct", "sportst:efg", "sportst:ts",
+                   "sportst:ortg", "sportst:orebPct", "sportst:astPct", "sportst:astTo",
+                   "sportst:tovPct", "largestLead", "sportst:timeLed", "sportst:run",
+                   "totalTechnicalFouls", "flagrantFouls"],
+    "soccer": ["sportst:passPct", "sportst:xg", "sportst:xgShot", "sportst:shotPct",
+               "sportst:inBox", "sportst:outBox", "sportst:savePct", "effectiveTackles",
+               "sportst:tacklePct", "accurateCrosses", "sportst:crossPct",
+               "accurateLongBalls", "sportst:longPct", "sportst:pens"],
+    "baseball": ["batting.atBats", "batting.avg", "batting.onBasePct", "batting.slugAvg",
+                 "sportst:ops", "sportst:bigInning", "sportst:sacrifices",
+                 "batting.hitByPitch", "batting.GIDPs", "batting.caughtStealing",
+                 "pitching.strikes", "sportst:strikePct", "sportst:pitchers",
+                 "sportst:starterIP", "sportst:bullpenIP", "pitching.battersFaced",
+                 "pitching.wildPitches", "fielding.passedBalls", "fielding.assists",
+                 "fielding.putouts"],
+}
+FOCUS_RARE_STATS = {"totalTechnicalFouls", "flagrantFouls", "sportst:pens",
+                    "sportst:longFG", "sportst:kickReturns", "sportst:puntReturns",
+                    "batting.hitByPitch", "batting.GIDPs", "batting.caughtStealing",
+                    "pitching.wildPitches", "fielding.passedBalls"}
 
 
 def stat_number(key, text):
@@ -18286,6 +18358,358 @@ def team_stat_index(block):
         order.append(key)
         out[key] = (clean(stat.get("label") or key), clean(stat.get("displayValue") or ""))
     return out, order
+
+
+def box_section_rows(block, name=None):
+    """8.24.1: (totals {label: text}, [(athlete entry, {label: text})]) of
+    one section of a box score's team block - by its name or type
+    ('passing', 'batting'), the first where `name` is None (basketball's
+    only one); ({}, []) without it."""
+    for section in (block or {}).get("statistics") or []:
+        if not isinstance(section, dict):
+            continue
+        if name is not None and (section.get("name") or section.get("type")) != name:
+            continue
+        labels = [clean(str(label)) for label in section.get("labels") or []]
+        totals = dict(zip(labels, [clean(str(v)) for v in section.get("totals") or []]))
+        athletes = [(entry, dict(zip(labels, [clean(str(v)) for v in entry.get("stats") or []])))
+                    for entry in section.get("athletes") or [] if isinstance(entry, dict)]
+        return totals, athletes
+    return {}, []
+
+
+def _pct_text(made, tries, digits=0):
+    """'73%' (one decimal with `digits`) and the fraction, or None."""
+    if not tries:
+        return None
+    share = made / tries
+    return (f"{100 * share:.{digits}f}%", share)
+
+
+def more_football(summary, league, event, espn):
+    """team_stat_more's football: from the box score's players (touchdowns,
+    the pass rush, the kicking game, the longest plays) and the drives (big
+    plays, scoring drives, three-and-outs, where they started, college's
+    red zone). `espn` the teams' own stats ({side: team_stat_index})."""
+    out = {"away": {}, "home": {}}
+    blocks = dig(summary, "boxscore", "players", default=[]) or []
+    home_block, away_block = split_by_side(blocks, summary) if blocks else (None, None)
+    for side, block in (("away", away_block), ("home", home_block)):
+        if block is None:
+            continue
+        mine = out[side]
+        passing = box_section_rows(block, "passing")[0]
+        rushing = box_section_rows(block, "rushing")[0]
+        receiving = box_section_rows(block, "receiving")[0]
+        defense = box_section_rows(block, "defensive")[0]
+        kicking = box_section_rows(block, "kicking")[0]
+        punting = box_section_rows(block, "punting")[0]
+        for key, totals, label in (("sportst:passTD", passing, "TD"),
+                                   ("sportst:rushTD", rushing, "TD"),
+                                   ("sportst:tfl", defense, "TFL"),
+                                   ("sportst:defended", defense, "PD"),
+                                   ("sportst:longPass", receiving, "LONG"),
+                                   ("sportst:longRush", rushing, "LONG"),
+                                   ("sportst:longFG", kicking, "LONG"),
+                                   ("sportst:punts", punting, "NO")):
+            value = _number(totals.get(label, "0") or "0")
+            if value is not None:
+                mine[key] = (f"{value:g}", value)
+        # the pass rush: the NFL's QB hits, college's hurries; sacks where
+        # the teams' own stats have no sacks taken (college's)
+        for key, label in (("sportst:qbHits", "QB HTS"), ("sportst:qbHurries", "QB HUR")):
+            if label in defense:
+                value = _number(defense[label]) or 0.0
+                mine[key] = (f"{value:g}", value)
+        if "sacksYardsLost" not in espn.get(side, {}) and "SACKS" in defense:
+            value = _number(defense["SACKS"]) or 0.0
+            mine["sportst:sacks"] = (f"{value:g}", value)
+        made, _, tried = (kicking.get("FG") or "0/0").partition("/")
+        if made.strip().isdigit() and tried.strip().isdigit():
+            mine["sportst:fieldGoals"] = (f"{int(made)}/{int(tried)}", float(made))
+        if _number(punting.get("NO")) and _number(punting.get("AVG")) is not None:
+            mine["sportst:puntAvg"] = (punting["AVG"], _number(punting["AVG"]))
+        for key, name in (("sportst:kickReturns", "kickReturns"),
+                          ("sportst:puntReturns", "puntReturns")):
+            value = _number(box_section_rows(block, name)[0].get("YDS") or "0")
+            if value is not None:
+                mine[key] = (f"{value:g}", value)
+        # college's plays and yards a play (rushes and passes: its sacks are
+        # rushes), where its own stats leave them out
+        if "totalOffensivePlays" not in espn.get(side, {}):
+            rushes = _number((espn.get(side, {}).get("rushingAttempts") or ("", ""))[1])
+            attempts = (passing.get("C/ATT") or "").partition("/")[2]
+            if rushes is not None and attempts.strip().isdigit():
+                plays = int(rushes) + int(attempts)
+                mine["totalOffensivePlays"] = (str(plays), float(plays))
+                yards = _number((espn.get(side, {}).get("totalYards") or ("", ""))[1])
+                if yards is not None and plays:
+                    mine["yardsPerPlay"] = (f"{yards / plays:.1f}", yards / plays)
+    # the drives: each side's big plays, scoring drives, three-and-outs,
+    # where its drives began and (college's) its trips inside the 20
+    drives = football_drives(summary)
+    if not drives:
+        return out
+    tally = {side: {"big": 0, "drives": 0, "scores": 0, "three": 0, "starts": [],
+                    "trips": 0, "tds": 0} for side in ("away", "home")}
+    rushes_passes = ("rush", "pass", "rushing touchdown", "passing touchdown",
+                     "pass reception", "pass completion")
+    not_offense = ("kickoff", "punt", "timeout", "end", "two-minute", "official")
+    for drive in drives:
+        side = football_side(drive, event)
+        if side is None:
+            continue
+        mine = tally[side]
+        mine["drives"] += 1
+        result = clean(str(drive.get("result") or "")).upper()
+        shown = clean(str(drive.get("displayResult") or "")).lower()
+        touchdown = result == "TD" or shown == "touchdown"
+        if touchdown or result == "FG" or shown == "field goal":
+            mine["scores"] += 1
+        plays = [p for p in drive.get("plays") or [] if isinstance(p, dict)]
+        if result == "PUNT" and _int(drive.get("offensivePlays"), 99) <= 3:
+            mine["three"] += 1
+        line = dig(drive, "start", "yardLine", default=None)
+        if isinstance(line, (int, float)) and 0 < line < 100:
+            mine["starts"].append(line if side == "home" else 100 - line)
+        inside = False
+        for play in plays:
+            kind = clean(dig(play, "type", "text", default="")).lower()
+            if kind in rushes_passes and not play.get("isPenalty") and \
+                    _int(play.get("statYardage")) >= 20:
+                mine["big"] += 1
+            to_go = dig(play, "start", "yardsToEndzone", default=None)
+            if isinstance(to_go, (int, float)) and 0 < to_go <= 20 and \
+                    not any(kind.startswith(word) for word in not_offense):
+                inside = True
+        if inside:
+            mine["trips"] += 1
+            mine["tds"] += touchdown
+    for side in ("away", "home"):
+        mine, tal = out[side], tally[side]
+        mine["sportst:explosive"] = (str(tal["big"]), float(tal["big"]))
+        mine["sportst:threeOut"] = (str(tal["three"]), float(tal["three"]))
+        if tal["drives"]:
+            mine["sportst:scoring"] = (f"{tal['scores']}/{tal['drives']}", float(tal["scores"]))
+        if tal["starts"]:
+            spot = sum(tal["starts"]) / len(tal["starts"])
+            yard = int(round(spot))
+            text = "Own 50" if yard == 50 else f"Own {yard}" if yard < 50 else f"Opp {100 - yard}"
+            mine["sportst:start"] = (text, spot)
+        if "redZoneAttempts" not in espn.get(side, {}):
+            mine["redZoneAttempts"] = (f"{tal['tds']}-{tal['trips']}",
+                                       tal["tds"] / tal["trips"] if tal["trips"] else 0.0)
+    return out
+
+
+def bball_game_seconds(summary, league):
+    """Seconds played so far: to the last play's time (the end of the last
+    period once it is over)."""
+    last = 0
+    for play in game_plays(summary):
+        number = _int(dig(play, "period", "number", default=0))
+        if not number:
+            continue
+        left = wire_seconds(dig(play, "clock", "displayValue", default=""))
+        start = sum(bball_period_length(league, n) for n in range(1, number))
+        last = max(last, start + bball_period_length(league, number) - (left or 0))
+    return last
+
+
+def more_basketball(summary, league, event, espn):
+    """team_stat_more's basketball: the bench's points (the box score's
+    players), two-pointers, the shooting and possession rates worked out
+    from the teams' own numbers, and from the plays the time each side led
+    (where ESPN sends no share of the game led, its Percent Led) and its
+    biggest run."""
+    out = {"away": {}, "home": {}}
+    blocks = dig(summary, "boxscore", "players", default=[]) or []
+    home_block, away_block = split_by_side(blocks, summary) if blocks else (None, None)
+    for side, block in (("away", away_block), ("home", home_block)):
+        if block is None:
+            continue
+        totals, athletes = box_section_rows(block)
+        if any(entry.get("starter") for entry, _ in athletes):
+            bench = sum(_int(stats.get("PTS")) for entry, stats in athletes
+                        if not entry.get("starter") and not entry.get("didNotPlay"))
+            out[side]["sportst:bench"] = (str(bench), float(bench))
+
+    def pair(side, key):
+        text = (espn.get(side, {}).get(key) or ("", ""))[1]
+        made, _, tried = text.partition("-")
+        return (int(made), int(tried)) if made.isdigit() and tried.isdigit() else None
+    for side in ("away", "home"):
+        other = "home" if side == "away" else "away"
+        mine, own = out[side], espn.get(side, {})
+        number = {key: _number(value[1]) for key, value in own.items()}
+        fg = pair(side, "fieldGoalsMade-fieldGoalsAttempted")
+        three = pair(side, "threePointFieldGoalsMade-threePointFieldGoalsAttempted")
+        ft = pair(side, "freeThrowsMade-freeThrowsAttempted")
+        points = _number((event.get(side) or {}).get("score"))
+        if fg and three:
+            made, tried = fg[0] - three[0], fg[1] - three[1]
+            mine["sportst:twos"] = (f"{made}-{tried}", float(made))
+            if tried:
+                mine["sportst:twoPct"] = (f"{100 * made / tried:.0f}", made / tried)
+            if fg[1]:
+                efg = (fg[0] + 0.5 * three[0]) / fg[1]
+                mine["sportst:efg"] = (f"{100 * efg:.1f}", efg)
+        if fg and ft and points is not None and fg[1] + 0.44 * ft[1]:
+            ts = points / (2 * (fg[1] + 0.44 * ft[1]))
+            mine["sportst:ts"] = (f"{100 * ts:.1f}", ts)
+        turnovers = number.get("totalTurnovers")
+        if turnovers is None:
+            turnovers = number.get("turnovers")
+        oreb, assists = number.get("offensiveRebounds"), number.get("assists")
+        theirs = _number((espn.get(other, {}).get("defensiveRebounds") or ("", ""))[1])
+        if oreb is not None and theirs is not None and oreb + theirs:
+            mine["sportst:orebPct"] = (f"{100 * oreb / (oreb + theirs):.1f}",
+                                       oreb / (oreb + theirs))
+        if fg and ft and oreb is not None and turnovers is not None:
+            possessions = fg[1] - oreb + turnovers + 0.44 * ft[1]
+            if possessions > 0 and points is not None:
+                mine["sportst:ortg"] = (f"{100 * points / possessions:.1f}",
+                                        points / possessions)
+            if possessions > 0:
+                mine["sportst:tovPct"] = (f"{100 * turnovers / possessions:.1f}",
+                                          turnovers / possessions)
+        if fg and fg[0] and assists is not None:
+            mine["sportst:astPct"] = (f"{100 * assists / fg[0]:.1f}", assists / fg[0])
+        if assists is not None and turnovers:
+            mine["sportst:astTo"] = (f"{assists / turnovers:.2f}", assists / turnovers)
+    # from the plays: the time each side led (not beside ESPN's Percent Led,
+    # the same thing), and its biggest run
+    timeline = bball_timeline(summary, league)
+    shared = all((espn.get(side, {}).get("leadPercentage") or ("", ""))[1]
+                 for side in ("away", "home"))
+    if len(timeline) >= 2:
+        led = {"away": 0, "home": 0}
+        end = max(bball_game_seconds(summary, league), timeline[-1][0])
+        for (t0, a, h, _), (t1, _, _, _) in zip(timeline, timeline[1:] + [(end, 0, 0, None)]):
+            if a != h:
+                led["home" if h > a else "away"] += max(0, t1 - t0)
+        best = {"away": 0, "home": 0}
+        for run in bball_runs(timeline):
+            best[run["side"]] = max(best[run["side"]], run["pts"])
+        for side in ("away", "home"):
+            if not shared:
+                out[side]["sportst:timeLed"] = (
+                    f"{int(led[side]) // 60}:{int(led[side]) % 60:02d}", float(led[side]))
+            out[side]["sportst:run"] = (f"{best[side]}-0", float(best[side]))
+    return out
+
+
+def more_soccer(summary, league, event, espn):
+    """team_stat_more's soccer: the accuracy rates from the teams' own
+    counts, the save rate against the other side's shots on target, and
+    from the shot map (the play by play's spots) each side's expected goals
+    and its shots in the box and from outside it."""
+    out = {"away": {}, "home": {}}
+    for side in ("away", "home"):
+        other = "home" if side == "away" else "away"
+        own = {key: _number(value[1]) for key, value in espn.get(side, {}).items()}
+        theirs = {key: _number(value[1]) for key, value in espn.get(other, {}).items()}
+        mine = out[side]
+        for key, made, tries in (("sportst:passPct", "accuratePasses", "totalPasses"),
+                                 ("sportst:shotPct", "shotsOnTarget", "totalShots"),
+                                 ("sportst:tacklePct", "effectiveTackles", "totalTackles"),
+                                 ("sportst:crossPct", "accurateCrosses", "totalCrosses"),
+                                 ("sportst:longPct", "accurateLongBalls", "totalLongBalls")):
+            if own.get(made) is not None and own.get(tries):
+                mine[key] = _pct_text(own[made], own[tries])
+        if own.get("saves") is not None and theirs.get("shotsOnTarget"):
+            mine["sportst:savePct"] = _pct_text(min(own["saves"], theirs["shotsOnTarget"]),
+                                                theirs["shotsOnTarget"])
+        goals, tries = own.get("penaltyKickGoals"), own.get("penaltyKickShots")
+        if goals is not None and tries is not None:
+            mine["sportst:pens"] = (f"{int(goals)}/{int(tries)}", goals)
+    shots = soccer_shots(summary, event) if soccer_facts(summary) else []
+    if shots:
+        box_y = ((PITCH_WIDTH - 40.32) / 2, (PITCH_WIDTH + 40.32) / 2)
+        for side in ("away", "home"):
+            mine = [shot for shot in shots if shot["side"] == side]
+            xg = sum(shot["xg"] for shot in mine)
+            inside = sum(1 for shot in mine if box_y[0] <= shot["y"] <= box_y[1] and
+                         (shot["x"] <= 16.5 if side == "away"
+                          else shot["x"] >= PITCH_LENGTH - 16.5))
+            out[side]["sportst:xg"] = (f"{xg:.2f}", xg)
+            if mine:
+                out[side]["sportst:xgShot"] = (f"{xg / len(mine):.2f}", xg / len(mine))
+            out[side]["sportst:inBox"] = (str(inside), float(inside))
+            out[side]["sportst:outBox"] = (str(len(mine) - inside), float(len(mine) - inside))
+    return out
+
+
+def more_baseball(summary, league, event, espn):
+    """team_stat_more's baseball: OPS (on base plus slugging where the
+    league sends no OPS), sacrifices, the strike rate, the biggest inning
+    (the line score), and from the box score's pitchers how many pitched
+    and the starter's and the bullpen's innings."""
+    out = {"away": {}, "home": {}}
+    for side in ("away", "home"):
+        own = espn.get(side, {})
+        mine = out[side]
+
+        def num(key):
+            return _number((own.get(key) or ("", ""))[1])
+        ops = (own.get("batting.OPS") or ("", ""))[1]
+        if _number(ops) is not None:
+            mine["sportst:ops"] = (ops, _number(ops))
+        elif num("batting.onBasePct") is not None and num("batting.slugAvg") is not None:
+            value = num("batting.onBasePct") + num("batting.slugAvg")
+            mine["sportst:ops"] = (f"{value:.3f}".lstrip("0") if value < 1 else f"{value:.3f}",
+                                   value)
+        if "batting.sacFlies" in own or "batting.sacHits" in own:
+            value = (num("batting.sacFlies") or 0) + (num("batting.sacHits") or 0)
+            mine["sportst:sacrifices"] = (f"{value:g}", value)
+        pitches = max(num("pitching.pitchCount") or 0, num("pitching.pitches") or 0)
+        if num("pitching.strikes") is not None and pitches:
+            mine["sportst:strikePct"] = _pct_text(num("pitching.strikes"), pitches)
+        runs = [_int(v) for v in (event.get(side) or {}).get("linescores") or []]
+        if runs:
+            mine["sportst:bigInning"] = (str(max(runs)), float(max(runs)))
+    blocks = dig(summary, "boxscore", "players", default=[]) or []
+    home_block, away_block = split_by_side(blocks, summary) if blocks else (None, None)
+    for side, block in (("away", away_block), ("home", home_block)):
+        pitchers = box_section_rows(block, "pitching")[1] if block else []
+        outs = [baseball_outs(stats.get("IP")) for _, stats in pitchers]
+        if not pitchers or None in outs:
+            continue
+        mine = out[side]
+        mine["sportst:pitchers"] = (str(len(pitchers)), float(len(pitchers)))
+        rest = sum(outs[1:])
+        mine["sportst:starterIP"] = (f"{outs[0] // 3}.{outs[0] % 3}", float(outs[0]))
+        mine["sportst:bullpenIP"] = (f"{rest // 3}.{rest % 3}", float(rest))
+    return out
+
+
+TEAM_STAT_MORE = {"football": more_football, "basketball": more_basketball,
+                  "soccer": more_soccer, "baseball": more_baseball}
+
+
+def team_stat_more(summary, league):
+    """8.24.1: the team stats Focus's TEAM STATS view works out for
+    FOCUS_MORE_STATS (its "sportst:" keys), and ESPN's own a league's
+    summary leaves out where the rest give them (college football's plays,
+    yards a play and red zone): {'away': {key: (text, number)}, 'home':
+    {...}} - only what both sides have, never a crash."""
+    out = {"away": {}, "home": {}}
+    maker = TEAM_STAT_MORE.get(sport_of(league))
+    teams = dig(summary, "boxscore", "teams", default=[]) or []
+    if not maker or not teams:
+        return out
+    home_block, away_block = split_by_side(teams, summary)
+    espn = {"away": team_stat_index(away_block)[0] if away_block else {},
+            "home": team_stat_index(home_block)[0] if home_block else {}}
+    try:
+        found = maker(summary, league, summary_event(summary), espn)
+    except Exception:  # noqa: BLE001 - worked-out stats are a nicety
+        return out
+    for key in set(found["away"]) & set(found["home"]):
+        a, h = found["away"][key], found["home"][key]
+        if a and h and a[1] is not None and h[1] is not None:
+            out["away"][key], out["home"][key] = a, h
+    return out
 
 
 def chart_bars_png(spec, cw, ch):
@@ -18364,12 +18788,15 @@ def stat_bar(share, width, left_style, right_style, left_char="▄", right_char=
     return bar
 
 
-def team_stat_sections(summary, league, width, rows=None):
+def team_stat_sections(summary, league, width, rows=None, full=False):
     """(graphic lines, remaining-stats table lines), away team on the left as
     on ESPN's own page. 8.22.5: with `rows` (the Game Center's styles) the
     bars go on with the sport's GC_MORE_STATS while the graphic, its heading
     line included, fits in that many rows, the labels cut short where the
-    width is tight."""
+    width is tight. 8.24.1: `full` (Focus's TEAM STATS view) goes on after
+    those with FOCUS_MORE_STATS, team_stat_more's worked-out ones among
+    them, until the rows are full - each of those only where both sides
+    have it - the labels a little wider."""
     teams = dig(summary, "boxscore", "teams", default=[]) or []
     home_block, away_block = split_by_side(teams, summary)
     if home_block is None or away_block is None:
@@ -18379,6 +18806,14 @@ def team_stat_sections(summary, league, width, rows=None):
     right, right_order = team_stat_index(home_block)
     keys = left_order + [k for k in right_order if k not in left]
     sport = LEAGUES[league]["sport"]
+    numbers = {}
+    if full and rows is not None:
+        more = team_stat_more(summary, league)
+        for key, (a_text, a_num) in more["away"].items():
+            h_text, h_num = more["home"][key]
+            label = GRAPH_LABELS.get(key) or key
+            left[key], right[key] = (label, a_text), (label, h_text)
+            numbers[key] = (a_num, h_num)
     wanted = [k for k in GRAPH_STATS.get(sport, []) if k in left or k in right]
     if rows is not None:
         for key in GC_MORE_STATS.get(sport, []):
@@ -18386,6 +18821,16 @@ def team_stat_sections(summary, league, width, rows=None):
                 break
             if (key in left or key in right) and key not in wanted:
                 wanted.append(key)
+        for key in FOCUS_MORE_STATS.get(sport, []) if full else []:
+            if len(wanted) >= rows - 1:
+                break
+            if key in wanted or key not in left or key not in right:
+                continue
+            pair = numbers.get(key) or (stat_number(key, left[key][1]),
+                                        stat_number(key, right[key][1]))
+            if key in FOCUS_RARE_STATS and not pair[0] and not pair[1]:
+                continue
+            wanted.append(key)
         wanted = wanted[:max(0, rows - 1)]
 
     away_style = THEME.style(league, away, fallback="away")
@@ -18402,7 +18847,7 @@ def team_stat_sections(summary, league, width, rows=None):
               or (left.get(key) or right.get(key))[0] for key in wanted}
     values = {key: (left.get(key, ("", "-"))[1] or "-", right.get(key, ("", "-"))[1] or "-")
               for key in wanted}
-    label_w = min(18, max([len(v) for v in labels.values()] + [6]))
+    label_w = min(21 if full else 18, max([len(v) for v in labels.values()] + [6]))
     value_w = max([max(len(a), len(h)) for a, h in values.values()] + [3])
     if rows is not None:
         # 8.22.5: a narrow card (Focus's corner) cuts the labels, not the numbers
@@ -18420,7 +18865,7 @@ def team_stat_sections(summary, league, width, rows=None):
 
     for key in wanted:
         a_text, h_text = values[key]
-        a_num, h_num = stat_number(key, a_text), stat_number(key, h_text)
+        a_num, h_num = numbers.get(key) or (stat_number(key, a_text), stat_number(key, h_text))
         share = None
         if a_num is not None and h_num is not None and (a_num + h_num) > 0:
             share = a_num / (a_num + h_num)
@@ -58181,18 +58626,82 @@ HOCKEY_CENTER_STATS = [
     ("giveaways", "Giveaways", "GV"), ("penalties", "Penalties", "PEN"),
     ("pim", "Penalty minutes", "PIM"),
 ]
+# 8.24.1: Focus's TEAM STATS view goes on with these after them, until its
+# rows are full - from the plays (shot attempts where they name the missed
+# and blocked ones too; shots from the slot where the shots have a spot),
+# the goals' times and strengths, and the box score's assists and saves.
+# Empty-net goals only where either side has one.
+HOCKEY_FOCUS_STATS = [
+    ("attempts", "Shot attempts", "SAT"), ("attpct", "Shot attempt %", "SAT%"),
+    ("missed", "Missed shots", "MISS"), ("blockedby", "Attempts blocked", "ABLK"),
+    ("slot", "Shots from the slot", "SLOT"), ("saves", "Saves", "SV"),
+    ("esg", "Even-strength goals", "ESG"), ("eng", "Empty-net goals", "ENG"),
+    ("assists", "Assists", "A"), ("led", "Time leading", "LED"),
+    ("biglead", "Largest lead", "BIG"),
+]
+HOCKEY_RARE_STATS = {"eng"}
 
 
-def hockey_center_numbers(summary, event):
+def hockey_slot(shot):
+    """Was a shot (hockey_shots's: x 0-200 ft, the away side attacking the
+    left net, y 0-85) taken from the slot - the 'home plate' in front of
+    the net: from the posts out to the faceoff dots, then straight out to
+    the tops of the circles?"""
+    depth = shot["x"] - 11.0 if shot["side"] == "away" else 189.0 - shot["x"]
+    across = abs(shot["y"] - 42.5)
+    if not 0 <= depth <= 35:
+        return False
+    return across <= (3.0 + depth * 0.95 if depth <= 20 else 22.0)
+
+
+def hockey_lead_facts(summary, event):
+    """({side: seconds in front}, {side: largest lead}) from the goals'
+    times (the shootout's left out), to the end of the game or the clock
+    now; None without the goals' times."""
+    marks = []
+    for play in dig(summary, "plays", default=[]) or []:
+        if not play.get("scoringPlay"):
+            continue
+        side = side_of(event, dig(play, "team", "id"))
+        number = _int(dig(play, "period", "number", default=0))
+        match = re.match(r"(\d+):(\d+)", clean(dig(play, "clock", "displayValue",
+                                                    default="") or ""))
+        if "shootout" in clean(dig(play, "period", "displayValue", default="")).lower():
+            continue
+        if not side or not number or not match:
+            return None
+        marks.append(((number - 1) * 1200 + int(match.group(1)) * 60 + int(match.group(2)),
+                      side))
+    marks.sort()
+    end = max([3600] + [at for at, _ in marks])
+    if event.get("state") == "in":
+        period = _int(event.get("period"))
+        left = wire_seconds(event.get("clock"))
+        if period:
+            end = max([at for at, _ in marks] + [(period - 1) * 1200 + 1200 - (left or 0)])
+    led, biggest, score = {"away": 0, "home": 0}, {"away": 0, "home": 0}, {"away": 0, "home": 0}
+    for (at, side), (until, _) in zip(marks, marks[1:] + [(end, None)]):
+        score[side] += 1
+        for who in ("away", "home"):
+            other = "home" if who == "away" else "away"
+            margin = score[who] - score[other]
+            biggest[who] = max(biggest[who], margin)
+            if margin > 0:
+                led[who] += max(0, until - at)
+    return led, biggest
+
+
+def hockey_center_numbers(summary, event, full=False):
     """{'away': {key: (text, number)}, 'home': {...}} for HOCKEY_CENTER_STATS
-    - only what this game's summary has, for both sides."""
+    - only what this game's summary has, for both sides. 8.24.1: `full`
+    HOCKEY_FOCUS_STATS's too."""
     teams = dig(summary, "boxscore", "teams", default=[]) or []
     home_block, away_block = split_by_side(teams, summary)
     if home_block is None or away_block is None or not event:
         return {}
     raw = {"away": team_stat_index(away_block)[0], "home": team_stat_index(home_block)[0]}
     # each side's goals and its goalies' saves, from the box score's players
-    goals, saves, faced = {}, {}, {}
+    goals, saves, faced, assists = {}, {}, {}, {}
     for block in dig(summary, "boxscore", "players", default=[]) or []:
         side = side_of(event, dig(block, "team", "id")) or block.get("homeAway")
         if side not in ("away", "home"):
@@ -58207,6 +58716,8 @@ def hockey_center_numbers(summary, event):
                     faced[side] = faced.get(side, 0) + _int(stats.get("SA"))
                 elif "G" in stats:
                     goals[side] = goals.get(side, 0) + _int(stats.get("G"))
+                    if "A" in stats:
+                        assists[side] = assists.get(side, 0) + _int(stats.get("A"))
 
     def count(side, name):
         found = raw[side].get(name)
@@ -58262,25 +58773,88 @@ def hockey_center_numbers(summary, event):
     if None not in won and sum(won):
         for side, mine in zip(("away", "home"), won):
             out[side]["fopct"] = (f"{100 * mine / sum(won):.1f}%", mine / sum(won))
-    for key, _, _ in HOCKEY_CENTER_STATS:     # both sides, or neither
+    if full:
+        try:
+            hockey_focus_numbers(summary, event, out, goals, saves, faced, assists)
+        except Exception:  # noqa: BLE001 - worked-out stats are a nicety
+            pass
+    for key, _, _ in HOCKEY_CENTER_STATS + HOCKEY_FOCUS_STATS:     # both sides, or neither
         if key not in out["away"] or key not in out["home"]:
             out["away"].pop(key, None)
             out["home"].pop(key, None)
     return out
 
 
-def hockey_center_stats(summary, event, league, width, rows=None):
+def hockey_focus_numbers(summary, event, out, goals, saves, faced, assists):
+    """hockey_center_numbers's HOCKEY_FOCUS_STATS, into `out` (8.24.1): the
+    box score's goals, saves and assists by side, as it counted them."""
+    attempts = hockey_attempts(summary, event)
+    if attempts and any(attempts[side]["missed"] + attempts[side]["blocked"]
+                        for side in ("away", "home")):
+        tried = {side: sum(attempts[side][k] for k in ("sog", "missed", "blocked"))
+                 for side in ("away", "home")}
+        for side in ("away", "home"):
+            mine = out[side]
+            mine["attempts"] = (str(tried[side]), float(tried[side]))
+            if sum(tried.values()):
+                share = tried[side] / sum(tried.values())
+                mine["attpct"] = (f"{100 * share:.1f}%", share)
+            mine["missed"] = (str(attempts[side]["missed"]), float(attempts[side]["missed"]))
+            mine["blockedby"] = (str(attempts[side]["blocked"]),
+                                 float(attempts[side]["blocked"]))
+    shots = hockey_shots(summary, event)
+    if shots:
+        for side in ("away", "home"):
+            slot = sum(1 for shot in shots if shot.get("side") == side and hockey_slot(shot))
+            out[side]["slot"] = (str(slot), float(slot))
+    for side in ("away", "home"):
+        mine = out[side]
+        if faced.get(side) or faced.get("home" if side == "away" else "away"):
+            mine["saves"] = (str(saves.get(side, 0)), float(saves.get(side, 0)))
+        if side in assists:
+            mine["assists"] = (str(assists[side]), float(assists[side]))
+    # the goals: at even strength (all but the power play's and the
+    # short-handed ones) and into an empty net
+    empty = {"away": 0, "home": 0}
+    for play in dig(summary, "plays", default=[]) or []:
+        side = side_of(event, dig(play, "team", "id")) if play.get("scoringPlay") else None
+        if side:
+            tag = clean(dig(play, "strength", "abbreviation", default="")).lower()
+            text = clean(play.get("text") or "").lower()
+            empty[side] += "empty" in tag or "eng" in tag.split("/") or "empty net" in text
+    for side in ("away", "home"):
+        mine = out[side]
+        scored = goals.get(side, _int((event.get(side) or {}).get("score")))
+        play = mine.get("pp", (None, None))[1]
+        short = mine.get("shg", (None, None))[1]
+        if isinstance(play, (int, float)) and isinstance(short, (int, float)):
+            even = max(0, int(scored - play - short))
+            mine["esg"] = (str(even), float(even))
+        mine["eng"] = (str(empty[side]), float(empty[side]))
+    facts = hockey_lead_facts(summary, event)
+    if facts:
+        led, biggest = facts
+        for side in ("away", "home"):
+            out[side]["led"] = (f"{led[side] // 60}:{led[side] % 60:02d}", float(led[side]))
+            out[side]["biglead"] = (str(biggest[side]), float(biggest[side]))
+
+
+def hockey_center_stats(summary, event, league, width, rows=None, full=False):
     """The Game Center's TEAM STATS card for a hockey game (8.11.0): every
     stat of HOCKEY_CENTER_STATS this game has, a line each - its name, the
     away side's number, the two sides' shares as a bar in their colours,
     the home side's - as many as `rows` holds under the teams' line; []
-    without team stats."""
-    numbers = hockey_center_numbers(summary, event)
+    without team stats. 8.24.1: `full` (Focus's TEAM STATS view) goes on
+    with HOCKEY_FOCUS_STATS."""
+    numbers = hockey_center_numbers(summary, event, full=full)
     if not numbers or not numbers.get("away"):
         return []
     away, home = event["away"], event["home"]
-    wanted = [(key, long, short) for key, long, short in HOCKEY_CENTER_STATS
-              if key in numbers["away"]]
+    wanted = [(key, long, short) for key, long, short in
+              HOCKEY_CENTER_STATS + (HOCKEY_FOCUS_STATS if full else [])
+              if key in numbers["away"] and not (
+                  key in HOCKEY_RARE_STATS and not numbers["away"][key][1]
+                  and not numbers["home"][key][1])]
     if rows is not None:
         wanted = wanted[:max(0, rows - 1)]
     if not wanted:
@@ -68956,16 +69530,21 @@ class CenterParts:
         lines = render_winbar(self.summary, self.event, self.league, w, rows=rows)[1:]
         return (winprob_caption(self.summary), lines) if lines else None
 
-    def stats(self, w, h, more=False):
+    def stats(self, w, h, more=False, full=False):
         """The team stats as bars (hockey's fifteen, 8.11.0). 8.22.5: `more`
-        goes on with the sport's GC_MORE_STATS while they fit in `h` rows."""
+        goes on with the sport's GC_MORE_STATS while they fit in `h` rows.
+        8.24.1: `full` (Focus's TEAM STATS view) on again with the ones it
+        alone shows, until the rows are full (FOCUS_MORE_STATS,
+        HOCKEY_FOCUS_STATS)."""
         if not self.summary or self.pre:
             return []
         if self.sport == "hockey":
-            lines = hockey_center_stats(self.summary, self.event, self.league, w, h)
+            lines = hockey_center_stats(self.summary, self.event, self.league, w, h,
+                                        full=full)
             if lines:
                 return lines
-        lines, _ = team_stat_sections(self.summary, self.league, w, rows=h if more else None)
+        lines, _ = team_stat_sections(self.summary, self.league, w,
+                                      rows=h if more or full else None, full=full)
         return lines
 
     def plays(self, w, count):
@@ -69149,6 +69728,33 @@ def gc_live_line(bits, event, side, league, width, compact=False, ball=True):
     if ball and bits.get("ball") == side:
         line.add("  ◆ BALL" if line.text else "◆ BALL", f"@{BULB_TEXT['lit']}~b")
     return line if line.text and len(line.text) <= width else None
+
+
+def gc_timeouts(bits, event, side, league, width, sep="  "):
+    """8.24.1: one side's timeouts left for a style, as the Standard layout
+    shows them under its logo - basketball's (of the game's total) and
+    hockey's one (the NHL's), from the scorebug (gc_live_bits): ● each one
+    left in the team's colour, ○ each one used, then `sep` and "timeouts"
+    ("timeout" for hockey's one). Where the room is short the word goes,
+    then the gaps between the marks; None where the sport keeps none here
+    (football's are on its live line, gc_live_line) or nothing fits."""
+    info = ((bits or {}).get("bug") or {}).get(side) or {}
+    count, total = info.get("timeouts"), info.get("total")
+    if not isinstance(count, int) or not total:
+        return None
+    word = "timeout" if total == 1 else "timeouts"
+    style = THEME.style(league, event[side], bold=True, fallback="accent")
+    for gap, label in ((" ", True), (" ", False), ("", False)):
+        line = Line()
+        for index in range(max(total, count)):
+            if index and gap:
+                line.add(gap, "normal")
+            line.add("●" if index < count else "○", style if index < count else "dim")
+        if label:
+            line.add(f"{sep}{word}", "muted")
+        if len(line.text) <= width:
+            return line
+    return None
 
 
 def gc_ball(ball_art, cols, league):
@@ -69346,7 +69952,8 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
     gone, the down and distance under it) and the foot as tall as three
     leaders or the team stats need, the team stats as many as the panel
     holds; the leaders' photos pulsing three times in a white glow as their
-    numbers change (compose_center_style)."""
+    numbers change (compose_center_style). 8.24.1: basketball's and
+    hockey's timeouts left on a chip under the live line (gc_timeouts)."""
     y0, strip_h = 2, 5
     side_w = (width - 26) // 2
     mid_w = width - 2 * side_w          # 8.22.2: the clock takes the odd column
@@ -69413,6 +70020,15 @@ def gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, fav
             span = len(live.text)
             cx = tx + 1 if side == "away" else max(nx + 1, name_end - span)
             gc_tone_chips(canvas, y0 + 3, cx, live, dark, mirror=side == "home")
+        # 8.24.1: basketball's and hockey's timeouts left on a chip of their
+        # own under the live line (on its row where there is none), lined up
+        # with it, as the Standard layout has them under its logos
+        outs = gc_timeouts(bits, event, side, league, name_w - 2, sep=" ")
+        if outs:
+            span = len(outs.text)
+            cx = tx + 1 if side == "away" else max(nx + 1, name_end - span)
+            gc_tone_chips(canvas, y0 + (4 if live else 3), cx, outs, dark,
+                          mirror=side == "home")
         # 8.22.2: a thin rule in the team's colour under its panel and slab
         canvas.put(y0 + strip_h, x0, "▔" * side_w, gc_ink(color))
     # the clock in the middle, on black with a gold rim: 8.22.2, the
@@ -69561,7 +70177,8 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
     picture of it, else drawn); the picture, the line score and the game's
     numbers, the players; the team stats and the plays (8.22.5: the win
     probability chart's card gone - the gauge says it - and the team stats
-    as many as their card holds)."""
+    as many as their card holds). 8.24.1: basketball's and hockey's
+    timeouts left under each logo, clear of the live line (gc_timeouts)."""
     edge = "4A5563"
     card_h = 11
     gc_box(canvas, 1, 0, card_h, width, "SCORE", edge)
@@ -69570,7 +70187,7 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
     big = width >= GC_CARDS_BIG_CLOCK
     mid_w = 40 if big else 34
     side_w = (width - 2 - mid_w) // 2
-    spots = {}
+    spots, logos = {}, {}
     for side, x0 in (("away", 1), ("home", width - 1 - side_w)):
         team = event[side]
         color, ink = gc_team(league, team, event)
@@ -69597,6 +70214,7 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
             canvas.lines(4, dx, digits, dw)
         # the columns between the logo and the score (8.22.3: the ball's)
         spots[side] = (x0, lw, dx, dw, (lx + lw, dx) if side == "away" else (dx + dw, lx))
+        logos[side] = lx
     # 8.22.3: football's ball between the logo and the score of the team that
     # has it, in three rows round the score's middle one: as big as the
     # narrower of the two sides' rooms lets it be with a column clear either
@@ -69612,10 +70230,27 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
             canvas.lines(5, start + max(1, (end - start - bw) // 2), shown, bw)
     for side, (x0, lw, dx, dw, _) in spots.items():
         live = gc_live_line(bits, event, side, league, side_w - lw - 8, ball=not shown)
+        lx0, lx1 = x0 + side_w, x0          # where the live line runs (none: nowhere)
         if live:
             span = len(live.text)
-            canvas.line(10, max(x0 + 1, dx + (dw - span) // 2) if dw else
-                        x0 + (side_w - span) // 2, live, span)
+            at = max(x0 + 1, dx + (dw - span) // 2) if dw else x0 + (side_w - span) // 2
+            canvas.line(10, at, live, span)
+            lx0, lx1 = at, at + span
+        # 8.24.1: basketball's and hockey's timeouts left under the logo, as
+        # the Standard layout has them (at the outer edge without a logo),
+        # clear of the live line under the score; shorter where it is close
+        if side == "away":
+            room_x0, room_x1 = x0 + 1, (lx0 - 2 if live else x0 + side_w - 1)
+        else:
+            room_x0, room_x1 = (lx1 + 2 if live else x0 + 1), x0 + side_w - 1
+        outs = gc_timeouts(bits, event, side, league, room_x1 - room_x0)
+        if outs:
+            span = len(outs.text)
+            if lw:
+                tx = logos[side] + (lw - span) // 2
+            else:
+                tx = room_x0 + 1 if side == "away" else room_x1 - 1 - span
+            canvas.line(10, clamp(tx, room_x0, room_x1 - span), outs, span)
     mx = 1 + side_w
     # 8.22.2: the Standard layout's clock in bulbs (gc_clock) level with the
     # scores - as big as theirs where the middle has the room - the period
@@ -69745,6 +70380,251 @@ def gc_plain(text):
     return re.sub(r"[─━═\s]+", " ", text or "").strip()
 
 
+def hockey_penalty_lines(summary, event, league, limit=12, width=None):
+    """8.24.1: PENALTIES the way GOALS has them (hockey_goals): period, time,
+    team, who took it, what for and its minutes - every one, or the last
+    `limit` when there are more (the heading then says so)."""
+    found = []
+    for play in dig(summary, "plays", default=[]) or []:
+        side = side_of(event, dig(play, "team", "id")) if _is_penalty(play) else None
+        if not side:
+            continue
+        call = clean(dig(play, "type", "text", default="") or "")
+        text = clean(play.get("text") or "")
+        who = ""
+        if call.lower() == "penalty" and " - " in text:          # the AHL's, college's
+            who, call = (part.strip() for part in text.split(" - ", 1))
+        else:
+            first = next((p for p in play.get("participants") or [] if isinstance(p, dict)),
+                         None)
+            who = clean(dig(first, "athlete", "shortName", default="") or "") if first else ""
+            taker = re.match(r"(.+?) %s\b" % re.escape(call), text) if call and not who \
+                else None
+            who = who or (taker.group(1) if taker else "")
+        call = re.sub(r"\s*\((?:maj|min|minor|major)\)$", "", call, flags=re.I)
+        minutes = _int(play.get("minutes") or dig(play, "type", "penaltyMinutes",
+                                                  default=0) or 0)
+        number = _int(dig(play, "period", "number", default=0))
+        period = clean(dig(play, "period", "displayValue", default="") or "") or \
+            {1: "1st", 2: "2nd", 3: "3rd", 4: "OT"}.get(number, f"{number - 3}OT"
+                                                         if number > 4 else "")
+        found.append((period, clean(dig(play, "clock", "displayValue", default="")), side,
+                      short_name(who) if who else "", call, minutes))
+    if not found:
+        return []
+    lines = [Line().add("PENALTIES" if len(found) <= limit else
+                        f"PENALTIES · the last {limit} of {len(found)}", "title")]
+    for period, clock, side, who, call, minutes in found[-max(1, limit):]:
+        team = event[side]
+        line = Line().add(f"{period:<4}{clock:>6}  ", "dim")
+        line.add(f"{team.get('abbr', ''):<5}", THEME.style(league, team, bold=True))
+        if who:
+            line.add(f"{who[:22]}  ", "normal")
+        line.add(call[:28] or "Penalty", "dim")
+        if minutes:
+            line.add(f"  {minutes} min", "accent" if minutes >= 5 else "muted")
+        lines.append(fit_line(line, width) if width else line)
+    return lines
+
+
+def baseball_inning_chart(event, league, width, rows):
+    """8.24.1: RUNS BY INNING (Focus's TIMELINE view): each inning's runs as a
+    bar in the team's colour - the visitor's rising over the line of
+    innings, the home side's hanging under it - the runs at each bar's
+    end, the score after each inning along the foot, the inning under way
+    picked out; at most `rows` rows, [] without a line score or the room."""
+    away, home = event["away"], event["home"]
+
+    def runs(side):
+        out = []
+        for value in side.get("linescores") or []:
+            number = _number(value)
+            out.append(None if number is None else int(number))
+        return out
+    scored = {"away": runs(away), "home": runs(home)}
+    played = max(len(scored["away"]), len(scored["home"]))
+    if not played or rows < 8:
+        return []
+    count = max(played, event.get("regulation") or LEAGUES[league]["regulation"])
+    names = {side: event[side].get("abbr") or side.upper() for side in ("away", "home")}
+    gutter = max(len(names["away"]), len(names["home"])) + 2
+    slot = (width - gutter) // count
+    if slot < 4:
+        return []
+    bar_w = clamp(slot // 2, 2, 8)
+    half = clamp((rows - 4) // 2, 2, 8)        # each side's rows for its bars
+    top = max([v for side in scored.values() for v in side if v] + [1])
+
+    def units(value):                          # half rows, the biggest inning's all of them
+        return max(1, int(round(value / top * half * 2))) if value else 0
+    total = 2 * half + 4
+    grid = [[(" ", "normal")] * width for _ in range(total)]
+
+    def put(row, x, text, style):
+        for index, ch in enumerate(text):
+            if 0 <= row < total and 0 <= x + index < width:
+                grid[row][x + index] = (ch, style)
+    axis = half + 1
+    for x in range(gutter, gutter + slot * count):
+        put(axis, x, "─", "border")
+    live = event.get("state") == "in"
+    now = _int(event.get("period"))
+    for index in range(count):
+        x0 = gutter + index * slot
+        tag = str(index + 1)
+        put(axis, x0 + (slot - len(tag)) // 2, tag,
+            "accent" if live and index + 1 == now else "muted")
+        for side in ("away", "home"):
+            values = scored[side]
+            value = values[index] if index < len(values) else None
+            if not value:
+                continue
+            style = THEME.style(league, event[side], bold=True, fallback="accent")
+            u = units(value)
+            bx = x0 + (slot - bar_w) // 2
+            for k in range(u // 2):
+                put(axis - 1 - k if side == "away" else axis + 1 + k, bx, "█" * bar_w, style)
+            if u % 2:
+                put(axis - 1 - u // 2 if side == "away" else axis + 1 + u // 2, bx,
+                    ("▄" if side == "away" else "▀") * bar_w, style)
+            end = axis - 1 - (u + 1) // 2 if side == "away" else axis + 1 + (u + 1) // 2
+            text = str(value)
+            put(end, x0 + (slot - len(text)) // 2, text, "bold")
+        # the score once the inning's top is in
+        if index < len(scored["away"]) and scored["away"][index] is not None:
+            a = sum(v or 0 for v in scored["away"][:index + 1])
+            h = sum(v or 0 for v in scored["home"][:index + 1])
+            text = f"{a}-{h}"
+            if len(text) < slot:
+                put(total - 1, x0 + (slot - len(text)) // 2, text, "dim")
+    put(axis - 1, 0, names["away"], THEME.style(league, away, bold=True, fallback="accent"))
+    put(axis + 1, 0, names["home"], THEME.style(league, home, bold=True, fallback="accent"))
+    put(total - 1, 0, "score", "muted")
+    lines = []
+    for row in grid:
+        line = Line()
+        for ch, style in row:
+            line.add(ch, style)
+        lines.append(merge_spans(line))
+    return lines
+
+
+def focus_titled(lines):
+    """A part's lines with its heading in capitals, as Focus's own titles."""
+    if not lines or not lines[0]:
+        return lines
+    first = Line(list(lines[0]))
+    text, style = first[0]
+    first[0] = (text.upper(), style)
+    return [first] + list(lines[1:])
+
+
+def focus_timeline(parts, event, league, width, rows):
+    """8.24.1: Focus's TIMELINE view (5: a game with no win probability)
+    filling its room, as blocks [(row, column, lines, width)]: the game's
+    flow across the top, as tall as the rest leaves it, and two columns
+    under it - hockey's goals (the goalies under them) beside its penalties;
+    baseball's runs by inning over its scoring plays beside how the runs
+    came, its situational hitting and its pitch by pitch; basketball's and
+    football's score margin over the runs and the lead beside the score by
+    quarter (football's scoring plays); soccer's timeline and momentum, and
+    its xG race where the room lets it, over its goals beside its cards. []
+    with nothing yet."""
+    sm = parts.summary
+    if not sm or parts.pre:
+        return []
+    sport = parts.sport
+    col_w = (width - 4) // 2
+    right_x = width - col_w
+    left, right, top = [], [], []
+    if sport == "hockey":
+        def lower(limit):
+            goals = hockey_goals(sm, event, league, limit=limit, width=col_w) or []
+            keepers = hockey_goalies(sm, event, league) or []
+            if keepers:
+                goals = goals + ([blank()] if goals else []) + \
+                    [Line().add("GOALIES", "title")] + keepers
+            return goals, hockey_penalty_lines(sm, event, league, limit=limit, width=col_w)
+        left, right = lower(99)
+        for limit in range(30, 2, -1):
+            if max(len(left), len(right)) + 11 <= rows:
+                break
+            left, right = lower(limit)
+        plot = clamp(rows - max(len(left), len(right)) - 5, 6, 20)
+        what, flow = hockey_flow(sm, event, league, width, rows=plot)
+        if flow:
+            top = [Line().add("GAME FLOW", "title").add(f"  {what}", "muted")] + flow
+        else:
+            strip = hockey_timeline(sm, event, league, min(width, 140))
+            top = [Line().add("THE GAME BY PERIOD", "title")] + strip if strip else []
+    elif sport == "baseball":
+        # the runs by inning first (ten rows at least), the scoring plays and
+        # the tables in what that leaves - the latest plays, the tables
+        # while they fit
+        lower_room = rows - 10 if rows >= 16 else rows
+        plays = baseball_scoring_lines(sm, event, league, col_w, max(1, lower_room - 1))
+        left = [Line().add("SCORING PLAYS", "title")] + plays if plays else []
+        for part in (baseball_run_sources(sm, event, league, col_w),
+                     baseball_situational(sm, event, league, col_w),
+                     baseball_pitch_counts(sm, event, league, col_w)):
+            if part and len(right) + len(part) + (1 if right else 0) <= lower_room:
+                right += ([blank()] if right else []) + focus_titled(part)
+        chart = baseball_inning_chart(event, league, width,
+                                      rows - max(len(left), len(right)) - 2)
+        top = [Line().add("RUNS BY INNING", "title")] + chart if chart else []
+    elif sport in ("basketball", "football"):
+        if sport == "basketball":
+            left = focus_titled(bball_run_lines(sm, event, league, col_w, count=8))
+        else:
+            teams = {str(t["id"]): t for t in summary_teams(sm) if t}
+            plays = football_scoring_lines(sm, league, col_w, teams)
+            while plays and not plays[-1]:
+                plays = plays[:-1]
+            if plays:
+                left = [Line().add("SCORING PLAYS", "title")] + plays[1:]
+        for part in (bball_period_table(sm, event, league, col_w),
+                     bball_lead_lines(sm, event, league, col_w)):
+            if part:
+                right += ([blank()] if right else []) + focus_titled(part)
+        room = max(6, rows - max(len(left), len(right)) - 5)
+        flow = bball_flow(sm, event, league, width, rows=min(20, room))
+        top = [Line().add("GAME FLOW", "title").add("  the score margin", "muted")] + flow \
+            if flow else []
+    elif sport == "soccer":
+        timeline, _, goals, cards = soccer_center_parts(sm, event, league, min(width, 140))
+        top = [Line().add("MATCH TIMELINE", "title")] + list(timeline) if timeline else []
+        left = [Line().add("GOALS", "title")] + list(goals) if goals else []
+        right = [Line().add("CARDS", "title")] + list(cards) if cards else []
+        facts = soccer_facts(sm)
+        if facts:
+            more = list(soccer_momentum_lines(sm, event, league, width, facts) or [])
+            while more and not more[-1]:
+                more = more[:-1]
+            if more:
+                top += [blank()] + focus_titled(more)
+            # the xG race under the momentum where the view has the room
+            lower = max(len(left), len(right))
+            spare = rows - len(top) - lower - 3
+            if spare >= 9:
+                race = list(soccer_xg_race_lines(sm, event, league, width, facts,
+                                                 rows=min(10, spare - 4)) or [])
+                while race and not race[-1]:
+                    race = race[:-1]
+                if race and len(top) + len(race) + 2 + lower <= rows:
+                    top += [blank()] + focus_titled(race)
+    if not (top or left or right):
+        return []
+    blocks, y = [], 0
+    if top:
+        blocks.append((0, 0, top, width))
+        y = len(top) + 1
+    if left:
+        blocks.append((y, 0, left, col_w if right else width))
+    if right:
+        blocks.append((y, right_x if left else 0, right, col_w if left else width))
+    return blocks
+
+
 def focus_views(parts):
     """Focus's five views' names: the fifth the game's timeline in a sport
     with no win probability (hockey and soccer keep one)."""
@@ -69775,7 +70655,10 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
     every play, 5 the win probability as a tall chart (hockey's and
     soccer's timeline where there is none). 8.22.5: in 1 the team stats
     fill what the column beside the picture leaves (as many as fit), and in
-    3 as many as the view holds."""
+    3 as many as the view holds. 8.24.1: 3 goes on with the stats it alone
+    shows until it is full (hockey's by period under them), 5's timeline
+    fills the view in every sport (focus_timeline), and each side's
+    timeouts left sit under its live line."""
     y0 = 2
     # 8.22.2: on a wide screen more room round the clock, so the scores
     # and the clock's bulbs do not run together
@@ -69789,20 +70672,31 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
         dw = len(digits[0].text) if digits else 0
         title = gc_team_line(team, league, half - lw - dw - 8, gc_ink(ink, color), favorites)
         live = gc_live_line(bits, event, side, league, half - lw - dw - 8)
+        # 8.24.1: basketball's and hockey's timeouts left on the row under
+        # the live line, as the Standard layout has them under its logos
+        outs = gc_timeouts(bits, event, side, league, half - lw - dw - 8)
         if side == "away":
             if logo:
                 canvas.lines(y0, x0 + 1, logo, lw)
             canvas.line(y0 + 1, x0 + 3 + lw, title)
             if live:
                 canvas.line(y0 + 2, x0 + 3 + lw, live)
+            if outs:
+                canvas.line(y0 + 3, x0 + 3 + lw, outs)
             if digits:
                 canvas.lines(y0, x0 + half - dw - 1, digits, dw)
         else:
             if digits:
                 canvas.lines(y0, x0 + 1, digits, dw)
             canvas.line(y0 + 1, x0 + half - lw - 3 - len(title.text), title)
+            end = x0 + half - lw - 3
             if live:
-                canvas.line(y0 + 2, x0 + half - lw - 3 - len(live.text), live)
+                canvas.line(y0 + 2, end - len(live.text), live)
+                if live.text.strip():
+                    # the timeouts end under the live line's last letter
+                    end -= len(live.text) - len(live.text.rstrip())
+            if outs:
+                canvas.line(y0 + 3, max(x0 + dw + 2, end - len(outs.text)), outs)
             if logo:
                 canvas.lines(y0, x0 + half - lw - 1, logo, lw)
     # 8.22.2: the Standard layout's clock in bulbs between the scores, the
@@ -69910,10 +70804,20 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
                 [Line().add("No box score for this game yet.", "muted")]
             canvas.lines(y + 1, 3, lines, width - 6, room - 1)
     elif view == 3:
-        # 8.22.5: as many as the view holds, as many as the corner's at least
-        stats = parts.stats(min(width - 6, 120), room - 1, more=True) or \
+        # 8.22.5: as many as the view holds, as many as the corner's at least;
+        # 8.24.1: the ones this view alone shows after them, until it is full
+        sw, sx = min(width - 6, 120), max(3, (width - 120) // 2)
+        stats = parts.stats(sw, room - 1, more=True, full=True) or \
             [Line().add("No team stats for this game yet.", "muted")]
-        canvas.lines(y + 1, max(3, (width - 120) // 2), stats, min(width - 6, 120), room - 1)
+        canvas.lines(y + 1, sx, stats, sw, room - 1)
+        # 8.24.1: hockey's goals and shots by period under its bars, where
+        # they fit (the AHL's and college's few stats leave the room)
+        by_period = hockey_period_table(parts.summary, event, league, sw)[1:] if \
+            parts.sport == "hockey" and parts.summary and not parts.pre else []
+        py = y + 2 + len(stats)
+        if by_period and py + 1 + len(by_period) <= height:
+            canvas.put(py, sx, "BY PERIOD", "title")
+            canvas.lines(py + 1, sx, by_period, sw, height - py - 1)
     elif view == 4:
         _, plays = parts.plays(width - 6, room - 1)
         canvas.lines(y + 1, 3, plays or [Line().add("No plays yet.", "muted")], width - 6,
@@ -69923,27 +70827,16 @@ def gc_focus(canvas, width, height, event, parts, league, art, bulb_art, favorit
         if win:
             canvas.lines(y + 1, 3, win[1], width - 6, room - 1)
     else:
-        lines = []
-        sm = parts.summary
-        if sm and not parts.pre and parts.sport == "hockey":
-            line = hockey_timeline(sm, event, league, min(width - 6, 140)) or []
-            goals = hockey_goals(sm, event, league, limit=max(3, room - len(line) - 4),
-                                 width=min(width - 6, 120)) or []
-            lines = line + ([blank()] if line and goals else []) + goals
-            keepers = hockey_goalies(sm, event, league) or []
-            if keepers:
-                lines += [blank(), Line().add("GOALIES", "title")] + keepers
-        elif sm and not parts.pre and parts.sport == "soccer":
-            timeline, _, goals, cards = soccer_center_parts(sm, event, league,
-                                                            min(width - 6, 140))
-            lines = list(timeline)
-            for title, part in (("GOALS", goals), ("CARDS", cards)):
-                if part:
-                    lines += [blank(), Line().add(title, "title")] + list(part)
-        if not lines:
-            lines = [Line().add("No win probability or timeline for this game yet.",
-                                "muted")]
-        canvas.lines(y + 1, 3, lines, width - 6, room - 1)
+        # 8.24.1: the timeline fills the view - the game's flow across the
+        # top, the rest in two columns under it (focus_timeline)
+        blocks = focus_timeline(parts, event, league, width - 6, room - 1)
+        for dy, dx, lines, w in blocks:
+            if room - 1 - dy > 0:
+                canvas.lines(y + 1 + dy, 3 + dx, lines, w, room - 1 - dy)
+        if not blocks:
+            canvas.lines(y + 1, 3, [Line().add(
+                "No win probability or timeline for this game yet.", "muted")], width - 6,
+                room - 1)
 
 
 def glow_face(face, blink):
@@ -71394,12 +72287,15 @@ INFO_GAME_CENTER = [
                    "strip (the clock in bulbs between the scores) and one view at a time, "
                    "as big as the window allows: 1 the picture (basketball's courts "
                    "screen-wide; otherwise the line score, game numbers and team stats "
-                   "beside it), 2 both box scores side by side, 3 team stats as long bars, "
-                   "4 every play, 5 win probability as a tall chart (hockey's and soccer's "
-                   "timeline of goals and cards where there is none). 1 to 5, Tab or a "
-                   "click on a tab picks one. Every style keeps the title bars, logos, "
-                   "bulbs, the Standard clock (in bulbs during play, a countdown before), "
-                   "a score's flash and the live scorebugs. Broadcast and Square cards "
+                   "beside it), 2 both box scores side by side, 3 team stats as long bars "
+                   "filling the view, 4 every play, 5 win probability as a tall chart, or "
+                   "where there is none the TIMELINE. 1 to 5, Tab or a click on a tab "
+                   "picks one. Every style keeps the title bars, logos, bulbs, the "
+                   "Standard clock (in bulbs during play, a countdown before), a score's "
+                   "flash, the live scorebugs (football's timeouts among them) and "
+                   "basketball's and the NHL's timeouts left: Broadcast on a chip under "
+                   "the name, Square cards under the logo, Focus under the live line. "
+                   "Broadcast and Square cards "
                    "need 120x34, Focus 100x28; a smaller window gets Standard, and the "
                    "style's name says so. Before the start each shows the matchup and "
                    "season leaders"),
@@ -71604,6 +72500,37 @@ INFO_GAME_CENTER = [
                      "first), leaving out any number either side lacks: the AHL and "
                      "college hockey count no takeaways, and faceoffs and hits only in "
                      "some games. Under 44 columns the names shorten (SOG, SV%, PK%)"),
+    ("Focus team stats", "Focus's view 3 goes on until it is full. Hockey: shot "
+                         "attempts and their share, missed and blocked attempts, shots "
+                         "from the slot, saves, even-strength and empty-net goals, "
+                         "assists, time leading, largest lead, then goals and shots by "
+                         "period. Basketball: points in the paint, fast-break and off "
+                         "turnovers, bench points, two-pointers, effective FG % and true "
+                         "shooting %, points per 100 possessions, offensive rebound, "
+                         "assisted and turnover rates, assists per turnover, biggest "
+                         "run. Football: passing and rushing TDs, plays "
+                         "of 20+ yards, scoring drives, three-and-outs, average drive "
+                         "start, the pass rush, field goals, punts, returns, longest "
+                         "plays (college's plays, yards a play and red zone worked out "
+                         "too). Soccer: pass, shot, cross, long-ball and tackle accuracy, "
+                         "expected goals and per shot, shots in and outside the box, "
+                         "save %. Baseball: at bats, average, OBP, slugging, OPS, biggest "
+                         "inning, sacrifices, strikes and strike %, pitchers used, the "
+                         "starter's and the bullpen's innings. Worked out from the box "
+                         "score, plays and drives; a number either side lacks is left out"),
+    ("Focus timeline", "Focus's view 5 where a game has no win probability: the "
+                       "game's flow across the top and two columns under it. Hockey: "
+                       "each side's running count of shot attempts (shots on goal in "
+                       "the AHL) with the goals, then every goal beside every penalty "
+                       "and the goalies. Baseball: each inning's runs as bars, the "
+                       "visitor's above the line and the home side's below, the score "
+                       "after each inning, then the scoring plays beside how the runs "
+                       "scored, situational hitting and pitch by pitch. Basketball and "
+                       "football: the score margin, then the biggest runs (football's "
+                       "scoring plays) beside the score by quarter and the lead "
+                       "tracker. Soccer: the match timeline and momentum (and the xG "
+                       "race where there is room), then goals beside cards. The "
+                       "latest go first where the room is short"),
     ("badge", "beside each score on a big screen where the digits leave room (a "
               "three-letter badge needs about 130 columns): the team's letters on its "
               "colours, or its real logo in Kitty and Ghostty. Settings, Team logos and "
