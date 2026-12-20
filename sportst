@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.23.0"
+VERSION = "8.24.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -871,6 +871,9 @@ DEFAULT_CONFIG = {
     # 8.21.0: how the Game Center is laid out, in every sport and league:
     # standard, broadcast, cards or focus (CENTER_STYLES)
     "center_style": "standard",
+    # 8.24.0: a team's page in Standings drawn as Focus (one view at a time)
+    # rather than the Media guide; Y on the page switches
+    "team_focus": False,
     "live_wire": True,
     "score_alerts": True,
     "score_bell": False,
@@ -26643,6 +26646,11 @@ def render_standings(data, league, width, favorites, group_filter="", text="",
                 return (-record_pct(stat_display(table, ["vs. Conf.", "vsconf"])), -overall)
             return (-overall, behind)
         groups = [(title, sorted(entries, key=order)) for title, entries in groups]
+    elif like(league) == "nfl" and top25 is None:
+        # 8.24.0: ESPN sends some of the NFL's divisions out of order (the
+        # Eagles at 4-10 first in the NFC East, December 2026); its playoff
+        # seed applies the league's tiebreakers
+        groups = [(title, nfl_seed_order(entries) or entries) for title, entries in groups]
     elif pro_soccer(league) and top25 is None:
         # 8.0.0: ESPN sends MLS's tables in no order; its rank is the
         # place in the conference, the league's tiebreakers applied (8.3.0:
@@ -31998,19 +32006,36 @@ def espn_team_players(league, team_id, timeout=15):
             ident = str(person.get("id") or "")
             if not ident:
                 continue
+            # 8.24.0: the full name, number, headshot and each number as a
+            # number too, for the team page's PLAYERS (Focus)
             entry = athletes.setdefault(ident, {
                 "name": clean(person.get("shortName") or person.get("displayName") or "?"),
+                "full": clean(person.get("displayName") or person.get("shortName") or "?"),
                 "pos": clean(dig(person, "position", "abbreviation", default="")),
-                "stats": {}})
+                "jersey": clean(str(person.get("jersey") or "")),
+                "headshot": str(dig(person, "headshot", "href", default="") or ""),
+                "stats": {}, "values": {}})
             for group in leader.get("statistics") or []:
                 for stat in group.get("stats") or []:
                     key = (group.get("name"), stat.get("name"))
                     if key not in entry["stats"]:
                         entry["stats"][key] = clean(str(stat.get("displayValue", "")))
+                        value = stat.get("value")
+                        if isinstance(value, bool) or not isinstance(value, (int, float)):
+                            value = _num(stat.get("displayValue"))
+                        entry["values"][key] = value
             order.append(ident)
         lists[name] = order
+    # 8.24.0: the team's own numbers with ESPN's league ranks (1 the best)
+    totals = {}
+    for group in data.get("teamTotals") or []:
+        for stat in group.get("stats") or []:
+            key = (group.get("name"), stat.get("name"))
+            if key not in totals:
+                totals[key] = (clean(str(stat.get("displayValue", ""))),
+                               _int(stat.get("rank")))
     season = dig(data, "season", "displayName", default="") or ""
-    return {"athletes": athletes, "lists": lists, "season": season,
+    return {"athletes": athletes, "lists": lists, "season": season, "totals": totals,
             "source": "ESPN"}
 
 
@@ -45100,6 +45125,82 @@ def info_schedule(league, back="g goes on to the season totals"):
     return sections
 
 
+def info_team_page(league, style, back="esc goes back to the standings"):
+    """8.24.0: the i pop-up on a team's page in Standings drawn as the Media
+    guide or Focus: the style first, then the schedule's and the season's
+    words as info_schedule has them, then the roster."""
+    soccer = sport_of(league) == "soccer"
+    base = info_schedule(league, back)
+    words = [row for row in base[0][1] if row[0] is not None]
+    season = [row for row in base[1][1]
+              if row[0] not in ("the band", "Streak W3", "Home · Away", "Avg")]
+    picks = ("j / k pick a game, J / K jump ten; enter opens it (the scouting report "
+             "before the start, the box score once it is under way) and Z puts it in the "
+             "Game Center; T goes back to the next game")
+    roster = (" M (or a click on 'M roster', top right) opens the team's roster."
+              if team_rosters(league) else "")
+    keys = f"{picks}; {back}.{roster}"
+    if style == "focus":
+        keys = (f"In view 1, the schedule, {picks} (the other views leave the picked game "
+                f"alone); {back}.{roster}")
+        made, let = TP_PER_GAME.get(sport_of(league), ("PTS/G", "OPP/G"))
+        first = ("Focus (Y: the Media guide)", [
+            _p("One thing at a time: a slim strip with the team, then five views. 1 to 5, "
+               "← → (h / l), tab or a click on a tab picks one. Y, or a click on 'Y media "
+               "guide' at the top, switches to the Media guide in every league (Settings "
+               "keeps it). " + keys),
+            ("the strip", "the logo, the name in the team's colour, the record (and in "
+                          "bulbs on the right), the place in the standings, the season"),
+            ("Streak · Last 5", "the current run of wins (W) or losses (L)" +
+             (" or draws (D)" if soccer else "") + "; the record of the last five"),
+            ("Home · Away", "the records at home and on the road"),
+            (f"{made} · {let}", f"{score_noun(league)} scored and allowed a game"),
+            ("1 SCHEDULE", "a game a row: the date, the opponent and its record, the "
+                           "result, the margin as a bar (right and green for a win, left "
+                           "and red for a loss, the season's widest margin the longest), "
+                           "the record after it, the network and venue. V: the season"),
+            ("2 SEASON", "the season's chart across the screen, then cards: the splits, "
+                         "by the numbers, the report card, the next game, the road ahead, "
+                         "the title odds"),
+            ("3 STANDINGS", "the whole division (the conference, in college) with every "
+                            "column that fits, the team on a bar in its colour; HEAD TO "
+                            "HEAD: its games with those teams, played and to come; a small "
+                            "division adds its conference by playoff seed, the playoff "
+                            "places in green; the title odds beside them"),
+            ("4 PLAYERS", "the team's leaders on cards (photo, name, the number in bulbs, "
+                          "what else they lead), then the stat sheet, each column's best in "
+                          "bold (a rate only among the regulars), and TEAM STATS: the "
+                          "team's numbers with their league rank on a bar. M opens the "
+                          "whole roster"),
+            ("5 OUTLOOK", "the next game face to face (when, where, the network, the "
+                          "line), the road ahead, the title odds; STILL TO COME: each game "
+                          "left with the opponent's win % so far"),
+        ])
+    else:
+        first = ("The Media guide (Y: Focus)", [
+            _p("The team's page laid out like a media guide: a masthead, the season in a "
+               "few plain sentences, then numbered sections in columns (three on a wide "
+               "screen, two on a narrower one), each shown where it fits whole. Y, or a "
+               "click on 'Y focus' at the top, switches to Focus in every league "
+               "(Settings keeps it). " + keys),
+            ("the masthead", "the place, the nickname in block letters in the team's "
+                             "colour and the logo; the league, the season and the place "
+                             "in the standings (one line on a small screen)"),
+            ("the summary", "the record and the place, the last result, the records at "
+                            "home and away (and against ranked teams), and the next game: "
+                            "who, where, when, on which network"),
+            ("1 THE SCHEDULE", "a game a row: the date, vs or at, the opponent's logo and "
+                               "name, then the result (■ green for a win, red for a loss) "
+                               "or the start time; each month a heading with its record. "
+                               "It scrolls with the picked game"),
+            ("2, 3 …", "the standings, the splits, by the numbers, the next game (with the "
+                       "opponent's logo), the season's chart, the report card, the road "
+                       "ahead and the title odds, numbered in reading order"),
+        ])
+    return [first, ("The schedule's words", words), ("The season's words", season)] + \
+        base[2:]
+
+
 def info_favorites():
     return [("This screen", [
         _p("Pick the teams you follow in each league; they float to the top of every list "
@@ -45251,6 +45352,9 @@ def screen_info_sections(app):
         return info_plays(league)
     if tab == "Standings":
         if app.standings_team and app.standings_team[0] == league:
+            drawn = getattr(app, "_team_drawn", None)      # 8.24.0
+            if drawn:
+                return info_team_page(league, drawn)
             return info_schedule(league, "esc goes back to the standings")
         return info_standings(league)
     if tab == "Stats":
@@ -46882,11 +46986,15 @@ HELP_TEXT = [
               "(over them in college)"),
     ("", ""),
     ("A team's page", ""),
-    ("j / k, J / K", "pick a game · ten games at a time"),
+    ("Y", "Standings: the Media guide (the page enter opens) / Focus, in every league"),
+    ("1 - 5, ← →, tab", "Focus: the schedule, the season, the standings, the players, "
+                        "the outlook (h / l too)"),
+    ("j / k, J / K", "pick a game · ten games at a time (Focus: in view 1)"),
     ("enter, Z", "open the picked game · put it in the Game Center"),
     ("T", "back to the next game"),
     ("M", "the team's roster on a card (a click on 'M roster' too)"),
-    ("V", "a narrow screen: the games / the season dashboard"),
+    ("V", "Focus: the schedule / the season; the plain page of a small window: the games "
+          "/ the season dashboard"),
     ("esc, backspace", "back to the standings (or the Stats table)"),
     ("", ""),
     ("A team's roster (M on its page)", ""),
@@ -50216,7 +50324,11 @@ def standings_index(data):
 
 def group_order(league, entries):
     """A standings group's teams in standing order (ESPN sends the NBA and
-    college basketball in no useful order, and MLS by name)."""
+    college basketball in no useful order, and MLS by name; 8.24.0: the
+    NFL's divisions by playoff seed, as ESPN's own order is not always the
+    standing)."""
+    if like(league) == "nfl":
+        return nfl_seed_order(entries) or list(entries)
     if sport_of(league) == "soccer" and not is_olympic(league):
         def place(entry):
             table = stat_lookup(entry)
@@ -51397,6 +51509,2352 @@ def schedule_logo_x(league):
     """The column of a schedule line where render_team_schedule leaves room
     for the opponent's logo."""
     return 1 + (8 if sport_of(league) == "football" else 0) + 12
+
+
+# --------------------------------------------------------------------------
+# 8.24.0: a team's page in Standings, in two styles
+# --------------------------------------------------------------------------
+#
+# The Media guide (the page enter opens: a masthead, the season in a few
+# plain sentences, numbered sections in newspaper columns) and Focus (Y on
+# the page, or Settings' "Focus team page": a slim strip with the team and
+# one view at a time, 1 to 5). Both are drawn on a BetCanvas from
+# TeamPageFacts, the page's facts worked out once a frame from what the
+# page of 8.23.0 already loads, and the team's leaders (Focus's PLAYERS,
+# from the Stats tab's team statistics). A window too small for the style
+# keeps that page (App.draw_team_schedule), and so does the Stats tab.
+
+TP_FOCUS_VIEWS = ("SCHEDULE", "SEASON", "STANDINGS", "PLAYERS", "OUTLOOK")
+TP_GUIDE_MIN = (84, 20)     # the Media guide's least room: the page's columns, rows
+TP_GUIDE_WIDE = 126         # its three columns from this wide (two below)
+TP_FOCUS_MIN = (88, 22)     # Focus's least room
+TP_LEADER_LEAGUES = {"nfl", "cfb", "nba", "wnba", "cbb", "wcbb", "nhl", "mlb"}
+# the keys that act on the picked game (j / k, J / K, the arrows and pages,
+# enter, Z, T), which Focus takes only in view 1, the schedule
+TP_GAME_KEYS = frozenset((ord("j"), ord("k"), ord("J"), ord("K"), ord("G"), ord("z"),
+                          ord("t"), 10, 13, curses.KEY_ENTER, curses.KEY_DOWN, curses.KEY_UP,
+                          curses.KEY_NPAGE, curses.KEY_PPAGE, curses.KEY_HOME,
+                          curses.KEY_END))
+
+
+def tp_hex(value, fallback="#5A5A5A"):
+    value = str(value or "").lstrip("#")
+    return "#" + value.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", value) else fallback
+
+
+def tp_mix(a, b, part):
+    return _bet_mix(tp_hex(a), tp_hex(b), part)
+
+
+TP_LEAGUE_WORDS = {"nfl": "NFL", "cfb": "College football", "nba": "NBA", "wnba": "WNBA",
+                   "cbb": "Men's college basketball", "wcbb": "Women's college basketball",
+                   "nhl": "NHL", "ahl": "AHL", "chky": "College hockey", "mlb": "MLB",
+                   "milb": "Minor League Baseball", "csoft": "College softball",
+                   "mls": "MLS", "nwsl": "NWSL", "epl": "Premier League"}
+
+TP_PER_GAME = {"basketball": ("PTS/G", "OPP/G"), "football": ("PTS/G", "OPP/G"),
+               "hockey": ("GF/G", "GA/G"), "soccer": ("GF/G", "GA/G"),
+               "baseball": ("R/G", "RA/G")}
+
+# Focus's PLAYERS cards, by sport: (tag, words, [(group, stat), ...], lower is better)
+TP_LEADERS = {
+    "basketball": [("PTS", "points a game", [("offensive", "avgPoints")], False),
+                   ("REB", "rebounds a game", [("general", "avgRebounds")], False),
+                   ("AST", "assists a game", [("offensive", "avgAssists")], False),
+                   ("STL", "steals a game", [("defensive", "avgSteals")], False),
+                   ("BLK", "blocks a game", [("defensive", "avgBlocks")], False)],
+    "football": [("PASS", "passing yards", [("passing", "passingYards"),
+                                            ("passing", "netPassingYards")], False),
+                 ("RUSH", "rushing yards", [("rushing", "rushingYards")], False),
+                 ("REC", "receiving yards", [("receiving", "receivingYards")], False),
+                 ("TKL", "tackles", [("defensive", "totalTackles")], False),
+                 ("SACK", "sacks", [("defensive", "sacks")], False),
+                 ("INT", "interceptions", [("defensiveInterceptions", "interceptions")],
+                  False)],
+    "hockey": [("PTS", "points", [("offensive", "points")], False),
+               ("G", "goals", [("offensive", "goals")], False),
+               ("A", "assists", [("offensive", "assists")], False),
+               ("SV%", "save percentage", [("defensive", "savePct")], False),
+               ("+/-", "plus-minus", [("general", "plusMinus")], False),
+               ("PPG", "power-play goals", [("offensive", "powerPlayGoals")], False)],
+    "baseball": [("AVG", "batting average", [("batting", "avg")], False),
+                 ("HR", "home runs", [("batting", "homeRuns")], False),
+                 ("RBI", "runs batted in", [("batting", "RBIs")], False),
+                 ("ERA", "earned run average", [("pitching", "ERA")], True),
+                 ("SO", "strikeouts", [("pitching", "strikeouts")], False),
+                 ("SB", "stolen bases", [("batting", "stolenBases")], False)],
+}
+
+# the team's own numbers beside the stat sheet, ranked by ESPN (1 the best)
+TP_TOTALS = {
+    "basketball": [("PTS", ("offensive", "avgPoints"), "Points a game"),
+                   ("REB", ("general", "avgRebounds"), "Rebounds"),
+                   ("AST", ("offensive", "avgAssists"), "Assists"),
+                   ("STL", ("defensive", "avgSteals"), "Steals"),
+                   ("BLK", ("defensive", "avgBlocks"), "Blocks"),
+                   ("TO", ("offensive", "avgTurnovers"), "Turnovers"),
+                   ("FG%", ("offensive", "fieldGoalPct"), "Field goal %"),
+                   ("3P%", ("offensive", "threePointFieldGoalPct"), "Three-point %"),
+                   ("FT%", ("offensive", "freeThrowPct"), "Free throw %")],
+    "football": [("PTS", ("scoring", "totalPointsPerGame"), "Points a game"),
+                 ("PASS", ("passing", "passingYardsPerGame"), "Passing yards a game"),
+                 ("RUSH", ("rushing", "rushingYardsPerGame"), "Rushing yards a game"),
+                 ("3RD", ("miscellaneous", "thirdDownConvPct"), "Third downs %"),
+                 ("RZ", ("miscellaneous", "redzoneScoringPct"), "Red zone %"),
+                 ("SACK", ("defensive", "sacks"), "Sacks"),
+                 ("TAKE", ("miscellaneous", "totalTakeaways"), "Takeaways"),
+                 ("DIFF", ("miscellaneous", "turnOverDifferential"), "Turnover margin")],
+    "hockey": [("G", ("offensive", "goals"), "Goals"),
+               ("GAA", ("defensive", "avgGoalsAgainst"), "Goals against a game"),
+               ("SV%", ("defensive", "savePct"), "Save %"),
+               ("SH%", ("offensive", "shootingPct"), "Shooting %"),
+               ("S", ("offensive", "shotsTotal"), "Shots"),
+               ("PPG", ("offensive", "powerPlayGoals"), "Power-play goals"),
+               ("FO%", ("offensive", "faceoffPercent"), "Faceoffs won %"),
+               ("PIM", ("penalties", "penaltyMinutes"), "Penalty minutes")],
+    "baseball": [("AVG", ("batting", "avg"), "Batting average"),
+                 ("HR", ("batting", "homeRuns"), "Home runs"),
+                 ("OPS", ("batting", "OPS"), "OPS"),
+                 ("ERA", ("pitching", "ERA"), "ERA"),
+                 ("WHIP", ("pitching", "WHIP"), "WHIP"),
+                 ("SO", ("pitching", "strikeouts"), "Strikeouts")],
+}
+
+# the stat sheet under PLAYERS' cards, by sport: sections of
+# (title, [(label, (group, stat), digits)], sort label, rows, keep(person))
+TP_SHEETS = {
+    "basketball": [("THE ROTATION", [
+        ("GP", ("general", "gamesPlayed"), 0), ("MIN", ("general", "avgMinutes"), 1),
+        ("PTS", ("offensive", "avgPoints"), 1), ("REB", ("general", "avgRebounds"), 1),
+        ("AST", ("offensive", "avgAssists"), 1), ("STL", ("defensive", "avgSteals"), 1),
+        ("BLK", ("defensive", "avgBlocks"), 1), ("FG%", ("offensive", "fieldGoalPct"), 1),
+        ("3P%", ("offensive", "threePointFieldGoalPct"), 1),
+        ("FT%", ("offensive", "freeThrowPct"), 1)], "PTS", 13, None)],
+    "hockey": [("SKATERS", [
+        ("GP", ("general", "games"), 0), ("G", ("offensive", "goals"), 0),
+        ("A", ("offensive", "assists"), 0), ("PTS", ("offensive", "points"), 0),
+        ("+/-", ("general", "plusMinus"), 0), ("PPG", ("offensive", "powerPlayGoals"), 0),
+        ("SOG", ("offensive", "shotsTotal"), 0), ("SH%", ("offensive", "shootingPct"), 1),
+        ("PIM", ("penalties", "penaltyMinutes"), 0)], "PTS", 10,
+        lambda p: p.get("pos") != "G"),
+        ("GOALIES", [("GP", ("general", "games"), 0), ("W", ("general", "wins"), 0),
+                     ("L", ("general", "losses"), 0),
+                     ("GAA", ("defensive", "avgGoalsAgainst"), 2),
+                     ("SV%", ("defensive", "savePct"), 3), ("SV", ("defensive", "saves"), 0)],
+         "GP", 3, lambda p: p.get("pos") == "G")],
+    "football": [("PASSING", [("CMP%", ("passing", "completionPct"), 1),
+                              ("YDS", ("passing", "passingYards"), 0),
+                              ("TD", ("passing", "passingTouchdowns"), 0),
+                              ("INT", ("passing", "interceptions"), 0)], "YDS", 2, None),
+                 ("RUSHING", [("ATT", ("rushing", "rushingAttempts"), 0),
+                              ("YDS", ("rushing", "rushingYards"), 0),
+                              ("AVG", ("rushing", "yardsPerRushAttempt"), 1),
+                              ("TD", ("rushing", "rushingTouchdowns"), 0)], "YDS", 3, None),
+                 ("RECEIVING", [("REC", ("receiving", "receptions"), 0),
+                                ("YDS", ("receiving", "receivingYards"), 0),
+                                ("TD", ("receiving", "receivingTouchdowns"), 0)], "YDS", 4,
+                  None),
+                 ("DEFENSE", [("TKL", ("defensive", "totalTackles"), 0),
+                              ("SACK", ("defensive", "sacks"), 1),
+                              ("INT", ("defensiveInterceptions", "interceptions"), 0)],
+                  "TKL", 4, None)],
+    "soccer": [("GOALS", [("G", ("soccer", "goals"), 0)], "G", 12,
+                lambda p: bool(p["stats"].get(("soccer", "goals")))),
+               ("ASSISTS", [("A", ("soccer", "assists"), 0)], "A", 12,
+                lambda p: bool(p["stats"].get(("soccer", "assists"))))],
+    "baseball": [("BATTING", [("AB", ("batting", "atBats"), 0),
+                              ("AVG", ("batting", "avg"), 3),
+                              ("HR", ("batting", "homeRuns"), 0),
+                              ("RBI", ("batting", "RBIs"), 0),
+                              ("OPS", ("batting", "OPS"), 3)], "OPS", 8,
+                  lambda p: (p["stats"].get(("batting", "atBats"), (0,))[0] or 0) >= 50),
+                 ("PITCHING", [("W", ("pitching", "wins"), 0),
+                               ("L", ("pitching", "losses"), 0),
+                               ("ERA", ("pitching", "ERA"), 2),
+                               ("SO", ("pitching", "strikeouts"), 0),
+                               ("IP", ("pitching", "innings"), 1)], "IP", 5, None)],
+}
+
+TP_RATES = {"FG%", "3P%", "FT%", "SH%", "GAA", "SV%", "CMP%", "AVG", "OPS", "ERA", "WHIP"}
+
+TP_TV_SHORT = {"SEC Network": "SECN", "ACC Network": "ACCN", "Big Ten Network": "BTN",
+               "Big Ten Net": "BTN", "Pac-12 Network": "P12N", "CBS Sports Network": "CBSSN",
+               "CBS Sports Net": "CBSSN", "FOX Sports 1": "FS1", "FOX Sports 2": "FS2",
+               "NBC Sports": "NBCS", "Peacock": "PCOCK", "Prime Video": "PRIME",
+               "ESPN Deportes": "ESPND", "NFL Network": "NFLN", "NBA TV": "NBATV",
+               "NHL Network": "NHLN", "MLB Network": "MLBN", "USA Network": "USA",
+               "Amazon Prime Video": "PRIME", "Paramount+": "PARA+"}
+
+
+def tp_team_leaders(data, league):
+    """The team's season leaders, every player's numbers and the team's own
+    with ESPN's ranks, from espn_team_players' data: {'leaders': [{tag,
+    words, name, short, value, shown, id, headshot, pos, jersey, also}],
+    'people': [...], 'totals': [{label, words, shown, rank}]}."""
+    people = []
+    for ident, athlete in ((data or {}).get("athletes") or {}).items():
+        shown = athlete.get("stats") or {}
+        values = athlete.get("values") or {}
+        people.append({"id": str(ident), "name": athlete.get("full") or athlete.get("name")
+                       or "?", "short": athlete.get("name") or "?",
+                       "pos": athlete.get("pos") or "", "jersey": athlete.get("jersey") or "",
+                       "headshot": athlete.get("headshot") or "",
+                       "stats": {key: (value, shown.get(key, "")) for key, value in
+                                 values.items()}})
+    out = []
+    for tag, words, keys, low in TP_LEADERS.get(sport_of(league), []):
+        best = None
+        for person in people:
+            for key in keys:
+                found = person["stats"].get(key)
+                if found and found[0] is not None:
+                    # a goalie of a game or two is not the team's best
+                    if tag == "SV%" and (person["stats"].get(("general", "games"), (0,))[0]
+                                         or 0) < 3:
+                        break
+                    if best is None or (found[0] < best[1][0] if low else
+                                        found[0] > best[1][0]):
+                        best = (person, found)
+                    break
+        if best:
+            person, (value, shown) = best
+            if tag == "+/-" and value and value > 0:
+                shown = f"+{str(shown).lstrip('+')}"
+            mine = next((o for o in out if o["id"] == person["id"]), None)
+            if mine:
+                mine["also"].append((tag, shown))
+            else:
+                out.append(dict(person, tag=tag, words=words, value=value, shown=shown,
+                                also=[]))
+    totals = (data or {}).get("totals") or {}
+    team = []
+    for label, key, words in TP_TOTALS.get(sport_of(league), []):
+        found = totals.get(key)
+        if found and found[0]:
+            team.append({"label": label, "words": words, "shown": found[0],
+                         "rank": found[1]})
+    return {"leaders": out, "people": people, "totals": team}
+
+
+def tp_sheet(sport, people):
+    """[(title, labels, rows)]: each row (person, [shown values]) for the
+    sport's sections, every column the data has, sorted as the section says."""
+    out = []
+    for title, columns, sort, count, keep in TP_SHEETS.get(sport, []):
+        cols = [c for c in columns if any(p["stats"].get(c[1]) for p in people)]
+        if not cols:
+            continue
+        key = next((c[1] for c in cols if c[0] == sort), cols[0][1])
+        found = [p for p in people if any(p["stats"].get(c[1]) for c in cols)
+                 and (keep is None or keep(p))]
+        found.sort(key=lambda p: -((p["stats"].get(key) or (0,))[0] or 0))
+        rows = []
+        for person in found[:count]:
+            cells = []
+            for label, stat, digits in cols:
+                value = person["stats"].get(stat)
+                if not value or value[0] is None:
+                    cells.append("-")
+                    continue
+                number = value[0]
+                if digits == 3 and number < 1:
+                    cells.append(f"{number:.3f}".lstrip("0"))
+                elif digits:
+                    cells.append(f"{number:.{digits}f}")
+                else:
+                    cells.append(f"{number:+.0f}" if label == "+/-" and number else
+                                 f"{number:.0f}")
+            rows.append((person, cells))
+        if rows:
+            out.append((title, [c[0] for c in cols], rows))
+    return out
+
+
+_TP_MEMO = {}
+
+
+def tp_memo(name, source, make):
+    """make(source), kept while `source` is the same object (the standings
+    payload, or its index): a frame of a team's page needs the whole
+    league's table worked out (365 teams in college basketball), and the
+    table only changes when the standings are fetched again."""
+    held = _TP_MEMO.get(name)
+    if held is not None and held[0] is source:
+        return held[1]
+    value = make(source)
+    _TP_MEMO[name] = (source, value)
+    return value
+
+
+def tp_extras(index):
+    """{team id: record_extras of its row} for every team in the standings
+    with points scored and allowed (the report card's ranks)."""
+    rows = {}
+    for ident, row in index.items():
+        extras = record_extras(row["table"])
+        if extras.get("pf") is not None and extras.get("pa") is not None:
+            rows[ident] = extras
+    return rows
+
+
+class TeamPageFacts:
+    """What a team page style draws from, worked out once a frame from the
+    data the page of 8.23.0 already has (and, for Focus's PLAYERS, the
+    team's leaders). `style` is 'guide' or 'focus'."""
+
+    def __init__(self, app, team, data, style="guide"):
+        league = self.league = app.league
+        self.app, self.style = app, style
+        self.sport = sport_of(league)
+        self.data = data
+        games = self.games = data.get("games") or []
+        numbers = season_numbers(games, league)
+        standings = app.load_standings()
+        index = tp_memo("index", standings.data, standings_index) if standings.data else {}
+        row = index.get(str(team.get("id")))
+        numbers.update(opponent_numbers(numbers, index))
+        known = dict((row or {}).get("team") or {})
+        known.update({k: v for k, v in team.items() if v})
+        if pro_soccer(league) and row:
+            # the record is the table's, the regular season's (8.4.0)
+            regular = stat_display(row["table"], ["overall", "total"])
+            cup = [g for g in numbers["done"] if soccer_playoff_game(g)]
+            if re.fullmatch(r"\d+-\d+-\d+", regular or ""):
+                numbers["record"] = regular
+                if cup:
+                    numbers["playoff_record"] = record_of(
+                        [_result_kind(g, league) for g in cup], league)
+        self.numbers, self.index, self.row, self.team = numbers, index, row, known
+        # App.team_standing's "2nd in AFC West", from the table already read
+        standing = data.get("standing") or ""
+        if standing and standings.data:
+            standing = standing_from_table(standing, row, league)
+        if pro_soccer(league):
+            standing = standings_place(row, league) or standing
+        self.standing = standing or standings_place(row, league)
+        season = data.get("season") or ""
+        if pro_soccer(league):
+            season = soccer_season_label(season)
+        self.season = season
+        self.color = tp_hex(team_hex(league, known))
+        self.ink_on = tp_hex(_ink_on(self.color))
+        self.ink = bet_ink("ledger")
+        self.group = ""
+        if row:
+            self.group = (soccer_table_name(row["title"], league, article=False)
+                          if pro_soccer(league) else
+                          short_group(row["title"].split(" — ")[-1]))
+        self.key = (league, team["id"])
+        if app.sched_cursor.get(self.key) is None:
+            app.sched_cursor[self.key] = schedule_focus(games)
+        self.cursor = clamp(app.sched_cursor[self.key] or 0, 0, max(0, len(games) - 1))
+        app.sched_cursor[self.key] = self.cursor
+        try:
+            self.board, self.sources = app.championship_rows()[:2]
+        except Exception:  # noqa: BLE001 - the odds are a nicety
+            self.board, self.sources = [], []
+        try:
+            self.line_text = app.next_game_line(numbers["next"], known)
+        except Exception:  # noqa: BLE001
+            self.line_text = ""
+        self.today = datetime.now().astimezone().date()
+        self.college = league in COLLEGE_LEAGUES
+        self.noun = score_noun(league)
+        self.cv = None
+        self.logo_marks = []        # (y, x, [team per row], cols, selected)
+        self.hots = []              # (y, x0, x1, action, activate)
+        self._people = None
+
+    # -- words ------------------------------------------------------------------
+    def name(self):
+        return self.team.get("name") or self.team.get("abbr") or "?"
+
+    def short(self):
+        team = self.team
+        if self.college:
+            return team.get("location") or team.get("short") or self.name()
+        return team.get("short") or self.name()
+
+    def moment(self, game):
+        moment = _local(game.get("date"))
+        if moment and game.get("time_tba"):
+            try:
+                moment = datetime.strptime(str(game["date"])[:10], "%Y-%m-%d").replace(
+                    hour=12).astimezone()
+            except ValueError:
+                pass
+        return moment
+
+    def day(self, game, fmt="%a %b %-d"):
+        moment = self.moment(game)
+        if not moment:
+            return "?"
+        return "Today" if moment.date() == self.today else strf(moment, fmt)
+
+    def where(self, game):
+        return "vs" if game.get("home") or game.get("neutral") else "at"
+
+    def full_fits(self, room):
+        """Whether every opponent's full name fits (a list names them all one
+        way)."""
+        cache = self.__dict__.setdefault("_full_fits", {})
+        if room not in cache:
+            cache[room] = all(len(g.get("opp_full") or "") <= room for g in self.games)
+        return cache[room]
+
+    def opp_name(self, game, room, rank=True):
+        room = max(1, room)
+        name = game.get("opp_name") or game.get("opp") or "?"
+        if not self.college and game.get("opp_full") and self.full_fits(room):
+            name = game["opp_full"]
+        elif not self.college and len(name) > room:
+            name = game.get("opp") or name
+        text = (f"#{game['opp_rank']} " if rank and game.get("opp_rank") else "") + name
+        return text if len(text) <= room else text[:max(1, room - 1)] + "…"
+
+    def opp_team(self, game):
+        row = self.index.get(str(game.get("opp_id") or ""))
+        if row:
+            return row["team"]
+        return {"id": game.get("opp_id"), "abbr": game.get("opp"),
+                "name": game.get("opp_full") or game.get("opp_name") or "",
+                "logo": game.get("opp_logo"), "color": ""}
+
+    def opp_logo_ref(self, game):
+        return {"id": game.get("opp_id"), "abbr": game.get("opp"),
+                "logo": game.get("opp_logo")}
+
+    def opp_record(self, game, short=False):
+        """The opponent's record ("13-20-2, 28 PTS"; `short`: "13-20-2")."""
+        row = self.index.get(str(game.get("opp_id") or ""))
+        if not row:
+            return ""
+        record = stat_display(row["table"], ["overall", "total"])
+        if not re.match(r"\d", record or ""):
+            wins, losses = stat_display(row["table"], ["wins"]), \
+                stat_display(row["table"], ["losses"])
+            record = f"{wins}-{losses}" if wins != "-" else ""
+        return record.split(",")[0].strip() if short else record
+
+    def result(self, game):
+        """(mark, score, tone, extra, kind) of a played game; None before."""
+        if game.get("state") != "post" or not game.get("result"):
+            return None
+        league = self.league
+        kind = _result_kind(game, league)
+        mark = {"W": "W", "L": "L", "T": kind_letter("T", league), "O": "L"}.get(kind, kind)
+        extra = ""
+        low = (game.get("detail") or "").upper()
+        if self.sport == "soccer":
+            extra = " pens" if re.search(r"PENS\b", low) else \
+                " AET" if re.search(r"\bAET\b", low) else ""
+        else:
+            for tag in ("SO", "OT"):
+                if tag in low or str(game["result"]).endswith(tag):
+                    extra = f" {tag}"
+                    break
+            if "/" in low and not extra:
+                tail = low.split("/", 1)[1].strip()
+                extra = f" {tail[:4]}" if tail else ""
+        score = f"{game['us']}-{game['them']}" if game.get("us") is not None else ""
+        tone = "good" if kind == "W" else "accent" if kind in ("T", "O") else "bad"
+        return mark, score, tone, extra, kind
+
+    def status(self, game, room=None):
+        """What a game still to come (or under way) shows instead of a result;
+        a game under way in `room` columns keeps its score whole, its clock
+        only where it fits ("LIVE 3-0 End of 2nd", "LIVE 3-0")."""
+        if game.get("state") == "in":
+            score = f"{game['us']}-{game['them']}" if game.get("us") is not None else ""
+            clock = short_clock({"state": "in", "detail": game.get("detail")})
+            text = f"LIVE {score} {clock}".strip()
+            if room is not None and len(text) > room:
+                text = f"LIVE {score}".strip()
+            return text, "live"
+        if game.get("state") == "post":
+            return (game.get("detail") or "Final"), "dim"
+        if game.get("tbd"):
+            return "Postponed", "dim"
+        moment = self.moment(game)
+        if game.get("time_tba") or not moment:
+            return "TBA", "accent"
+        return strf(moment, "%-I:%M %p"), "accent"
+
+    def tone_ink(self, tone):
+        ink = self.ink
+        return {"good": ink["good"], "bad": ink["bad"], "accent": ink["star"],
+                "live": ink["bad"], "dim": ink["dim"]}.get(tone, ink["text"])
+
+    def kpis(self, wide=True):
+        """(label, value, tone) of the season's key numbers."""
+        n, league = self.numbers, self.league
+        out = []
+        if n["streak"]:
+            letter, run = n["streak"]
+            out.append(("STREAK", f"{kind_letter(letter, league)}{run}",
+                        "good" if letter == "W" else "bad" if letter == "L" else "accent"))
+        out.append((f"LAST {n['last_n']}", n["last"] if n["done"] else "-", None))
+        out.append(("HOME", n["home"] or "-", None))
+        out.append(("AWAY", n["away"] or "-", None))
+        if n["neutral"] and wide:
+            out.append(("NEUTRAL", n["neutral"], None))
+        table = (self.row or {}).get("table") or {}
+        if pro_soccer(league) and table:
+            points = stat_display(table, ["points"])
+            diff = stat_display(table, ["pointDifferential"])
+            if points != "-":
+                out.insert(0, ("POINTS", points, None))
+            if diff != "-":
+                out.append(("GOAL DIFF", diff, "good" if diff.startswith("+") else
+                            "bad" if diff.startswith("-") else None))
+        if n["pf"] is not None:
+            made, let = TP_PER_GAME.get(self.sport, ("PTS/G", "OPP/G"))
+            digits = 2 if self.sport in ("hockey", "soccer") else 1
+            out.append((made, f"{n['pf']:.{digits}f}", "good"))
+            out.append((let, f"{n['pa']:.{digits}f}", "bad"))
+        return out
+
+    def table(self, limit=None):
+        """(column labels, rows) of the team's division (its conference, in
+        college): each row {place, team, name, cells, mine, fav}."""
+        row = self.row
+        if not row:
+            return [], []
+        league = self.league
+        ordered = group_order(league, row["entries"])
+        wanted = DIVISION_COLUMNS.get(league, ["W", "L", "PCT"])
+        columns = [(label, names) for label, names in standings_columns(league)
+                   if label in wanted]
+        if pro_soccer(league):
+            columns.sort(key=lambda column: wanted.index(column[0]))
+        tables = [stat_lookup(e) for e in ordered]
+        if any(label == "T" for label, _ in columns) and all(
+                stat_display(t, ["ties"]) in ("0", "-", "") for t in tables):
+            columns = [(label, names) for label, names in columns if label != "T"]
+        out = []
+        favorites = self.app.favorites
+        for position, (entry, table) in enumerate(zip(ordered, tables)):
+            team = entry_team(entry)
+            out.append({"place": position + 1, "team": team,
+                        "name": standings_name(league, team) if self.college else
+                        (team.get("short") or team.get("name") or "?"),
+                        "cells": [stat_display(table, names) for _, names in columns],
+                        "mine": team["id"] == row["team"]["id"],
+                        "fav": fav_rank(favorites, league, team) >= 0})
+        if limit and len(out) > limit:
+            mine = next((i for i, r in enumerate(out) if r["mine"]), 0)
+            first = clamp(mine - limit // 2, 0, len(out) - limit)
+            out = out[first:first + limit]
+        return [label for label, _ in columns], out
+
+    def full_table(self):
+        """Every column the Standings table shows, for the team's group."""
+        row = self.row
+        if not row:
+            return [], []
+        league = self.league
+        ordered = group_order(league, row["entries"])
+        columns = list(standings_columns(league))
+        tables = [stat_lookup(e) for e in ordered]
+        keep = []
+        for label, names in columns:
+            values = [stat_display(t, names) for t in tables]
+            if any(v not in ("-", "") for v in values):
+                keep.append((label, names))
+        out = []
+        favorites = self.app.favorites
+        for position, (entry, table) in enumerate(zip(ordered, tables)):
+            team = entry_team(entry)
+            out.append({"place": position + 1, "team": team,
+                        "name": standings_name(league, team) if self.college else
+                        (team.get("name") or "?"),
+                        "cells": [stat_display(table, names) for _, names in keep],
+                        "mine": team["id"] == row["team"]["id"],
+                        "fav": fav_rank(favorites, league, team) >= 0})
+        return [label for label, _ in keep], out
+
+    def conference_table(self):
+        """The team's whole conference by ESPN's playoff seed, for a page
+        whose own division is small: (name, columns, rows, the last playoff
+        seed) or None."""
+        row = self.row
+        if not row or " — " not in row["title"]:
+            return None
+        parent = row["title"].rsplit(" — ", 1)[0]
+        groups = {}
+        for other in self.index.values():
+            title = other["title"]
+            if " — " in title and title.rsplit(" — ", 1)[0] == parent:
+                groups.setdefault(title, other["entries"])
+        if len(groups) < 2:
+            return None
+        entries = [e for group in groups.values() for e in group]
+        tables = [stat_lookup(e) for e in entries]
+        seeds = [_int(stat_display(t, ["playoffSeed"]), 0) for t in tables]
+        if not all(seeds):
+            return None
+        order = sorted(range(len(entries)), key=lambda i: seeds[i])
+        league = self.league
+        wanted = ("GP", "W", "L", "T", "OTL", "PTS", "PCT", "DIFF", "STRK")
+        columns = [(label, names) for label, names in standings_columns(league)
+                   if label in wanted]
+        keep = [(label, names) for label, names in columns
+                if any(stat_display(t, names) not in ("-", "") for t in tables)]
+        favorites = self.app.favorites
+        out = []
+        for i in order:
+            team = entry_team(entries[i])
+            out.append({"place": seeds[i], "team": team, "name": team.get("name") or "?",
+                        "cells": [stat_display(tables[i], names) for _, names in keep],
+                        "mine": team["id"] == row["team"]["id"],
+                        "fav": fav_rank(favorites, league, team) >= 0})
+        name = parent.split(" — ")[-1]
+        name = {"National Football Conference": "NFC",
+                "American Football Conference": "AFC"}.get(name, name)
+        return name, [label for label, _ in keep], out, {"nfl": 7, "nhl": 8}.get(like(league))
+
+    def grades(self):
+        """[{label, shown, unit, rank, grade, tone, share}], teams ranked."""
+        rows = tp_memo("extras", self.index, tp_extras)
+        me = rows.get(str(self.team.get("id")))
+        if not me or len(rows) < 4:
+            return [], 0
+        out = []
+        noun = self.noun
+        for label, key, high, unit in (("Offense", "pf", True, f"{noun} a game"),
+                                       ("Defense", "pa", False, "allowed a game"),
+                                       ("Margin", "diff", True, "a game")):
+            value = me.get(key)
+            if value is None:
+                continue
+            values = sorted((r[key] for r in rows.values() if r.get(key) is not None),
+                            reverse=high)
+            rank = values.index(value) + 1
+            share = (rank - 1) / max(1, len(values) - 1)
+            grade = next(g for g, cut in GRADES if share < cut)
+            out.append({"label": label, "shown": f"{value:+.1f}" if key == "diff" else
+                        f"{value:.1f}", "unit": unit, "rank": rank, "grade": grade,
+                        "share": share,
+                        "tone": "good" if grade[0] in "AB" else "bad" if grade[0] in "DF"
+                        else "accent"})
+        return out, len(rows)
+
+    def odds(self):
+        board = self.board
+        if not board:
+            return None
+        ids = [str(r["team"]["id"]) for r in board]
+        if str(self.team.get("id")) not in ids:
+            return None
+        place = ids.index(str(self.team.get("id")))
+        chance = board[place]["chance"] * 100
+        text = f"{chance:.1f}%" if chance >= 0.95 else f"{chance:.2f}%" if chance >= 0.1 \
+            else "<0.1%"
+        return {"text": text, "place": place + 1, "of": len(board),
+                "share": board[place]["chance"] / (board[0]["chance"] or 1.0),
+                "name": CHAMPIONSHIP_NAME.get(self.league, "title")}
+
+    def leaders(self):
+        """The team's season leaders ([] while they load, or where none)."""
+        league = self.league
+        if pro_soccer(league):
+            found = self.app.soccer_leaders() or {}
+            out, people = [], {}
+            for kind, tag, words in (("goals", "G", "goals"), ("assists", "A", "assists")):
+                first = True
+                for player in found.get(kind) or []:
+                    if str((player.get("team") or {}).get("id")) != str(self.team.get("id")):
+                        continue
+                    ident = str(player.get("id") or player.get("name"))
+                    person = people.setdefault(ident, {
+                        "id": ident, "name": player.get("name") or "?",
+                        "short": player.get("name") or "?", "pos": "",
+                        "jersey": player.get("jersey") or "", "headshot": "",
+                        "stats": {}})
+                    person["stats"][("soccer", kind)] = (player.get("value"),
+                                                         str(player.get("value")))
+                    if first:
+                        first = False
+                        mine = next((o for o in out if o["id"] == ident), None)
+                        if mine:
+                            mine["also"].append((tag, str(player.get("value"))))
+                        else:
+                            out.append(dict(person, tag=tag, words=words,
+                                            value=player.get("value"),
+                                            shown=str(player.get("value")), also=[]))
+            self._people = list(people.values())
+            return out
+        if league not in TP_LEADER_LEAGUES:
+            self._people = []
+            return []
+        found = self.team_numbers()
+        self._people = found["people"]
+        return found["leaders"]
+
+    def team_numbers(self):
+        """tp_team_leaders of the Stats tab's team statistics (one fetch for
+        both), or nothing while they load."""
+        cache = self.__dict__.get("_numbers")
+        if cache is None:
+            result = self.app.load_team_players({"id": self.team.get("id")})
+            cache = self._numbers = tp_team_leaders(result.data, self.league) \
+                if result.data else {"leaders": [], "people": [], "totals": []}
+        return cache
+
+    def sheet(self):
+        """PLAYERS' stat sheet (see TP_SHEETS)."""
+        if self._people is None:
+            self.leaders()
+        return tp_sheet(self.sport, self._people or [])
+
+    def totals(self):
+        """The team's own numbers with ESPN's ranks (TP_TOTALS)."""
+        if self.league not in TP_LEADER_LEAGUES:
+            return []
+        return self.team_numbers()["totals"]
+
+    def schedule_rows(self):
+        """The schedule as rows: {'kind': 'head', 'text', 'record'} for each
+        month (a season part, in football), {'kind': 'game', 'index',
+        'game'} and {'kind': 'bye', 'week'}."""
+        cache = self.__dict__.get("_rows")
+        if cache is not None:
+            return cache
+        football = self.sport == "football"
+        kinds = {g.get("kind") for g in self.games}
+        rows, previous, last_week, heads = [], None, None, []
+        for index, game in enumerate(self.games):
+            moment = self.moment(game)
+            if football:
+                group = game.get("kind_name") if len(kinds) > 1 else None
+            else:
+                group = moment.strftime("%B %Y") if moment else ""
+            if group and group != previous:
+                heads.append({"kind": "head", "text": group, "games": []})
+                rows.append(heads[-1])
+            previous = group
+            match = re.match(r"Week (\d+)$", game.get("week") or "") if football else None
+            number = int(match.group(1)) if match and game.get("kind") == 2 else None
+            if number and last_week and number - last_week > 1:
+                for bye in range(last_week + 1, number):
+                    rows.append({"kind": "bye", "week": bye})
+            if number:
+                last_week = number
+            rows.append({"kind": "game", "index": index, "game": game})
+            if heads:
+                heads[-1]["games"].append(game)
+        for head in heads:
+            done = [g for g in head["games"] if self.result(g)]
+            head["record"] = record_of([_result_kind(g, self.league) for g in done],
+                                       self.league) if done else ""
+        self._rows = rows
+        return rows
+
+
+# -- drawing helpers ---------------------------------------------------------------
+
+def tp_blit(cv, x, y, lines, width=None, height=None):
+    """App Lines (style names, team colours, pictures) onto a BetCanvas."""
+    for index, line in enumerate(lines or []):
+        if height is not None and index >= height:
+            break
+        cv.spans(x, y + index, list(line), None if width is None else x + width)
+
+
+def tp_card(tp, cv, x, y, w, h, title, right=None, color=None, title_ink=None):
+    """A square card, its title on the top edge (never cut: the note at the
+    right goes first when both do not fit)."""
+    ink = tp.ink
+    spans = title if isinstance(title, list) else \
+        [(title, bst(title_ink or ink["title"], None, True))] if title else None
+    rights = right if isinstance(right, list) else \
+        ([(right, bst(ink["muted"]))] if right else None)
+    if rights:
+        used = sum(len(t) for t, _ in spans or []) + 6
+        size = sum(len(t) for t, _ in rights) + 4
+        if used + size > w:
+            rights = None
+    cv.box(x, y, w, h, "light", color or ink["frame"], spans, rights)
+
+
+def tp_logo(tp, team, cols, rows, halo=None):
+    """A team's logo as Lines (blank rows while it loads, so nothing moves
+    when it comes)."""
+    try:
+        art = tp.app.team_art(tp.league, team, cols, rows, halo=halo)
+    except Exception:  # noqa: BLE001 - a logo is a nicety
+        art = []
+    if not art:
+        art = [Line().add(" " * cols, "normal") for _ in range(rows)]
+    return art
+
+
+def tp_width(lines):
+    return max((len(line.text) for line in lines), default=0) if lines else 0
+
+
+def tp_bulbs(tp, text, mode="big", tone="lit"):
+    """A number in the scoreboard's light bulbs (a picture in Kitty)."""
+    try:
+        _, cols = bulb_layout(text, mode)
+        shown = tp.app.center_bulbs(text, mode, tone, cols, 5 if mode == "big" else 3)
+    except Exception:  # noqa: BLE001
+        shown = None
+    if shown:
+        return shown
+    return [Line().add(row, "bold") for row in big_text(text, mode)]
+
+
+def tp_letters(text):
+    """`text` in BADGE_FONT's 5x7 letters as four rows of half blocks."""
+    rows = ["", "", "", ""]
+    for char in text.upper():
+        if char == " ":
+            for r in range(4):
+                rows[r] += "   "
+            continue
+        glyph = BADGE_FONT.get(char)
+        if not glyph:
+            continue
+        bits = glyph.split()
+        for r in range(4):
+            top, bottom = bits[2 * r], bits[2 * r + 1] if 2 * r + 1 < 7 else "0" * 5
+            cells = ""
+            for col in range(5):
+                up, down = top[col] == "1", bottom[col] == "1"
+                cells += "█" if up and down else "▀" if up else "▄" if down else " "
+            rows[r] += cells + " "
+    return [r.rstrip() for r in rows]
+
+
+def tp_note_logos(tp, y, x, teams, cols=2, selected=-1):
+    tp.logo_marks.append((y, x, teams, cols, selected))
+
+
+def tp_season_chart(tp, width, rows):
+    """THE SEASON SO FAR as Lines `width` wide: the bars a picture under the
+    labels in Kitty and Ghostty (season_png), else the text chart; month
+    (or week) ticks under it."""
+    lines = chart_panel(tp.numbers, tp.league, width, rows)[1:]
+    played = [g for g in tp.numbers["done"] if g.get("us") is not None]
+    if not UNDER["on"] or not played:
+        return lines
+    upcoming = tp.numbers["remaining"]
+    gutter = 5
+    room = max(8, width - gutter - 1)
+    # the games played across the room, a few to come after them
+    most = max(len(played) + 2, room // 2)
+    tail = max(min(2, len(upcoming)), min(len(upcoming), most - len(played)))
+    series = played + upcoming[:tail]
+    if len(series) > room:
+        series = played[-room:] if len(played) >= room else \
+            played + upcoming[:room - len(played)]
+    more = len(played) + len(upcoming) - len(series)
+    count = len(series)
+    step = min(4.0, room / count)
+    span = int(round(count * step))
+    top = max(abs(g["us"] - g["them"]) for g in played) or 1
+    done_ids = {id(g) for g in played}
+    kinds = []
+    for game in series:
+        if id(game) in done_ids:
+            margin = game["us"] - game["them"]
+            kinds.append((margin, "win" if margin > 0 else "loss" if margin < 0 else "draw"))
+        else:
+            kinds.append((0, "live" if game.get("state") == "in" else "next"))
+    spec = {"cols": gutter + span, "rows": rows * 2 + 1, "c0": gutter, "step": round(step, 4),
+            "half": rows, "top": top, "games": tuple(kinds),
+            "win": style_hex("good"), "loss": style_hex("bad"),
+            "draw": style_hex("accent"), "next": style_hex("dim"), "live": style_hex("live")}
+    number = underlay_number(("tpseason", repr(spec)),
+                             lambda cw, ch, s=spec: season_png(s, cw, ch),
+                             gutter + span, rows * 2 + 1)
+    labels = {0: f"+{top}", rows: "0", rows * 2: f"-{top}"}
+    body = [Line().add(f"{labels.get(y, ''):>{gutter - 1}} ", "muted").add(" " * span,
+                                                                         "normal")
+            for y in range(rows * 2 + 1)]
+    out = underlay_lines(body, number)
+    ticks = [" "] * (span + 1)
+    football = tp.sport == "football"
+    previous = None
+    for col, game in enumerate(series):
+        x = int(col * step)
+        if football:
+            match = re.search(r"(\d+)", _week_label(game))
+            text = match.group(1) if match else ""
+            if text and (step >= len(text) + 1 or int(text) % 2 == 1) and \
+                    all(c == " " for c in ticks[max(0, x - 1):x + len(text)]):
+                for i, ch in enumerate(text):
+                    if x + i < len(ticks):
+                        ticks[x + i] = ch
+        else:
+            moment = _local(game.get("date"))
+            month = moment.strftime("%b") if moment else ""
+            if month and month != previous and x + 3 <= len(ticks) and \
+                    all(c == " " for c in ticks[max(0, x - 1):x + 3]):
+                for i, ch in enumerate(month):
+                    ticks[x + i] = ch
+            previous = month or previous
+    tick_text = "".join(ticks).rstrip()
+    note = f"+{more} to come" if more > 0 else ""
+    line = Line().add(" " * gutter, "normal").add(tick_text, "muted")
+    if note and gutter + len(tick_text) + len(note) + 2 <= width:
+        line.add(" " * (width - gutter - len(tick_text) - len(note)), "normal").add(note,
+                                                                                     "dim")
+    out.append(line)
+    return out
+
+
+def tp_scroll(app, key, total, at, view):
+    """The first row shown of a list `view` rows tall, the row `at` kept in
+    sight."""
+    offset = app.scroll[key]
+    if at < offset:
+        offset = max(0, at - 2)
+    elif at >= offset + view:
+        offset = at - view + 2
+    offset = clamp(offset, 0, max(0, total - view))
+    app.scroll[key] = offset
+    return offset
+
+
+def tp_breadcrumb(tp, cv, width):
+    """The page's top line: where it is (a click on 'The standings' goes
+    back), and at the right the other style (Y) and the roster (M)."""
+    ink, app = tp.ink, tp.app
+    x = cv.spans(0, 0, [(" ‹ esc ", bst(ink["muted"])), ("The standings", bst(ink["dim"]))])
+    tp.hots.append((0, 0, x, app.close_team_page, None))
+    x = cv.put(x, 0, "  /  ", bst(ink["rule"]))
+    if tp.group:
+        x = cv.spans(x, 0, [(tp.group, bst(ink["dim"])), ("  /  ", bst(ink["rule"]))])
+    end = cv.put(x, 0, tp.name(), bst(tp.color, None, True, True))
+    other = "media guide" if tp.style == "focus" else "focus"
+    tail = [("Y", bst(ink["star"], None, True)), (f" {other}", bst(ink["dim"]))]
+    roster = team_rosters(tp.league)
+    if roster:
+        tail += [("   ", None), ("M", bst(ink["star"], None, True)),
+                 (" roster", bst(ink["dim"]))]
+    start = width - sum(len(t) for t, _ in tail) - 1
+    if start < end + 3:
+        return
+    cv.spans(start, 0, tail)
+    tp.hots.append((0, start, start + 2 + len(other), app.toggle_team_focus, None))
+    if roster:
+        team = dict(tp.team)
+        tp.hots.append((0, width - 9, width - 1,
+                        lambda t=team: app.open_roster(t) or True, None))
+
+
+def tp_light(tp, result, glyph="■"):
+    """A square light in a result's colour."""
+    if not result:
+        return (glyph, bst(tp.ink["rule"]))
+    return (glyph, bst(tp.tone_ink(result[2]), None, True))
+
+
+def tp_game_cells(tp, game, room=None):
+    """A schedule row's result (or the time and how it stands to come) for
+    `room` columns."""
+    result = tp.result(game)
+    if result:
+        mark, score, tone, extra, _ = result
+        res = [tp_light(tp, result), (f" {mark} ", bst(tp.tone_ink(tone), None, True)),
+               (f"{score}{extra}", bst(tp.ink["bright"]))]
+    else:
+        text, tone = tp.status(game, None if room is None else room - 2)
+        res = [("□ ", bst(tp.ink["rule"])), (text, bst(tp.tone_ink(tone)))]
+    return result, res
+
+
+def tp_tv(tv, room):
+    """A network short enough for `room` (the first one where several are
+    named)."""
+    tv = (tv or "").strip()
+    if not tv or room < 2:
+        return ""
+    first = re.split(r"\s*[,/|]\s*", tv)[0]
+    tv = TP_TV_SHORT.get(first, first)
+    return tv if len(tv) <= room else tv[:max(1, room - 1)] + "…"
+
+
+def tp_card_next(tp, width):
+    """NEXT GAME: the opponent's logo, who, when, where, the line."""
+    n = tp.numbers
+    game = n["next"]
+    inner = width - 2
+    if not game:
+        lines = next_up_panel(n, tp.index, tp.league, inner)
+        return ("SEASON OVER", None, lines[1:], None)
+    live = game.get("state") == "in"
+    moment = tp.moment(game)
+    when = ""
+    if moment:
+        days = (moment.date() - tp.today).days
+        when = "Today" if days == 0 else "Tomorrow" if days == 1 else \
+            strf(moment, "%a %b %-d")
+        if not game.get("time_tba"):
+            when += " · " + strf(moment, "%-I:%M %p")
+    opp = tp.opp_team(game)
+    logo = tp_logo(tp, opp, 8, 4)
+    lw = tp_width(logo)
+    tx = (lw + 2) if logo else 0
+    room = max(4, inner - tx - 1)
+    lines = [Line() for _ in range(max(4, len(logo)))]
+    for index, row in enumerate(logo):
+        lines[index].extend(row)
+        lines[index].add(" " * (lw - len(row.text) + 2), "normal")
+    for index in range(len(lines)):
+        if index >= len(logo):
+            lines[index].add(" " * tx, "normal")
+    name = game.get("opp_full") or game.get("opp_name") or game.get("opp") or "?"
+    rank = f"#{game['opp_rank']} " if game.get("opp_rank") else ""
+    if len(f"{tp.where(game)} {rank}{name}") > room:
+        name = game.get("opp_name") or game.get("opp") or name
+    lines[0].add(f"{tp.where(game)} ", "muted").add(f"{rank}{name}"[:max(1, room - 3)],
+                                                    THEME.style(tp.league, opp, bold=True))
+    record = tp.opp_record(game)
+    place = standings_place(tp.index.get(str(game.get("opp_id") or "")), tp.league)
+    text = ""
+    for bits in ((record, place), (record, place.split(" in ")[0]), (record,)):
+        text = " · ".join(b for b in bits if b)
+        if len(text) <= room:
+            break
+    lines[1].add(text[:room], "dim")
+    if live:
+        text, _ = tp.status(game, room)
+        lines[2].add(text[:room], "live")
+    else:
+        days = (moment.date() - tp.today).days if moment else None
+        lines[2].add(("today" if days == 0 else "tomorrow" if days == 1 else
+                      f"in {days} days" if days and days > 1 else "")[:room], "accent")
+    tv = game.get("tv") or ""
+    if tv:
+        used = len(lines[2].text) - tx
+        tv = tp_tv(tv, room - used - 6) if used else tp_tv(tv, room - 3)
+        if tv:
+            if used:
+                lines[2].add(" · ", "dim")
+            lines[2].add("TV ", "muted").add(tv, "bold")
+    if game.get("venue"):
+        venue = game["venue"]
+        lines[3].add(venue if len(venue) <= room else venue[:room - 1] + "…", "dim")
+    if tp.line_text:
+        lines.append(Line().add(" " * tx, "normal").add("Line ", "muted").add(
+            tp.line_text[:max(1, room - 5)], "bold"))
+    title = "LIVE NOW" if live else "NEXT GAME"
+    return (title, when, [fit_line(line, inner) for line in lines], None)
+
+
+def tp_card_splits(tp, width):
+    lines = splits_panel(tp.numbers, tp.row, tp.league, width - 2)
+    return ("SPLITS", None, lines[1:], None) if len(lines) > 1 else None
+
+
+def tp_numbers_lines(tp, width):
+    """BY THE NUMBERS, short enough for a card: the result, then who and
+    when."""
+    n, league = tp.numbers, tp.league
+    if not n["done"]:
+        return []
+
+    def bit(game):
+        opp = game.get("opp") or (game.get("opp_name") or "?")[:4]
+        moment = tp.moment(game)
+        return f"{opp} {strf(moment, '%b %-d')}" if moment else opp
+
+    rows = []
+    for label, key, fmt, style in (("Biggest win", "biggest_win", "W {us}-{them}", "good"),
+                                   ("Worst loss", "worst_loss", "L {us}-{them}", "bad"),
+                                   (f"Most {tp.noun}", "most_scored", "{us}", "bold"),
+                                   ("Fewest allowed", "fewest_allowed", "{them}", "bold")):
+        game = n.get(key)
+        if game:
+            rows.append((label, Line().add(fmt.format(us=game["us"], them=game["them"]),
+                                           style).add(f"  {bit(game)}", "dim")))
+    longest = n.get("longest")
+    if longest:
+        label_room = width - (max(len(label) for label, _ in rows) + 2 if rows else 14)
+        value = Line()
+        for dated in (("W", "L"), ("W",), ()):
+            value = Line()
+            for letter, style in (("W", "good"), ("L", "bad")):
+                if letter in longest:
+                    run, first, last = longest[letter]
+                    if value:
+                        value.add("  ", "dim")
+                    value.add(f"{kind_letter(letter, league)}{run}", style)
+                    if letter in dated:
+                        span = (tag_span(first, last, league) if run > 1 else
+                                game_tag(first, league))
+                        value.add(f" {span}", "dim")
+            if len(value.text) <= label_room:
+                break
+        rows.append(("Longest runs", value))
+    if tp.sport in ("hockey", "baseball", "soccer") and n.get("shutouts"):
+        made, taken = n["shutouts"]
+        rows.append(("Shutouts", Line().add(f"{made}", "bold").add(" for  ", "dim")
+                     .add(f"{taken}", "bold").add(" against", "dim")))
+    if not rows:
+        return []
+    label_w = max(len(label) for label, _ in rows) + 2
+    return [fit_line(Line().add(f"{label:<{label_w}}", "muted").extend_spans(value), width)
+            for label, value in rows]
+
+
+def tp_card_numbers(tp, width):
+    lines = tp_numbers_lines(tp, width - 2)
+    return ("BY THE NUMBERS", None, lines, None) if lines else None
+
+
+def tp_road(tp, width):
+    """road_panel's lines (no title), the toughest stretch fitted rather
+    than cut: the average goes first, then the teams."""
+    lines = road_panel(tp.numbers, tp.numbers, tp.league, width)[1:]
+    stretch = tp.numbers.get("stretch")
+    if not stretch or not lines or not lines[-1].text.startswith(" Toughest stretch"):
+        return lines
+    mean, window = stretch
+    span = tag_span(window[0], window[-1], tp.league)
+    shown = "" if mean is None else f"{mean:.2f}" if pro_soccer(tp.league) else _pct3(mean)
+    teams = " ".join(g.get("opp") or "?" for g in window)
+    line = Line()
+    for with_teams, with_mean in ((True, True), (True, False), (False, True), (False, False)):
+        line = Line().add(" Toughest stretch  ", "muted").add(span, "bold")
+        if with_teams:
+            line.add(f"  {teams}", "normal")
+        if with_mean and shown:
+            line.add(f"  {shown}", "dim")
+        if len(line.text) <= width:
+            break
+    lines[-1] = fit_line(line, width)
+    return lines
+
+
+def tp_card_road(tp, width):
+    lines = tp_road(tp, width - 2)
+    return ("THE ROAD AHEAD", None, lines, None) if lines else None
+
+
+def tp_card_odds(tp, width):
+    """TITLE ODDS: the chance and where it ranks, and the favourite for
+    scale."""
+    odds = tp.odds()
+    if not odds:
+        return None
+    inner = width - 2
+    line = Line().add(odds["text"], "good" if odds["place"] <= 3 else "bold").add(
+        "   the favourite" if odds["place"] == 1 else
+        f"   {ordinal(odds['place'])} best of {odds['of']}", "dim")
+    lines = [line]
+    board = tp.board
+    if board and odds["place"] > 1:
+        top = board[0]
+        name = top["team"].get("short") or top["team"].get("name") or "?"
+        chance = top["chance"] * 100
+        lines.append(Line().add("Favourite  ", "muted").add(
+            name, THEME.style(tp.league, top["team"], bold=True)).add(
+            f"  {chance:.1f}%", "dim"))
+    return ("TITLE ODDS", odds["name"], [fit_line(line, inner) for line in lines], None)
+
+
+def tp_card_grades(tp, width):
+    grades, count = tp.grades()
+    if not grades:
+        return None
+    lines = []
+    for g in grades:
+        line = Line().add(f" {g['label']:<9}", "muted").add(f"{g['shown']:>6}", "bold")
+        line.add(f"  #{g['rank']:<4}", "dim")
+        room = width - 2 - len(line.text) - 6
+        line.extend_spans(meter_spans(1 - g["share"], max(4, room), g["tone"]))
+        line.add(f" {g['grade']:>3}", g["tone"])
+        lines.append(fit_line(line, width - 2))
+    return ("REPORT CARD", f"rank of {count}", lines, None)
+
+
+def tp_compact_table(tp, columns, rows, width):
+    """The division as Lines: the team ▶ in its colours, favourites ★, as
+    many columns as fit."""
+    if not rows:
+        return []
+    widths = [max([len(label)] + [len(r["cells"][i]) for r in rows])
+              for i, label in enumerate(columns)]
+    while columns and sum(w + 2 for w in widths) + 16 > width:
+        columns, widths = columns[:-1], widths[:-1]
+    name_w = max(4, width - 5 - sum(w + 2 for w in widths))
+    head = Line().add(" " * (name_w + 5), "normal")
+    for label, w in zip(columns, widths):
+        head.add(f"  {label:>{w}}", "header")
+    lines = [head]
+    for row in rows:
+        mine = row["mine"]
+        line = Line().add("▶" if mine else " ", "accent" if mine else "normal")
+        line.add(f"{row['place']:>2}  ", "bold" if mine else "muted")
+        name = ("★ " if row["fav"] else "") + row["name"]
+        line.add(f"{name[:name_w]:<{name_w}}",
+                 THEME.style(tp.league, row["team"], bold=True) if mine else "normal")
+        for index, w in enumerate(widths):
+            line.add(f"  {row['cells'][index]:>{w}}", "bold" if mine else "dim")
+        lines.append(line)
+    return lines
+
+
+def tp_bc_next(tp, width):
+    """NEXT UP: the two logos face to face, the time in gold, the opponent's
+    record and place, how far off, where, the network, the line."""
+    n = tp.numbers
+    game = n["next"]
+    if not game:
+        return next_up_panel(n, tp.index, tp.league, width)[1:]
+    opp = tp.opp_team(game)
+    ours = tp_logo(tp, tp.team, 6, 3)
+    theirs = tp_logo(tp, opp, 6, 3)
+    moment = tp.moment(game)
+    when = ""
+    if moment:
+        days = (moment.date() - tp.today).days
+        when = ("TODAY" if days == 0 else "TOMORROW" if days == 1 else
+                strf(moment, "%a %b %-d").upper())
+        if not game.get("time_tba"):
+            when += "  " + strf(moment, "%-I:%M %p")
+    if game.get("state") == "in":
+        when = tp.status(game)[0]
+    away = tp.where(game) == "at"
+    left, right = (theirs, ours) if away else (ours, theirs)
+    lw = max(6, tp_width(left))
+    lines = []
+    ab_l = (opp.get("abbr") if away else tp.team.get("abbr")) or "?"
+    ab_r = (tp.team.get("abbr") if away else opp.get("abbr")) or "?"
+    for index in range(3):
+        line = Line()
+        piece = left[index] if index < len(left) else Line()
+        line.extend(piece)
+        line.add(" " * (lw - len(piece.text)), "normal")
+        if index == 1:
+            line.add(f"  {ab_l:>4}  ", "bold").add("AT" if away else "VS", "muted").add(
+                f"  {ab_r:<4}  ", "bold")
+        else:
+            line.add(" " * 16, "normal")
+        piece = right[index] if index < len(right) else Line()
+        line.extend(piece)
+        line.add(" " * (lw - len(piece.text)), "normal")
+        if index == 0:
+            line.add(f"   {when}", "live" if game.get("state") == "in" else f"#{GC_GOLD}~b")
+        elif index == 1:
+            full = game.get("opp_full") or game.get("opp_name") or "?"
+            short = game.get("opp_name") or full
+            record = tp.opp_record(game)
+            place = standings_place(tp.index.get(str(game.get("opp_id") or "")), tp.league)
+            room = width - len(line.text)
+            name, bits = short, []
+            for who, parts in ((full, (record, place)), (short, (record, place)),
+                               (full, (record,)), (short, (record,))):
+                parts = [b for b in parts if b]
+                if len(f"   {who}  {' · '.join(parts)}") <= room:
+                    name, bits = who, parts
+                    break
+            line.add(f"   {name}", THEME.style(tp.league, opp, bold=True))
+            if bits:
+                line.add(f"  {' · '.join(bits)}", "dim")
+        else:
+            bits = []
+            if moment:
+                days = (moment.date() - tp.today).days
+                if days > 1:
+                    bits.append(f"in {days} days")
+            tv = f" {tp_tv(game['tv'], 14)} " if game.get("tv") else ""
+            room = width - len(line.text) - 3 - (len(tv) + 2 if tv else 0)
+            if game.get("venue") and len(" · ".join(bits + [game["venue"]])) <= room:
+                bits.append(game["venue"])
+            line.add("   " + " · ".join(bits), "accent")
+            if tv and len(line.text) + len(tv) + 2 <= width:
+                line.add("  ", "normal").add(tv, "(tabsel")
+        lines.append(fit_line(line, width))
+    if tp.line_text:
+        pad = lw * 2 + 16
+        lines.append(fit_line(Line().add(" " * pad + "   Line ", "muted").add(
+            tp.line_text, "bold"), width))
+    return lines
+
+
+# -- the Media guide ---------------------------------------------------------------
+
+def tp_opp_words(tp, game):
+    """An opponent as a sentence names it: a college by its place, with its
+    rank."""
+    team = tp.opp_team(game)
+    if tp.college:
+        name = team.get("location") or game.get("opp_name") or game.get("opp") or "?"
+    else:
+        name = game.get("opp_full") or game.get("opp_name") or game.get("opp") or "?"
+    rank = f"#{game['opp_rank']} " if game.get("opp_rank") else ""
+    if not tp.college and not pro_soccer(tp.league) and name.endswith("s"):
+        return "the " + name
+    return rank + name
+
+
+def tp_summary(tp):
+    """The season in two or three plain sentences."""
+    return " ".join(text for _, text in tp_summary_parts(tp))
+
+
+def tp_summary_fit(tp, width, rows):
+    """The summary wrapped to `width` in at most `rows` lines: whole
+    sentences left out, the least needed first (the home and away records,
+    then the last result), rather than one cut off."""
+    keep = tp_summary_parts(tp)
+    while True:
+        wrapped = wrap_spans(" ".join(text for _, text in keep), width, "normal")
+        if len(wrapped) <= rows or len(keep) <= 1:
+            return wrapped[:rows]
+        keep.pop(max(range(len(keep)), key=lambda i: keep[i][0]))
+
+
+def tp_summary_parts(tp):
+    """The summary's sentences in order, each with how much it can be done
+    without (0 the record and place, 1 the next game, 2 the last result, 3
+    the home and away records)."""
+    n = tp.numbers
+    who = tp.short()
+    verb = "are" if not tp.college and who.endswith("s") else "is"
+    if not tp.college and verb == "are":
+        who = f"The {who}"
+    neutral = "on a neutral floor" if tp.sport == "basketball" else "at a neutral site"
+    neutrals = "on neutral floors" if tp.sport == "basketball" else "at neutral sites"
+    parts = []
+    if n["done"]:
+        head = f"{who} {verb} {n['record']}"
+        if tp.standing:
+            head += ", " + re.sub(r"^(\d+\w\w in )(?!the )", r"\1the ", tp.standing)
+        parts.append((0, head + "."))
+        last = n["done"][-1]
+        r = tp.result(last)
+        if r:
+            word = {"W": "Beat", "L": "Lost to", "D": "Drew with",
+                    "T": "Tied"}.get(r[0], "Played")
+            where = "at home" if last.get("home") and not last.get("neutral") else \
+                neutral if last.get("neutral") else "on the road"
+            opp = tp_opp_words(tp, last)
+            score = r[1] if r[0] != "L" else "-".join(r[1].split("-")[::-1])
+            moment = tp.moment(last)
+            ago = (tp.today - moment.date()).days if moment else 99
+            when = "today" if ago == 0 else "yesterday" if ago == 1 else \
+                f"on {strf(moment, '%A')}" if ago < 7 else \
+                f"on {strf(moment, '%B %-d')}" if moment else ""
+            if r[0] == "L":
+                parts.append((2, f"Lost {score} to {opp} {where} {when}".rstrip() + "."))
+            else:
+                parts.append((2, f"{word} {opp} {score} {where} {when}".rstrip() + "."))
+        bits = []
+        if n["home"] and n["home"].split("-")[1:2] == ["0"] and n["home"] != "0-0":
+            bits.append(f"unbeaten at home ({n['home']})")
+        elif n["home"]:
+            bits.append(f"{n['home']} at home")
+        if n["away"]:
+            bits.append(f"{n['away']} away")
+        if n["neutral"]:
+            bits.append(f"{n['neutral']} {neutrals}")
+        if n.get("ranked"):
+            bits.append(f"{n['ranked']} against ranked teams")
+        if bits:
+            text = ", ".join(bits[:-1]) + (" and " if len(bits) > 1 else "") + bits[-1]
+            parts.append((3, text[0].upper() + text[1:] + "."))
+    game = n["next"]
+    if game:
+        moment = tp.moment(game)
+        when = ""
+        if moment:
+            days = (moment.date() - tp.today).days
+            when = "today" if days == 0 else "tomorrow" if days == 1 else \
+                f"on {strf(moment, '%A')}" if days < 7 else f"on {strf(moment, '%B %-d')}"
+            if not game.get("time_tba"):
+                when += f" at {strf(moment, '%-I:%M %p')}"
+        record = tp.opp_record(game)
+        opp = tp_opp_words(tp, game) + (f" ({record})" if record else "")
+        place = "at home" if game.get("home") and not game.get("neutral") else \
+            neutral if game.get("neutral") else "on the road"
+        tv = f" on {game['tv']}" if game.get("tv") else ""
+        if game.get("state") == "in":
+            parts.append((1, f"Playing {opp} now."))
+        else:
+            parts.append((1, f"Next: {opp} {place} {when}{tv}."))
+    elif n["done"]:
+        parts.append((1, "The season is over."))
+    return [(rank, text[:1].upper() + text[1:]) for rank, text in parts]
+
+
+def tp_this_game(tp, game, width):
+    """The next game in words beside the opponent's logo: who, when, where,
+    the network, the line, this season's meetings so far."""
+    out = []
+    opp = tp.opp_team(game)
+    name = game.get("opp_full") or game.get("opp_name") or game.get("opp") or "?"
+    rank = f"#{game['opp_rank']} " if game.get("opp_rank") else ""
+    logo = tp_logo(tp, opp, 10, 5)
+    lw = tp_width(logo)
+    room = max(8, width - lw - 2)
+    if len(f"{tp.where(game)} {rank}{name}") > room:
+        name = game.get("opp_name") or game.get("opp") or name
+    out.append(Line().add(f"{tp.where(game)} ", "muted").add(
+        f"{rank}{name}"[:max(1, room - 3)], THEME.style(tp.league, opp, bold=True)))
+    bits = [b for b in (tp.opp_record(game), standings_place(
+        tp.index.get(str(game.get("opp_id") or "")), tp.league)) if b]
+    if bits:
+        out.append(Line().add(" · ".join(bits), "dim"))
+    out.append(Line())
+    text, tone = tp.status(game, room)
+    if game.get("state") != "in":
+        moment = tp.moment(game)
+        out.append(Line().add(strf(moment, "%A, %B %-d") if moment else "", "bold"))
+    out.append(Line().add(text, tone))
+    if game.get("venue"):
+        out.append(Line().add(game["venue"], "dim"))
+    if game.get("tv"):
+        out.append(Line().add("TV ", "muted").add(game["tv"], "bold"))
+    if tp.line_text:
+        out.append(Line().add("Line ", "muted").add(tp.line_text, "bold"))
+    met = [g for g in tp.numbers["done"] if str(g.get("opp_id") or g.get("opp")) ==
+           str(game.get("opp_id") or game.get("opp")) and g is not game]
+    if met:
+        line = Line().add("Met already  ", "muted")
+        for g in met[-2:]:
+            r = tp.result(g)
+            if r:
+                line.add(f"{r[0]} {r[1]}  ", r[2])
+        out.append(line)
+    joined = []
+    for index in range(max(len(out), len(logo))):
+        row = Line()
+        if index < len(logo):
+            row.extend(logo[index])
+            row.add(" " * (lw - len(logo[index].text) + 2), "normal")
+        else:
+            row.add(" " * (lw + 2), "normal")
+        if index < len(out):
+            row.extend(out[index])
+        joined.append(fit_line(row, width))
+    return joined
+
+
+def tp_guide_heading(tp, cv, x, y, w, number, title, right=""):
+    """A section's heading: its number in the team's colour, the title, a
+    note at the right, a rule under it."""
+    ink = tp.ink
+    end = cv.put(x, y, f"{number} ", bst(tp.color, None, True, True))
+    end = cv.put(end + 1, y, title.upper(), bst(ink["bright"], None, True))
+    if right and end + len(right) + 2 <= x + w:
+        cv.put(x + w - len(right), y, right, bst(ink["muted"]))
+    cv.put(x, y + 1, "─" * w, bst(ink["rule"]))
+    return y + 2
+
+
+def tp_guide_schedule(app, tp, cv, x, y, w, bottom):
+    """THE SCHEDULE: a game a row (the date, vs or at, the opponent's logo
+    and name, the result or the time), months as headings with the month's
+    record, the picked game on a bar; it scrolls with the pick."""
+    ink = tp.ink
+    rows = tp.schedule_rows()
+    view_h = max(1, bottom - y)
+    at = next((i for i, r in enumerate(rows) if r["kind"] == "game" and
+               r["index"] == tp.cursor), 0)
+    offset = tp_scroll(app, "Schedule", len(rows), at, view_h)
+    logos = [None] * view_h
+    selected = -1
+    band = 0
+    res_w = 13 if w >= 40 else 11
+    for slot in range(view_h):
+        index = offset + slot
+        if index >= len(rows):
+            break
+        row = rows[index]
+        yy = y + slot
+        if row["kind"] == "head":
+            cv.put(x + 1, yy, row["text"].upper()[:w - 10], bst(ink["muted"], None, True))
+            if row.get("record"):
+                cv.put(x + w - len(row["record"]) - 1, yy, row["record"], bst(ink["muted"]))
+            band = 0
+            continue
+        if row["kind"] == "bye":
+            cv.put(x + 1, yy, f"Wk {row['week']}   bye week", bst(ink["dim"]))
+            continue
+        game = row["game"]
+        chosen = row["index"] == tp.cursor
+        band += 1
+        paper = ink["sel"] if chosen else (ink["band"] if band % 2 == 0 else None)
+        if paper:
+            cv.fill(x, yy, w, 1, paper)
+        if chosen:
+            selected = slot
+            cv.put(x, yy, "▌", bst(tp.color, None, True, True))
+        cv.put(x + 1, yy, tp.day(game, "%b %-d")[:6], bst(ink["dim"]))
+        cv.put(x + 8, yy, tp.where(game), bst(ink["muted"]))
+        logos[slot] = tp.opp_logo_ref(game)
+        name_room = w - 14 - res_w - 1
+        cv.put(x + 14, yy, tp.opp_name(game, name_room), bst(
+            ink["bright"] if chosen else ink["text"], None, chosen))
+        result = tp.result(game)
+        rx = x + w - res_w
+        if result:
+            mark, score, tone, extra, _ = result
+            cv.spans(rx, yy, [("■ ", bst(tp.tone_ink(tone))),
+                              (f"{mark} {score}{extra}"[:res_w - 2],
+                               bst(ink["bright"], None, True))])
+        else:
+            text, tone = tp.status(game, res_w - 2)
+            cv.put(rx + 2, yy, text[:res_w - 2], bst(tp.tone_ink(tone)))
+        tp.hots.append((yy, x, x + w, lambda i=row["index"]: app.click_schedule(i),
+                        lambda i=row["index"]: app.click_schedule(i, True)))
+    tp_note_logos(tp, y, x + 11, logos, selected=selected)
+
+
+def tp_guide_sections(tp, w):
+    """The guide's sections after the schedule: {key: (title, note, make)},
+    make(rows) giving the section's (lines, table rows) in at most `rows`
+    lines, or no lines where it does not fit whole (the standings and the
+    next game shorten first)."""
+    out = {}
+    if tp.row:
+        def standings(rows):
+            limit = min(10, rows - 1)
+            if limit < 3:
+                return [], None
+            columns, table = tp.table(limit=limit)
+            return tp_compact_table(tp, columns, table, w), table
+        out["standings"] = (tp.group or "The standings", "", standings)
+
+    def fixed(lines):
+        return lambda rows: (lines if len(lines) <= rows else [], None)
+
+    splits = splits_panel(tp.numbers, tp.row, tp.league, w)[1:]
+    if splits:
+        out["splits"] = ("Splits", "", fixed(splits))
+    numbers = numbers_panel(tp.numbers, tp.league, w)[1:]
+    if numbers:
+        out["numbers"] = ("By the numbers", "", fixed(numbers))
+    game = tp.numbers["next"]
+    if game:
+        def coming(rows):
+            lines = tp_this_game(tp, game, w - 1)
+            return (lines[:rows] if rows >= 5 else []), None
+        out["next"] = ("Live now" if game.get("state") == "in" else "Next up", "", coming)
+    else:
+        out["next"] = ("Season over", "", fixed(
+            next_up_panel(tp.numbers, tp.index, tp.league, w)[1:]))
+    if tp.numbers["done"]:
+        out["season"] = ("The season", f"margin in {tp.noun}",
+                         lambda rows: (tp_season_chart(tp, w, 2) if rows >= 6 else [], None))
+    grades, count = tp.grades()
+    if grades:
+        unit_w = clamp(w - 1 - 9 - 6 - 2 - 6 - 4, 0, 16)
+        lines = []
+        for g in grades:
+            line = Line().add(" ", "normal").add(f"{g['label']:<9}", "muted").add(
+                f"{g['shown']:>6}", "bold")
+            if unit_w >= 6:
+                line.add(f"  {g['unit'][:unit_w]:<{unit_w}}", "dim")
+            line.add(f"#{g['rank']:<5}", "normal")
+            line.add(f" {g['grade']} ", ("#111111", tp.tone_ink(g["tone"]), True, False))
+            lines.append(line)
+        out["grades"] = ("Report card", f"rank of {count}", fixed(lines))
+    road = tp_road(tp, w)
+    if road:
+        out["road"] = ("The road ahead", "", fixed(road))
+    odds = tp.odds()
+    if odds:
+        out["odds"] = ("Title odds", odds["name"], fixed([Line().add(" ", "normal").add(
+            odds["text"], "bold").add(f"  {ordinal(odds['place'])} of {odds['of']}", "dim")]))
+    return out
+
+
+def tp_guide_section(tp, cv, x, y, w, bottom, number, key, section):
+    """Draw one section at x, y if it fits above `bottom` (its heading, rule
+    and lines): the row after it, or None."""
+    title, note, make = section
+    lines, table = make(bottom - y - 2)
+    if not lines or y + 2 + len(lines) > bottom:
+        return None
+    ink = tp.ink
+    y = tp_guide_heading(tp, cv, x, y, w, number, title, note)
+    if key == "standings" and table:
+        for index in range(1, len(lines)):
+            if table[index - 1]["mine"]:
+                cv.fill(x, y + index, w, 1, tp_mix(tp.color, ink["bg"], 0.80))
+            elif index % 2 == 0:
+                cv.fill(x, y + index, w, 1, ink["band"])
+    indent = 1 if key == "next" else 0
+    tp_blit(cv, x + indent, y, lines, w - indent)
+    return y + len(lines) + 1
+
+
+def tp_guide(app, tp, W, H):
+    """A media guide's page: a masthead (the nickname in block letters in
+    the team's colour over a double rule; one line on a small screen), the
+    season in plain sentences, then numbered sections in newspaper columns
+    (three from TP_GUIDE_WIDE columns, two below) with thin rules: 1 the
+    schedule down the first, then the standings, the splits, by the
+    numbers, the next game, the season, the report card, the road ahead and
+    the title odds, each where it fits whole."""
+    cv, ink = tp.cv, tp.ink
+    tp_breadcrumb(tp, cv, W)
+    team = tp.team
+    full = tp.name()
+    place = (team.get("location") or "").strip()
+    nick = full[len(place):].strip() if place and full.startswith(place) else \
+        (team.get("short") or full)
+    if not place or not nick:
+        place, nick = "", full
+    sport = TP_LEAGUE_WORDS.get(tp.league) or LEAGUES.get(tp.league, {}).get("name") or ""
+    facts = [sport.upper(), (tp.season + " SEASON") if tp.season else "",
+             (tp.standing or "").upper()]
+    facts = [f for f in facts if f]
+    big = H >= 30 and W >= 110
+    if big:
+        logo = tp_logo(tp, tp.team, 10, 5)
+        lw = tp_width(logo)
+        if place:
+            cv.put(1, 1, "   ".join(" ".join(word) for word in place.upper().split()),
+                   bst(ink["text"], None, True), W - lw - 4)
+        right_w = max((len(f) for f in facts), default=0)
+        letters = tp_letters(nick)
+        if max(len(r) for r in letters) > W - lw - right_w - 8:
+            letters = tp_letters(team.get("abbr") or nick[:8])
+        for index, row in enumerate(letters):
+            cv.put(1, 2 + index, row, bst(tp.color, None, True, True))
+        tp_blit(cv, W - lw - 1, 1, logo)
+        for index, text in enumerate(facts):
+            cv.put(W - lw - 4 - len(text), 2 + index, text,
+                   bst(ink["bright"] if not index else ink["dim"], None, not index))
+        rule_y = 6
+        summary_rows = 3
+    else:
+        logo = tp_logo(tp, tp.team, 4, 2)
+        lw = tp_width(logo)
+        tp_blit(cv, 1, 1, logo)
+        x = 1 + lw + 2
+        cv.put(x, 1, full.upper(), bst(tp.color, None, True, True), W - 1)
+        text = " · ".join(facts)
+        while facts and len(text) > W - x - 1:
+            facts = facts[:-1]
+            text = " · ".join(facts)
+        cv.put(x, 2, text, bst(ink["dim"]), W - 1)
+        rule_y = 3
+        summary_rows = 2
+    cv.put(0, rule_y, "═" * W, bst(tp.color, None, False, True))
+    wrapped = tp_summary_fit(tp, W - 4, summary_rows)
+    for index, line in enumerate(wrapped):
+        tp_blit(cv, 2, rule_y + 1 + index, [line], W - 4)
+    sy = rule_y + 1 + max(1, len(wrapped)) + 1
+    cv.put(0, sy - 1, "─" * W, bst(ink["rule"]))
+    three = W >= TP_GUIDE_WIDE
+    if three:
+        col = (W - 4) // 3
+        xs = [0, col + 2, 2 * (col + 2)]
+        ws = [col, col, W - 2 * (col + 2)]
+    else:
+        col = (W - 2) * 9 // 20
+        xs = [0, col + 2]
+        ws = [col, W - col - 2]
+    for x in xs[1:]:
+        cv.vline(x - 1, sy, H - sy, "│", bst(ink["rule"]))
+    # 1 the schedule
+    n = tp.numbers
+    note = f"{len(n['done'])} played · {len(n['remaining'])} to come"
+    y = tp_guide_heading(tp, cv, xs[0], sy, ws[0], 1, "The schedule",
+                         note if len(note) + 16 <= ws[0] else "")
+    tp_guide_schedule(app, tp, cv, xs[0], y, ws[0], H)
+    # the rest numbered in reading order, each where it fits whole (two
+    # columns: the next game first)
+    number = 2
+    if three:
+        stacks = [["standings", "splits", "numbers"],
+                  ["next", "season", "grades", "road", "odds"]]
+    else:
+        stacks = [["next", "standings", "splits", "numbers", "season", "grades", "road",
+                   "odds"]]
+    for column, keys in enumerate(stacks, 1):
+        x, w = xs[column], ws[column]
+        sections = tp_guide_sections(tp, w)
+        y = sy
+        for key in keys:
+            if key not in sections:
+                continue
+            after = tp_guide_section(tp, cv, x, y, w, H, number, key, sections[key])
+            if after is not None:
+                y = after
+                number += 1
+
+
+# -- Focus --------------------------------------------------------------------------
+
+def tp_focus_tabs(width, view):
+    """[(x0, x1, number, text)] of Focus's view tabs on their row."""
+    out, x = [], 1
+    for number, name in enumerate(TP_FOCUS_VIEWS, 1):
+        text = f" {number}  {name} "
+        out.append((x, x + len(text), number, text))
+        x += len(text) + 1
+    return out
+
+
+def tp_focus(app, tp, W, H, view):
+    """One thing at a time, big: a slim strip with the team, its record in
+    bulbs and its numbers, and five views (1 to 5, ← → or tab): 1 the
+    schedule a game a row with each margin as a bar, 2 the season's chart
+    and numbers, 3 the whole division (head to head, title odds), 4 the
+    players, 5 what is ahead."""
+    cv, ink = tp.cv, tp.ink
+    tp_breadcrumb(tp, cv, W)
+    y = 1
+    record = tp.numbers["record"] if tp.numbers["done"] else "0-0"
+    digits = tp_bulbs(tp, record, "small")
+    dw = tp_width(digits)
+    limit = W - dw - 3
+    logo = tp_logo(tp, tp.team, 8, 4)
+    x = 1
+    tp_blit(cv, x, y, logo)
+    x += tp_width(logo) + 2
+    cv.put(x, y, tp.name().upper(), bst(tp.color, None, True, True), limit)
+    bits = [(record, bst(ink["bright"], None, True))]
+    if tp.standing:
+        bits += [("  ·  ", bst(ink["rule"])), (tp.standing, bst(ink["text"]))]
+    if tp.season:
+        bits += [("  ·  ", bst(ink["rule"])), (tp.season, bst(ink["dim"]))]
+    cv.spans(x, y + 1, bits, limit)
+    fx = x
+    for label, value, tone in tp.kpis(W >= 110):
+        fact = [(label.title() + " ", bst(ink["muted"])),
+                (value, bst(tp.tone_ink(tone) if tone else ink["bright"], None, True))]
+        size = len(label) + 1 + len(value)
+        if fx + size > limit:
+            break
+        fx = cv.spans(fx, y + 2, fact) + 3
+    tp_blit(cv, W - dw - 2, y, digits)
+    current = clamp(int(view or 1), 1, len(TP_FOCUS_VIEWS))
+    ty = y + 4
+    tx = 1
+    for x0, x1, number, text in tp_focus_tabs(W, current):
+        if number == current:
+            cv.put(x0, ty, text, bst(tp.ink_on, tp.color, True))
+            cv.put(x0, ty + 1, "▀" * len(text), bst(tp.color))
+        else:
+            cv.put(x0, ty, text, bst(ink["dim"], ink["plate"]))
+        tp.hots.append((ty, x0, x1, lambda n=number: app.set_team_view(n) or True, None))
+        tx = x1 + 1
+    hint = "← → or tab: views"
+    if tx + len(hint) + 2 <= W:
+        cv.put(W - len(hint) - 1, ty, hint, bst(ink["muted"]))
+    cv.hline(tx, ty + 1, W - tx, "─", bst(ink["rule"]))
+    body = ty + 2
+    BH = H - body
+    draw = (tp_focus_schedule, tp_focus_season, tp_focus_table, tp_focus_players,
+            tp_focus_outlook)[current - 1]
+    draw(app, tp, cv, 0, body, W, BH)
+
+
+def tp_margin_bar(tp, margin, top, half):
+    """A game's margin as a bar either side of a middle line, `half` cells a
+    side."""
+    ink = tp.ink
+    if margin is None:
+        return [(" " * half, None), ("┊", bst(ink["rule"])), (" " * half, None)]
+    size = abs(margin) / max(1, top) * half
+    full = int(size)
+    part = size - full
+    if margin > 0:
+        eighths = " ▏▎▍▌▋▊▉"
+        tail = eighths[int(part * 8)] if full < half else ""
+        bar = ("█" * full + tail.strip())[:half]
+        return [(" " * half, None), ("│", bst(ink["rule"])),
+                (bar, bst(ink["good"])), (" " * (half - len(bar)), None)]
+    if margin < 0:
+        bar = ("▐" if part >= 0.5 and full < half else "") + "█" * full
+        bar = bar[-half:]
+        return [(" " * (half - len(bar)), None), (bar, bst(ink["bad"])),
+                ("│", bst(ink["rule"])), (" " * half, None)]
+    return [(" " * half, None), ("◆", bst(ink["star"])), (" " * half, None)]
+
+
+def tp_focus_widths(w, football, rec=7, their=9):
+    """Focus's schedule columns for `w` cells: {week, date, opp, their, res,
+    half, rec, rest} (0: left out); `rec` and `their` the widths the records
+    need (a hockey record's 22-10-5 more than football's 4-10). It gives way
+    in turn: the margin bars narrower, the opponent's record, a shorter
+    name, the record, the bars."""
+    spec = {"week": 7 if football else 0, "date": 11, "opp": 30, "their": their, "res": 15,
+            "half": 14, "rec": rec, "want": 12}
+
+    def used(s):
+        cols = [s["week"], s["date"], s["opp"], s["their"], s["res"],
+                2 * s["half"] + 1 if s["half"] else 0, s["rec"]]
+        return 1 + sum(c + 1 for c in cols if c)
+
+    for name, value in (("half", 10), ("their", 0), ("opp", 24), ("half", 7), ("want", 0),
+                        ("rec", 0), ("opp", 20), ("half", 0)):
+        if used(spec) + spec["want"] <= w:
+            break
+        spec[name] = value
+    rest = max(0, w - used(spec) - 1)
+    spec["rest"] = rest if rest >= 8 else 0
+    del spec["want"]
+    return spec
+
+
+def tp_focus_schedule(app, tp, cv, x0, y0, w, h):
+    """The whole schedule, a game a line, as wide as the screen: DATE |
+    OPPONENT | OPP REC | RESULT | MARGIN (a bar either side of the middle) |
+    RECORD | TV · VENUE, the columns giving way on a narrow screen."""
+    ink = tp.ink
+    football = tp.sport == "football"
+    rows = tp.schedule_rows()
+    played = [g for g in tp.numbers["done"] if g.get("us") is not None]
+    top = max((abs(g["us"] - g["them"]) for g in played), default=1) or 1
+    games = [r["game"] for r in rows if r["kind"] == "game"]
+    s = tp_focus_widths(
+        w, football,
+        clamp(max((len(g.get("record") or "") for g in games), default=0) + 1, 7, 10),
+        clamp(max((len(tp.opp_record(g, True)) for g in games), default=0) + 1, 8, 10))
+    half = s["half"]
+    cols = ([("WEEK", s["week"])] if football else []) + [
+        ("DATE", s["date"]), ("OPPONENT", s["opp"]), ("OPP REC", s["their"]),
+        ("RESULT", s["res"]), (f"MARGIN  ±{top}" if half >= 7 else "±",
+                               2 * half + 1 if half else 0),
+        ("RECORD", s["rec"]), ("TV · VENUE", s["rest"])]
+    x = x0 + 1
+    for label, cw in cols:
+        if not cw:
+            continue
+        cv.put(x, y0, f" {label}"[:cw], bst(ink["title"], None, True))
+        x += cw + 1
+    cv.hline(x0 + 1, y0 + 1, w - 2, "─", bst(ink["rule"]))
+    view = max(1, h - 2)
+    at = next((i for i, r in enumerate(rows) if r["kind"] == "game" and
+               r["index"] == tp.cursor), 0)
+    offset = tp_scroll(app, "Schedule", len(rows), at, view)
+    logos = [None] * view
+    selected = -1
+    logo_x = x0 + 1 + (s["week"] + 1 if football else 0) + s["date"] + 1 + 4
+    for slot in range(view):
+        index = offset + slot
+        if index >= len(rows):
+            break
+        row = rows[index]
+        y = y0 + 2 + slot
+        if row["kind"] == "head":
+            label = f" {row['text'].upper()}"
+            cv.put(x0 + 1, y, label, bst(ink["accent"], None, True))
+            record = row.get("record") or ""
+            if record:
+                cv.put(x0 + 2 + len(label), y, f"  {record}", bst(ink["dim"]))
+            cv.hline(x0 + len(label) + len(record) + 5, y,
+                     w - len(label) - len(record) - 6, "┄", bst(ink["rule"]))
+            continue
+        if row["kind"] == "bye":
+            cv.put(x0 + 1, y, f" Wk {row['week']}", bst(ink["dim"]))
+            cv.put(x0 + 1 + s["week"] + 1 + s["date"] + 1, y, " bye week",
+                   bst(ink["muted"]))
+            continue
+        game = row["game"]
+        chosen = row["index"] == tp.cursor
+        paper = ink["sel"] if chosen else (ink["band"] if slot % 2 else None)
+        if paper:
+            cv.fill(x0 + 1, y, w - 2, 1, paper)
+        if chosen:
+            cv.put(x0, y, "▌", bst(tp.color, None, True, True))
+            selected = slot
+        x = x0 + 1
+        if football:
+            cv.put(x, y, f" {_week_label(game)}"[:s["week"]], bst(ink["dim"]))
+            x += s["week"] + 1
+        cv.put(x, y, f" {tp.day(game)}"[:s["date"]],
+               bst(ink["dim"] if game.get("state") == "post" else ink["text"]))
+        x += s["date"] + 1
+        cv.put(x, y, f" {tp.where(game)}", bst(ink["muted"]))
+        logos[slot] = tp.opp_logo_ref(game)
+        cv.put(x + 7, y, tp.opp_name(game, s["opp"] - 8), bst(
+            ink["bright"] if chosen else ink["text"], None, chosen))
+        x += s["opp"] + 1
+        if s["their"]:
+            cv.put(x, y, f" {tp.opp_record(game, True)}"[:s["their"]], bst(ink["dim"]))
+            x += s["their"] + 1
+        # a game under way has no margin yet: its clock may run on into the
+        # margin's columns ("LIVE 3-0 End of 2nd")
+        spare = (2 * half + 2) if half and not tp.result(game) else 0
+        result, res = tp_game_cells(tp, game, s["res"] - 1 + spare)
+        cv.spans(x + 1, y, res, x + s["res"] + spare)
+        x += s["res"] + 1
+        if half:
+            margin = (game["us"] - game["them"]) if result and game.get("us") is not None \
+                else None
+            if result or game.get("state") != "in":
+                cv.spans(x, y, tp_margin_bar(tp, margin, top, half))
+            x += 2 * half + 2
+        if s["rec"]:
+            cv.put(x, y, f" {game.get('record') or ''}"[:s["rec"]], bst(ink["dim"]))
+            x += s["rec"] + 1
+        if s["rest"]:
+            tail = [] if result else [tp_tv(game.get("tv"), 12)]
+            if game.get("venue"):
+                tail.append(game["venue"])
+            text = " · ".join(t for t in tail if t)
+            cv.put(x, y, f" {text}"[:max(0, x0 + w - x - 1)], bst(ink["dim"]))
+        tp.hots.append((y, x0, x0 + w, lambda i=row["index"]: app.click_schedule(i),
+                        lambda i=row["index"]: app.click_schedule(i, True)))
+    tp_note_logos(tp, y0 + 2, logo_x, logos, selected=selected)
+
+
+def tp_focus_cards(tp, cv, stacks, x0, y, widths, gap, bottom):
+    """Cards in columns from row y: each stack's cards one under another,
+    each where it fits whole."""
+    x = x0
+    for stack, cw in zip(stacks, widths):
+        cy = y
+        for card in stack:
+            if not card:
+                continue
+            title, right, lines, _ = card
+            need = len(lines) + 2
+            if cy + need > bottom:
+                continue
+            tp_card(tp, cv, x, cy, cw, need, title, right)
+            tp_blit(cv, x + 1, cy + 1, lines, cw - 2)
+            cy += need
+        x += cw + gap
+
+
+def tp_focus_season(app, tp, cv, x0, y0, w, h):
+    """The season's chart across the screen, as tall as the room under it
+    allows; under it the season's numbers on cards: three columns on a wide
+    screen (the splits and the report card, by the numbers and the title
+    odds, the road ahead and the next game), two on a narrower one."""
+    if w >= 120:
+        col = (w - 2) // 3
+        widths = [col, col, w - 2 * (col + 1)]
+        cards = [[tp_card_splits(tp, widths[0]), tp_card_grades(tp, widths[0])],
+                 [tp_card_numbers(tp, widths[1]), tp_card_odds(tp, widths[1])],
+                 [tp_card_road(tp, widths[2]), tp_card_next(tp, widths[2])]]
+    else:
+        col = (w - 1) // 2
+        widths = [col, w - col - 1]
+        cards = [[tp_card_splits(tp, widths[0]), tp_card_numbers(tp, widths[0]),
+                  tp_card_grades(tp, widths[0])],
+                 [tp_card_next(tp, widths[1]), tp_card_road(tp, widths[1]),
+                  tp_card_odds(tp, widths[1])]]
+    tallest = max(sum(len(c[2]) + 2 for c in stack[:2] if c) for stack in cards)
+    rows = clamp((h - tallest - 4) // 2, 2, 8)
+    chart = tp_season_chart(tp, w - 4, rows)
+    if len(chart) + 2 > h:
+        chart = chart[:max(0, h - 2)]
+    tp_card(tp, cv, x0, y0, w, len(chart) + 2, "THE SEASON SO FAR",
+            f"one bar a game · margin in {tp.noun}")
+    tp_blit(cv, x0 + 2, y0 + 1, chart, w - 4)
+    tp_focus_cards(tp, cv, cards, x0, y0 + len(chart) + 2, widths, 1, y0 + h)
+
+
+def tp_focus_rows(tp, cv, x0, y0, w, h, title, right, columns, rows, line=None):
+    """A standings card: every column that fits, the team's row in its
+    colour, the places in the playoffs (line) in green. Returns the rows it
+    took."""
+    ink = tp.ink
+    widths = [max([len(label)] + [len(r["cells"][i]) for r in rows])
+              for i, label in enumerate(columns)]
+    while columns and sum(w_ + 3 for w_ in widths) + 34 > w:
+        columns, widths = columns[:-1], widths[:-1]
+    name_w = max(6, min(32, w - 10 - sum(w_ + 3 for w_ in widths)))
+    shown = rows[:max(0, h - 4)]
+    need = min(h, len(shown) + 4)
+    tp_card(tp, cv, x0, y0, w, need, title, right)
+    y = y0 + 1
+    head = [(" " * (name_w + 9), None)]
+    for label, cw in zip(columns, widths):
+        head.append((f"   {label:>{cw}}", bst(ink["title"], None, True)))
+    cv.spans(x0 + 1, y, head, x0 + w - 1)
+    cv.hline(x0 + 1, y + 1, w - 2, "─", bst(ink["rule"]))
+    logos = []
+    for index, row in enumerate(shown):
+        yy = y + 2 + index
+        mine = row["mine"]
+        paper = tp_mix(tp.color, ink["bg"], 0.78) if mine else \
+            (ink["band"] if index % 2 else None)
+        if paper:
+            cv.fill(x0 + 1, yy, w - 2, 1, paper)
+        cv.put(x0 + 1, yy, "▌" if mine else " ", bst(tp.color, None, True, True))
+        place_ink = ink["bright"] if mine else (tp.tone_ink("good") if line and
+                                                row["place"] <= line else ink["muted"])
+        cv.put(x0 + 2, yy, f"{row['place']:>3}", bst(place_ink, None, mine))
+        logos.append(row["team"])
+        name = ("★ " if row["fav"] else "") + row["name"]
+        cv.put(x0 + 9, yy, name[:name_w], bst(ink["bright"] if mine else ink["text"], None,
+                                             mine))
+        x = x0 + 9 + name_w
+        for i, cw in enumerate(widths):
+            cv.put(x, yy, f"   {row['cells'][i]:>{cw}}",
+                   bst(ink["bright"] if mine else ink["dim"], None, mine), x0 + w - 1)
+            x += cw + 3
+    tp_note_logos(tp, y + 2, x0 + 6, logos)
+    return need
+
+
+def tp_focus_table(app, tp, cv, x0, y0, w, h):
+    """The whole division (conference) with every column of the Standings
+    table that fits; under it the head to head and the title odds - and,
+    when the division is small, the whole conference by playoff seed."""
+    ink = tp.ink
+    columns, rows = tp.full_table()
+    if not rows:
+        cv.put(x0 + 2, y0 + 1, "The standings are on their way.", bst(ink["dim"]))
+        return
+    title = (tp.group or "STANDINGS").upper()
+    used = tp_focus_rows(tp, cv, x0, y0, w, h, title, "the standings", columns, rows)
+    rest = h - used
+    if rest < 6:
+        return
+    board = tp.board
+    side = min(52, (w - 1) * 2 // 5) if board and w >= 100 else 0
+    left_w = w - side - (1 if side else 0)
+    conf = tp.conference_table() if len(rows) <= 8 else None
+    h2h_h = rest
+    if conf:
+        h2h_h = max(4, len(tp_h2h_lines(tp, rows)) + 2)
+        if rest - h2h_h < 10:
+            conf, h2h_h = None, rest
+    tp_focus_h2h(app, tp, cv, x0, y0 + used, left_w, h2h_h, rows)
+    if conf:
+        name, ccols, crows, line = conf
+        note = f"by playoff seed · top {line} go through" if line else "by playoff seed"
+        tp_focus_rows(tp, cv, x0, y0 + used + h2h_h, left_w, rest - h2h_h,
+                      f"THE {name.upper()}", note, ccols, crows, line)
+    if side:
+        tp_focus_field(app, tp, cv, x0 + w - side, y0 + used, side, rest)
+
+
+def tp_h2h_lines(tp, rows):
+    """[(row, games)]: the group's teams on the schedule."""
+    meetings = {}
+    for game in tp.games:
+        meetings.setdefault(str(game.get("opp_id") or ""), []).append(game)
+    lines = []
+    for row in rows:
+        if row["mine"]:
+            continue
+        games = meetings.get(str(row["team"].get("id") or ""))
+        if games:
+            lines.append((row, games))
+    return lines
+
+
+def tp_focus_h2h(app, tp, cv, x0, y0, w, h, rows):
+    """HEAD TO HEAD: each team of the group on the schedule, the meetings
+    played (the result on a chip) and still to come (the date and where)."""
+    ink = tp.ink
+    lines = tp_h2h_lines(tp, rows)
+    tp_card(tp, cv, x0, y0, w, h, "HEAD TO HEAD", "the group's teams this season")
+    if not lines:
+        cv.put(x0 + 2, y0 + 1, "No games with the group's teams on the schedule.",
+               bst(ink["dim"]), x0 + w - 1)
+        return
+    logos = []
+    short = any(len(row["name"]) > 20 for row, _ in lines)
+    for index, (row, games) in enumerate(lines[:h - 2]):
+        y = y0 + 1 + index
+        if index % 2:
+            cv.fill(x0 + 1, y, w - 2, 1, ink["band"])
+        logos.append(row["team"])
+        name = (row["team"].get("short") or row["name"]) if short else row["name"]
+        cv.put(x0 + 6, y, name[:20], bst(ink["text"]))
+        kinds = [_result_kind(g, tp.league) for g in games if tp.result(g)]
+        record = record_of(kinds, tp.league) if kinds else "-"
+        cv.put(x0 + 28, y, f"{record:>5}", bst(ink["bright"], None, True))
+        x = x0 + 36
+        for game in games:
+            result = tp.result(game)
+            if result:
+                mark, score, tone, extra, _ = result
+                chip = tp.tone_ink(tone)
+                piece = [(f" {mark} ", bst("#0B0D11", chip, True)),
+                         (f" {score}{extra} ", bst(ink["bright"], ink["plate"])),
+                         (f" {tp.where(game)} ", bst(ink["muted"], ink["plate"]))]
+            else:
+                text = f" {tp.day(game, '%b %-d')} {tp.where(game)} "
+                piece = [(" □ ", bst(ink["rule"], ink["plate"])),
+                         (text, bst(ink["star"], ink["plate"]))]
+            size = sum(len(t) for t, _ in piece)
+            if x + size > x0 + w - 1:
+                break
+            cv.spans(x, y, piece)
+            x += size + 2
+    tp_note_logos(tp, y0 + 1, x0 + 3, logos)
+
+
+def tp_focus_field(app, tp, cv, x0, y0, w, h):
+    """The title odds of the field's best, the team among them on a bar."""
+    ink = tp.ink
+    board = tp.board
+    name = CHAMPIONSHIP_NAME.get(tp.league, "title")
+    tp_card(tp, cv, x0, y0, w, h, "TITLE ODDS", name)
+    if not board:
+        return
+    room = h - 2
+    mine = str(tp.team.get("id"))
+    place = next((i for i, r in enumerate(board) if str(r["team"]["id"]) == mine), None)
+    shown = list(range(min(len(board), room)))
+    if place is not None and place not in shown and room >= 3:
+        shown = shown[:room - 2] + [-1, place]
+    top = board[0]["chance"] or 1.0
+    bar_w = max(4, w - 30)
+    for index, at in enumerate(shown):
+        y = y0 + 1 + index
+        if at == -1:
+            cv.put(x0 + 3, y, "⋮", bst(ink["muted"]))
+            continue
+        row = board[at]
+        me = str(row["team"]["id"]) == mine
+        if me:
+            cv.fill(x0 + 1, y, w - 2, 1, tp_mix(tp.color, ink["bg"], 0.78))
+        label = row["team"].get("short") or row["team"].get("name") or "?"
+        cv.put(x0 + 2, y, f"{at + 1:>3}", bst(ink["bright"] if me else ink["muted"], None, me))
+        cv.put(x0 + 6, y, label[:14], bst(ink["bright"] if me else ink["text"], None, me))
+        chance = row["chance"] * 100
+        text = f"{chance:.1f}%" if chance >= 0.95 else f"{chance:.2f}%"
+        filled = max(1, int(round(row["chance"] / top * bar_w)))
+        cv.put(x0 + 21, y, "▆" * filled, bst(tp.color if me else ink["accent"]))
+        cv.put(x0 + 22 + bar_w, y, f"{text:>6}", bst(ink["bright"] if me else ink["dim"],
+                                                    None, me), x0 + w - 1)
+
+
+def tp_focus_players(app, tp, cv, x0, y0, w, h):
+    """The team's leaders on player cards (a big photo, the name, the number
+    in bulbs, what it is), then the stat sheet (the rotation; skaters and
+    goalies; the batters and pitchers; the passing, rushing, receiving and
+    defence leaders) beside the team's own numbers with their ranks."""
+    ink = tp.ink
+    leaders = tp.leaders()
+    if not leaders:
+        words = "on their way" if tp.league in TP_LEADER_LEAGUES or \
+            pro_soccer(tp.league) else "not published for this league"
+        cv.put(x0 + 2, y0 + 1, f"The team's leaders are {words}." +
+               ("  M opens the roster." if team_rosters(tp.league) else ""),
+               bst(ink["dim"]), x0 + w - 1)
+        return
+    count = min(4, len(leaders), max(1, (w + 1) // 34))
+    card_w = (w - (count - 1)) // count
+    card_h = min(h, 11)
+    for index, player in enumerate(leaders[:count]):
+        cx = x0 + index * (card_w + 1)
+        tp_card(tp, cv, cx, y0, card_w, card_h,
+                [(f" {player['tag']} ", bst(tp.ink_on, tp.color, True))],
+                player["words"])
+        ref = {"id": player.get("id"), "headshot": player.get("headshot"),
+               "name": player.get("name"), "jersey": player.get("jersey"),
+               "team": dict(tp.team)}
+        value = str(player["shown"]).replace(",", "")
+        bulbs = re.fullmatch(r"[+-]?[\d.]+", value) is not None
+        # the photo 16 columns, fewer (12 at the least) where the number in
+        # bulbs needs them: a quarterback's 4,128 yards
+        photo_w = 16
+        if bulbs:
+            need = bulb_layout(value, "small")[1]
+            photo_w = clamp(16 - max(0, need - (card_w - 21)), 12, 16)
+        try:
+            photo = app.player_photo(tp.league, ref, None, photo_w, 8) \
+                if card_h >= 10 else []
+        except Exception:  # noqa: BLE001 - a photo is a nicety
+            photo = []
+        if not photo and card_h >= 10:
+            photo = [Line().add(" " * photo_w, "normal") for _ in range(8)]
+        pw = tp_width(photo)
+        tp_blit(cv, cx + 2, y0 + 1, photo, None, card_h - 2)
+        tx = cx + 2 + (pw + 2 if pw else 0)
+        digits = tp_bulbs(tp, value, "small") if bulbs else []
+        room = card_w - (tx - cx) - 1
+        name = player.get("name") or ""
+        first, _, last = name.partition(" ")
+        if not last:
+            first, last = "", first
+        if len(last) > room:
+            first, last = "", player.get("short") or last
+        cv.put(tx, y0 + 1, first[:room], bst(ink["text"]))
+        cv.put(tx, y0 + 2, last[:room], bst(ink["bright"], None, True))
+        cv.put(tx, y0 + 3, " · ".join(b for b in (player.get("pos"), f"#{player['jersey']}"
+                                                  if player.get("jersey") else "") if b)[:room],
+               bst(ink["dim"]))
+        if digits and tp_width(digits) <= room and card_h >= 9:
+            tp_blit(cv, tx, y0 + 5, digits)
+        else:
+            cv.put(tx, y0 + 5, value[:room], bst(ink["bright"], None, True))
+        also = []
+        for tag, shown in player.get("also") or []:
+            also += [(f"{tag} ", bst(ink["muted"])), (f"{shown}   ", bst(ink["bright"], None,
+                                                                       True))]
+        if also and card_h >= 11:
+            cv.spans(cx + 2, y0 + 9, [("also leads  ", bst(ink["dim"]))] + also,
+                     cx + card_w - 1)
+    sections = tp.sheet()
+    totals = tp.totals()
+    y = y0 + card_h
+    rest = h - card_h
+    if not sections or rest < 5:
+        if rest >= 2 and team_rosters(tp.league):
+            cv.put(x0 + 2, y + 1, "M opens the whole roster, each player with a card and "
+                   "a photo.", bst(ink["muted"]), x0 + w - 1)
+        return
+    side = 50 if totals and w >= 130 else 0
+    if side:
+        tp_team_totals(tp, cv, x0 + w - side, y, side, min(rest, len(totals) + 4), totals)
+    area = w - side - (1 if side else 0)
+    narrow = max(len(labels) for _, labels, _ in sections) <= 3
+    columns = 2 if len(sections) > 1 and area >= 90 and (len(sections) > 2 or narrow) else 1
+    col_w = (area - (columns - 1)) // columns
+    heights = [0] * columns
+    jerseys = any(p.get("jersey") for _, _, rows in sections for p, _ in rows)
+    for index, (title, labels, rows) in enumerate(sections):
+        column = index % columns
+        cx = x0 + column * (col_w + 1)
+        cy = y + heights[column]
+        need = len(rows) + 4
+        if cy + need > y0 + h:
+            rows = rows[:max(0, y0 + h - cy - 4)]
+            need = len(rows) + 4
+            if len(rows) < 2:
+                continue
+        cw = col_w if column < columns - 1 else area - column * (col_w + 1)
+        tp_card(tp, cv, cx, cy, cw, need, title, "M the whole roster"
+                if index == 0 and team_rosters(tp.league) else None)
+        lead = 6 if jerseys else 1
+        longest = max((len(p.get("name") or "") for p, _ in rows), default=12)
+        name_w = min(24, max(10, longest))
+        cell_w = (cw - 2 - lead - name_w - 5) // len(labels)
+        if cell_w < 5:
+            name_w = max(10, cw - 2 - lead - 5 - 5 * len(labels))
+            cell_w = 5
+        cell_w = min(cell_w, 8)
+        shown_labels = labels[:max(1, (cw - 2 - lead - name_w - 5) // cell_w)]
+        head = [(" " * (lead + name_w + 5), None)] + [
+            (f"{label:>{cell_w}}", bst(ink["title"], None, True)) for label in shown_labels]
+        cv.spans(cx + 1, cy + 1, head, cx + cw - 1)
+        cv.hline(cx + 1, cy + 2, cw - 2, "─", bst(ink["rule"]))
+        # the best of each column in bold: rates and averages only among the
+        # regulars (a 1-for-1 is not the best shooter), never losses or penalties
+        volume = next((labels.index(label) for label in ("MIN", "SOG", "IP", "AB", "ATT",
+                                                         "GP", "YDS") if label in labels),
+                      None)
+        vols = [(_num(r[1][volume]) or 0) if volume is not None else 0 for r in rows]
+        floor = max(vols, default=0) * 0.4
+
+        def counts(r_i, label, vols=vols, floor=floor, volume=volume):
+            rate = label in TP_RATES or (tp.sport == "basketball" and label not in
+                                         ("GP", "MIN"))
+            return not rate or volume is None or vols[r_i] >= floor
+        best = []
+        for i in range(len(labels)):
+            if labels[i] in ("L", "PIM"):
+                best.append(None)
+                continue
+            values = [_num(r[1][i]) for r_i, r in enumerate(rows) if counts(r_i, labels[i])]
+            values = [v for v in values if v is not None]
+            low = labels[i] in ("GAA", "ERA", "WHIP") or (labels[i] == "INT" and
+                                                         title == "PASSING")
+            best.append((min(values) if low else max(values)) if values else None)
+        for r_i, (person, cells) in enumerate(rows):
+            yy = cy + 3 + r_i
+            if r_i % 2:
+                cv.fill(cx + 1, yy, cw - 2, 1, ink["band"])
+            if jerseys:
+                jersey = f"#{person['jersey']}" if person.get("jersey") else ""
+                cv.put(cx + 2, yy, f"{jersey:>4}", bst(ink["muted"]))
+            cv.put(cx + 1 + lead, yy, (person.get("name") or "?")[:name_w], bst(ink["text"]))
+            cv.put(cx + 1 + lead + name_w + 1, yy, (person.get("pos") or "")[:3],
+                   bst(ink["dim"]))
+            x = cx + 1 + lead + name_w + 5
+            for i, cell in enumerate(cells[:len(shown_labels)]):
+                top = (best[i] is not None and counts(r_i, labels[i]) and
+                       _num(cell) == best[i] and len(rows) > 1)
+                cv.put(x, yy, f"{cell:>{cell_w}}", bst(ink["bright"] if top else ink["dim"],
+                                                      None, top), cx + cw - 1)
+                x += cell_w
+        heights[column] += need
+
+
+def tp_team_totals(tp, cv, x0, y0, w, h, totals):
+    """TEAM STATS: the team's numbers, each with its league rank on a bar."""
+    ink = tp.ink
+    teams = max(len(tp.index), max((t["rank"] or 0 for t in totals), default=0), 2)
+    tp_card(tp, cv, x0, y0, w, h, "TEAM STATS", f"rank of {teams}")
+    bar_w = w - 2 - 1 - 21 - 7 - 6 - 2
+    for index, item in enumerate(totals[:h - 3]):
+        y = y0 + 2 + index
+        rank = item["rank"]
+        cv.put(x0 + 2, y, item["words"][:20], bst(ink["muted"]))
+        shown = item["shown"]
+        if item["words"].endswith("%") and re.fullmatch(r"\d+\.\d\d+", shown):
+            shown = f"{float(shown):.1f}"
+        cv.put(x0 + 23, y, f"{shown:>6}", bst(ink["bright"], None, True))
+        if rank:
+            share = 1 - (rank - 1) / max(1, teams - 1)
+            tone = "good" if share >= 0.66 else "bad" if share < 0.33 else "accent"
+            cv.put(x0 + 30, y, f"#{rank:<4}", bst(ink["dim"]))
+            cv.spans(x0 + 36, y, meter_spans(share, max(4, bar_w), tone))
+
+
+def tp_focus_outlook(app, tp, cv, x0, y0, w, h):
+    """What is ahead: the next game big, the road ahead and the title odds
+    on the left; the games still to come on the right, each with the
+    opponent's win % so far on a bar."""
+    ink = tp.ink
+    half = (w - 1) // 2
+    lines = tp_bc_next(tp, half - 4)
+    lines = lines[:max(0, h - 2)]
+    tp_card(tp, cv, x0, y0, half, len(lines) + 2,
+            "LIVE NOW" if (tp.numbers["next"] or {}).get("state") == "in" else
+            "NEXT UP" if tp.numbers["next"] else "SEASON OVER")
+    tp_blit(cv, x0 + 2, y0 + 1, lines, half - 4)
+    y = y0 + len(lines) + 3
+    card = tp_card_road(tp, half)
+    if card and y + len(card[2]) + 2 <= y0 + h:
+        title, right, body, _ = card
+        tp_card(tp, cv, x0, y, half, len(body) + 2, title, right)
+        tp_blit(cv, x0 + 1, y + 1, body, half - 2)
+        y += len(body) + 3
+    if tp.board and y0 + h - y >= 5:
+        tp_focus_field(app, tp, cv, x0, y, half, min(y0 + h - y, 16))
+    rest = tp.numbers["remaining"]
+    rx = x0 + half + 1
+    rw = w - half - 1
+    if not rest:
+        tp_card(tp, cv, rx, y0, rw, 3, "STILL TO COME")
+        cv.put(rx + 2, y0 + 1, "No games left.", bst(ink["dim"]))
+        return
+    tp_card(tp, cv, rx, y0, rw, min(h, len(rest) + 2), "STILL TO COME",
+            "opponent's win % so far")
+    wide = rw >= 60
+    name_w = 22 if wide else max(6, rw - 13 - 9)
+    bar_w = max(4, rw - 52) if wide else 0
+    for index, game in enumerate(rest[:max(0, h - 2)]):
+        yy = y0 + 1 + index
+        row = tp.index.get(str(game.get("opp_id") or ""))
+        pct = row["pct"] if row else None
+        cv.put(rx + 2, yy, tp.day(game)[:10], bst(ink["dim"]))
+        cv.put(rx + 13, yy, f"{tp.where(game)} {tp.opp_name(game, name_w - 3)}",
+               bst(ink["text"]), rx + rw - 1)
+        if pct is None:
+            continue
+        if wide:
+            filled = int(round(pct * bar_w))
+            tone = ink["bad"] if pct >= 0.6 else ink["star"] if pct >= 0.45 else ink["good"]
+            cv.put(rx + 41, yy, "■" * filled, bst(tone))
+            cv.put(rx + 41 + filled, yy, "·" * (bar_w - filled), bst(ink["rule"]))
+            cv.put(rx + 42 + bar_w, yy, _pct3(pct), bst(ink["bright"]), rx + rw - 1)
+        else:
+            cv.put(rx + rw - 7, yy, _pct3(pct), bst(ink["bright"]), rx + rw - 1)
+
+
+def nfl_seed_order(entries):
+    """8.24.0: an NFL division (or conference) by ESPN's playoff seed, which
+    applies the league's tiebreakers (ESPN's own order of a division is
+    sometimes not the standing); None until every team has a seed."""
+    seeds = [_int(stat_display(stat_lookup(e), ["playoffSeed"]), 0) for e in entries]
+    if not entries or not all(seeds):
+        return None
+    return [entries[i] for i in sorted(range(len(entries)), key=lambda i: seeds[i])]
 
 
 def scale_rgba(image, width, height):
@@ -79445,6 +81903,16 @@ SETTING_GROUPS = [
                  "scores, the team stats, the plays, win probability). Broadcast and "
                  "Square cards need a 120x34 window, Focus 100x28; a smaller one gets "
                  "Standard. Y in the Game Center picks one too."},
+        {"key": "team_focus", "label": "Focus team page", "kind": "bool",
+         "help": "A team's page in Standings (enter on a team). Off: the Media guide - a "
+                 "masthead with the team's name in block letters, the season in a few "
+                 "plain sentences, then numbered sections in columns: the schedule, the "
+                 "standings, splits, by the numbers, the next game, the season, the "
+                 "report card, the road ahead, the title odds. On: Focus - a slim strip "
+                 "with the team, then one view at a time, picked with 1 to 5, ← → or "
+                 "Tab: the schedule with each game's margin as a bar, the season, the "
+                 "standings, the players, the outlook. Y on a team's page switches. A "
+                 "window too small for the style shows the plain page."},
         {"key": "live_wire", "label": "Live wire", "kind": "bool",
          "help": "While the league on screen has games on, a crawl runs right to left with "
                  "what just happened (in the Clubhouse layout a marquee along the last "
@@ -79683,7 +82151,9 @@ DATA_SOURCES = [
      "golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers, "
      "and a tennis player's profile (8.3.0); a golfer's own page - who he is, his "
      "photo, his last events - and the NASCAR Cup standings' driver ids, for the "
-     "drivers' photos (8.4.0)",
+     "drivers' photos (8.4.0); from the team stats, a team's leaders with their "
+     "photos and the team's numbers with their league ranks, for the team page's "
+     "PLAYERS view in Focus (8.24.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft", "chky", "mls", "nwsl", "epl", "nascar", "pga", "tennis"}),
     ("sports.core.api.espn.com", "ESPN core API",
@@ -81106,6 +83576,13 @@ class App:
         self._strip_pngs = {}
         self.sched_view = "games"          # the team page on a narrow screen
         self._team_page_wide = True
+        # 8.24.0: the Standings team page's styles: Focus's view (1 to 5, kept
+        # from team to team), the style drawn last ("guide", "focus" or None
+        # for the plain page) and the last style that could not be drawn
+        self.team_view = 1
+        self._team_hello = None
+        self._team_drawn = None
+        self._team_failed = None
         self.pending_center = None         # (league, game id, day) to open once it loads
         self.last_book_save = time.time()
         self.alerted = set()
@@ -83937,8 +86414,14 @@ class App:
             # 8.18.1: another day, or the Betting tab's results for its games,
             # is a new screen too, so the results' summary bars get their
             # colours exact rather than the games' leftovers
+            # 8.24.0: so is a team's page in Standings, each team, style and
+            # Focus view (the two styles' colours are not the standings')
+            page = self.standings_team
+            team_page = (str(page[1].get("id")), self.team_style(), self.team_view) \
+                if page and page[0] == self.league and self.tab_name == "Standings" \
+                else None
             screen = (self.tab_name, self.league, bool(self.center), bool(self.popup),
-                      self.config.get("betting_style"), self.day, self.bet_view)
+                      self.config.get("betting_style"), team_page, self.day, self.bet_view)
             same, now = screen == self._palette_for, time.monotonic()
             if palette_again(same, self._palette_fits, self._palette_tries,
                              now - self._palette_at):
@@ -85384,8 +87867,8 @@ class App:
             caption.add(team.get("name") or team.get("abbr") or "?",
                         THEME.style(self.league, team, bold=True, fallback="accent"))
             caption.add("  team page", "accent").add(" · esc back to the standings ", "muted")
-            self.draw_team_schedule(top, height, width, team, caption,
-                                    back="esc goes back to the standings.")
+            self.draw_team_page(top, height, width, team, caption,
+                                back="esc goes back to the standings.")
             return
         if title == "Standings":
             standings = self.load_standings()
@@ -92719,6 +95202,7 @@ class App:
 
         self._sched_games = []
         self._sched_team = team
+        self._team_drawn = None
         if is_olympic(self.league):
             notice("Team schedules are not published for the Olympic tournaments. The "
                    "Scoreboard has every game.")
@@ -92821,6 +95305,144 @@ class App:
                 self.put(top + 1 + row, x, "│", self.palette("border"))
             panel = self.team_page_lines(team, data, dash_w - 1, height - 2)
             self.draw_lines(panel, top + 1, x + 2, height - 2, dash_w - 1, 0)
+
+    # -- 8.24.0: a team's page in Standings, the Media guide or Focus ---------------
+
+    def team_style(self):
+        """The style of a team's page in Standings: 'focus' (Settings' Focus
+        team page, or Y on the page) or 'guide', the Media guide."""
+        return "focus" if self.config.get("team_focus") else "guide"
+
+    def team_style_fits(self, width, height, style=None):
+        """Whether the panel's width x height holds the style."""
+        least = TP_FOCUS_MIN if (style or self.team_style()) == "focus" else TP_GUIDE_MIN
+        return width - 2 >= least[0] and height >= least[1]
+
+    def draw_team_page(self, top, height, width, team, caption, back):
+        """A team's page in Standings: the Media guide, or Focus (Y). The
+        plain page of 8.23.0 (draw_team_schedule) where the style does not
+        fit, while the schedule loads, in a league with no team schedules,
+        and if the style cannot be drawn (the bottom line says so once)."""
+        style = self.team_style()
+        self._team_page_box = (top, height, width)
+        if is_olympic(self.league) or self.league == "cbase" or \
+                not self.team_style_fits(width, height, style):
+            self.team_hello("plain")
+            return self.draw_team_schedule(top, height, width, team, caption, back)
+        result = self.load_team_schedule(team)
+        data = result.data
+        if not data:
+            return self.draw_team_schedule(top, height, width, team, caption, back)
+        self.team_hello(style)
+        games = data.get("games") or []
+        self._sched_team, self._sched_games = team, games
+        if not team.get("color"):
+            # standings rows carry no colour; the schedule's games do
+            team["color"] = next((g["color"] for g in games if g.get("color")), "")
+        W, H = width - 2, height
+        view = clamp(self.team_view, 1, len(TP_FOCUS_VIEWS))
+        self.palette.logo_begin(("teampage", self.league, team["id"], style, view))
+        try:
+            tp = TeamPageFacts(self, team, data, style)
+            tp.cv = BetCanvas(W, H, tp.ink)
+            if style == "focus":
+                tp_focus(self, tp, W, H, view)
+            else:
+                tp_guide(self, tp, W, H)
+            lines = tp.cv.lines()
+        except Exception as error:  # noqa: BLE001 - never crash the TUI: the plain page
+            failed = (self.league, str(team.get("id")), style)
+            if self._team_failed != failed:
+                self._team_failed = failed
+                name = "Focus" if style == "focus" else "Media guide"
+                self.status_message = (f"The {name} page could not be drawn "
+                                       f"({type(error).__name__}): the plain page instead.")
+            return self.draw_team_schedule(top, height, width, team, caption, back)
+        self._team_page_wide = True
+        self._team_drawn = style
+        self.draw_lines(lines, top, 1, H, W, 0)
+        logos = self.graphics.enabled and self.team_logos != "off"
+        for y, x, teams, cols, selected in tp.logo_marks:
+            teams = list(teams)[:max(0, H - y)]
+            if logos and any(teams):
+                self.logo_column(self.league, teams, top + y, 1 + x, cols, selected)
+        for y, x0, x1, action, activate in tp.hots:
+            self.hot(top + y, 1 + x0, 1 + x1, action, activate)
+
+    def team_hello(self, style):
+        """The bottom line's word on a team's page just opened, once: its
+        style and the key that switches it."""
+        name = getattr(self, "_team_hello", None)
+        if not name:
+            return
+        self._team_hello = None
+        self.status_message = {
+            "guide": "The Media guide: Y for Focus.",
+            "focus": "Focus: 1 to 5 pick the view."}.get(
+                style, f"{name}: the season, game by game - enter opens one.")
+
+    def toggle_team_focus(self):
+        """Y on a team's page in Standings (or a click on 'Y focus'): Focus
+        on or off, in every league, kept in the settings."""
+        on = not self.config.get("team_focus")
+        self.config["team_focus"] = on
+        try:
+            save_config(self.config, self.args.config)
+        except OSError:
+            pass
+        box = getattr(self, "_team_page_box", None)
+        # short enough for the bottom line, which keeps a third of its width
+        # for a message (24 columns at the least)
+        if box and not self.team_style_fits(box[2], box[1], "focus" if on else "guide"):
+            self.status_message = "Too small for Focus." if on else \
+                "Too small for the guide."
+        else:
+            self.status_message = "Team pages in Focus; Y for the Media guide." if on else \
+                "Team pages as the Media guide; Y for Focus."
+        self.dirty = True
+        return True
+
+    def set_team_view(self, number):
+        """Focus's view on a team's page, 1 to 5."""
+        self.team_view = clamp(int(number), 1, len(TP_FOCUS_VIEWS))
+        self.dirty = True
+        return False
+
+    def close_team_page(self):
+        """Back to the standings from a team's page (a click on 'The
+        standings', top left)."""
+        self.standings_team = None
+        self.dirty = True
+        return True
+
+    def handle_team_style_key(self, key):
+        """On a team's page in Standings: Y switches Focus on and off; in
+        Focus 1 to 5, ← / →, h / l and tab / shift-tab pick the view, and V
+        goes between the schedule and the season. True when the key was one
+        of those."""
+        if not team_schedules(self.league) or is_olympic(self.league) or \
+                self.league == "cbase":
+            return False
+        if key == ord("y"):
+            return self.toggle_team_focus()
+        if self._team_drawn != "focus":
+            return False
+        if ord("1") <= key <= ord("5"):
+            self.set_team_view(key - ord("0"))
+            return True
+        if key == ord("v"):
+            self.set_team_view(2 if self.team_view == 1 else 1)
+            return True
+        step = {ord("l"): 1, curses.KEY_RIGHT: 1, 9: 1, ord("h"): -1, curses.KEY_LEFT: -1,
+                curses.KEY_BTAB: -1, 353: -1}.get(key)
+        if step:
+            self.set_team_view((self.team_view - 1 + step) % len(TP_FOCUS_VIEWS) + 1)
+            return True
+        if self.team_view != 1 and key in TP_GAME_KEYS:
+            # the picked game shows only in view 1: nothing done out of sight
+            self.status_message = "Games are picked in view 1, the schedule."
+            return True
+        return False
 
     def team_standing(self, team, data):
         """The team page's "2nd in AFC West" (8.0.0: standing_from_table)."""
@@ -92987,6 +95609,8 @@ class App:
             if key in (27, curses.KEY_BACKSPACE, 127, 8):
                 self.standings_team = None
                 return True
+            if self.handle_team_style_key(key):         # 8.24.0
+                return True
             return self.handle_schedule_key(key, self.standings_team[1])
         spots = self._standings_spots
         order = getattr(self, "_standings_order", None) or []
@@ -93043,8 +95667,14 @@ class App:
         self.sched_cursor.pop((self.league, team["id"]), None)
         self.scroll["Schedule"] = 0
         if team_schedules(self.league):
-            self.status_message = f"{team.get('name') or team.get('abbr')}: the season, " \
-                                  "game by game - enter opens one."
+            name = team.get('name') or team.get('abbr')
+            self._team_hello = None
+            if is_olympic(self.league) or self.league == "cbase":
+                self.status_message = f"{name}: the season, game by game - enter opens one."
+            else:
+                # 8.24.0: said once the page is drawn, in the style it is
+                # drawn in (the plain page where the window is too small)
+                self._team_hello = name
 
     def click_standing(self, team_id, open_it=False):
         again = self.clicked_again("standing", self.league, team_id)
@@ -93360,7 +95990,23 @@ class App:
 
     def team_page_hints(self, back):
         """The keys of a team's page: its games, or on a narrow screen the
-        season panels (v switches)."""
+        season panels (v switches); 8.24.0: the Media guide's and Focus's."""
+        drawn = getattr(self, "_team_drawn", None)
+        if drawn == "focus":
+            hints = [("1-5", "view")]
+            if self.team_view == 1:
+                hints += [("j/k", "game"), ("enter", "open"), ("z", "game center"),
+                          ("t", "next game")]
+            hints.append(("y", "media guide"))
+            if team_rosters(self.league):
+                hints.append(("m", "roster"))
+            return hints + back
+        if drawn == "guide":
+            hints = [("j/k", "game"), ("enter", "open"), ("z", "game center"),
+                     ("t", "next game"), ("y", "focus")]
+            if team_rosters(self.league):
+                hints.append(("m", "roster"))
+            return hints + back
         if not self._team_page_wide and self.sched_view == "season":
             return [("j/k", "scroll"), ("v", "games")] + back
         hints = [("j/k", "game"), ("enter", "open"), ("z", "game center"),
