@@ -53222,7 +53222,8 @@ def tp_focus(app, tp, W, H, view):
     cv.spans(x, y + 1, bits, limit)
     fx = x
     for label, value, tone in tp.kpis(W >= 110):
-        fact = [(label.title() + " ", bst(ink["muted"])),
+        words = label if "/" in label else label.capitalize()   # PTS/G, Last 10
+        fact = [(words + " ", bst(ink["muted"])),
                 (value, bst(tp.tone_ink(tone) if tone else ink["bright"], None, True))]
         size = len(label) + 1 + len(value)
         if fx + size > limit:
