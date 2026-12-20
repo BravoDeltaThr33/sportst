@@ -53396,7 +53396,9 @@ def tp_focus_schedule(app, tp, cv, x0, y0, w, h):
             if game.get("venue"):
                 tail.append(game["venue"])
             text = " · ".join(t for t in tail if t)
-            cv.put(x, y, f" {text}"[:max(0, x0 + w - x - 1)], bst(ink["dim"]))
+            room = x0 + w - x - 1            # a long venue ends in "…"
+            if room > 1:
+                cv.put(x, y, " " + cut_text(text, room - 1), bst(ink["dim"]))
         tp.hots.append((y, x0, x0 + w, lambda i=row["index"]: app.click_schedule(i),
                         lambda i=row["index"]: app.click_schedule(i, True)))
     tp_note_logos(tp, y0 + 2, logo_x, logos, selected=selected)
