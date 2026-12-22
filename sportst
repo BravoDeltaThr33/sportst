@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.24.1"
+VERSION = "8.24.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -8033,11 +8033,13 @@ class LineBook:
         graded again from the score each time, so a result always agrees
         with the score shown beside it (a corrected score, a grade made by
         an older copy); kept for the record (LineBook.record), and the one
-        kept stands while the score cannot settle it."""
+        kept stands while the score cannot settle it. 8.24.2: the read as
+        it stands (standing_read): the first pick made on the game is the
+        bet graded."""
         entry = self.games.get(self.key(league, event.get("id")))
         if not entry or not entry.get("read"):
             return None
-        graded = grade_read(entry["read"], event, league, self.closing(entry),
+        graded = grade_read(standing_read(entry), event, league, self.closing(entry),
                             entry.get("first"))
         if graded is None:
             return entry.get("graded") if event.get("state") == "post" else None
@@ -8063,6 +8065,27 @@ class LineBook:
             if start - CLOSE_HOURS * 3600 <= (fair.get("t") or 0) <= start + 600:
                 return dict(fair, src="last read")
         return close if isinstance(close, dict) else None
+
+    def grade_days(self, league, now=None, skip=()):
+        """The earlier days whose finals hold a read of a league still
+        wanting grading (regrade_due; 8.24.2): {day: [the games' keys]},
+        each game under every day ESPN may list it on (grade_days_of), once
+        GRADE_AFTER hours have passed since its start; today's and the keys
+        in `skip` left out. For App.grade_past."""
+        now = now or time.time()
+        today = Date.today()
+        out = {}
+        for key, entry in list(self.games.items()):
+            if key in skip or not isinstance(entry, dict) or entry.get("league") != league:
+                continue
+            kickoff = parse_iso(entry.get("kickoff"))
+            if not kickoff or kickoff.timestamp() > now - GRADE_AFTER * 3600 or \
+                    not regrade_due(entry):
+                continue
+            for day in grade_days_of(kickoff.timestamp()):
+                if day < today:
+                    out.setdefault(day, []).append(key)
+        return out
 
     def set_close(self, league, event, close, src="consensus"):
         """A finished game's closing line (8.16.0), kept to measure its picks
@@ -14837,7 +14860,8 @@ def closing_line_for(event, board=None):
 #
 # The Betting tab (and sportst --bets) works out sportst's read on each game
 # still to start, and the line book keeps the last one before the start (a
-# game's entry, "read"). Once the game is final the read is graded as a
+# game's entry, "read") and the first pick made on it ("first"; 8.24.2: that
+# pick stands, standing_read). Once the game is final the read is graded as a
 # sportsbook settles a bet: the pick - the bet sportst rated highest, at the
 # number and price it named - won, lost or pushed, and what that did to the
 # stake it advised; and whether the side it gave the better chance won. A
@@ -14920,6 +14944,51 @@ def same_read(old, new):
     return abs(before - after) < 0.005
 
 
+def standing_read(entry):
+    """A game's kept read as it stands (8.24.2): its last read, with the
+    first pick sportst made on the game as its bet - a pick, once made,
+    stands. sportst reads every game again while it runs (App.read_ahead),
+    and a later read that drops the pick (the line moved toward it, an
+    early read once the start is near) or makes another cannot take back a
+    bet placed on its advice, so the Betting results grade that first pick,
+    at its own number and price, and the read panes show it. "picked": when
+    it was made, where that is before the last read. The side favoured and
+    the projected score stay the last read's. None without a read."""
+    read = (entry or {}).get("read")
+    first = (entry or {}).get("first")
+    pick = first.get("pick") if isinstance(first, dict) else None
+    if not isinstance(read, dict) or not isinstance(pick, dict) or read.get("pick") == pick:
+        return read
+    out = dict(read, pick=pick)
+    if isinstance(first.get("t"), (int, float)):
+        out["picked"] = int(first["t"])
+    return out
+
+
+def regrade_due(entry):
+    """Whether a kept read still wants grading (8.24.2): it has none yet,
+    or its grade came before a pick stood (standing_read) - a pass on a
+    game sportst made a pick on, or a later pick than the first graded
+    (its closing-line value not the first pick's)."""
+    if not isinstance(entry, dict) or not entry.get("read"):
+        return False
+    graded = entry.get("graded")
+    if not isinstance(graded, dict):
+        return True
+    if not ((entry.get("first") or {}).get("pick")):
+        return False
+    return graded.get("result") == "pass" or graded.get("clv") != graded.get("first_clv")
+
+
+def grade_days_of(start):
+    """The days whose ESPN scoreboard may hold a game starting at `start`
+    (a UTC timestamp; 8.24.2): its day in US Eastern time, and the day
+    before for one starting after midnight there (ESPN keeps a late game on
+    the night it began)."""
+    moment = datetime.fromtimestamp(start, timezone.utc)
+    return sorted({(moment - timedelta(hours=5)).date(), (moment - timedelta(hours=10)).date()})
+
+
 # 8.12.1: sportst's reads kept on their own (App.read_ahead) - every game
 # still to start within READ_AHEAD_HOURS in each league in season with lines
 # (read_leagues), looked at again every READ_EVERY seconds, every READ_SOON
@@ -14949,6 +15018,16 @@ READ_NEXT = 0.25
 # seconds after one fails
 READ_KALSHI_GAP = 15.0
 READ_KALSHI_RETRY = 120
+# 8.24.2: finals sportst was not running to see, graded on their own (App.
+# grade_past) - a league's look also asks for the scoreboard of each earlier
+# day with a read not graded yet (LineBook.grade_days), its game GRADE_AFTER
+# hours or more past the start; GRADE_DAYS days a look, the newest first, the
+# next GRADE_NEXT seconds later while days are left, a day asked for again
+# only after GRADE_RETRY seconds
+GRADE_DAYS = 3
+GRADE_AFTER = 4
+GRADE_NEXT = 30.0
+GRADE_RETRY = 6 * 3600
 # 8.16.0: the adjusted ratings are asked for again after RATING_TTL seconds
 # (RATING_RETRY after a failure); ESPN's predictor of a game after
 # PREDICTOR_TTL, PREDICTOR_SOON_TTL within READ_SOON_HOURS of its start
@@ -15181,7 +15260,7 @@ def track_entry(entry):
     graded = (entry or {}).get("graded")
     if not isinstance(graded, dict) or not graded.get("result"):
         return None
-    read = entry.get("read") or {}
+    read = standing_read(entry) or {}
     out = {"l": entry.get("league"), "k": str(entry.get("kickoff") or "")[:10],
            "r": graded["result"]}
     if graded["result"] != "pass":
@@ -15255,8 +15334,9 @@ def track_numbers(records, league=None):
 def track_texts(numbers):
     """A track record (track_numbers) in words (8.16.0): [(label, text)] -
     the picks' record and return, how they did against the closing line,
-    the first picks', the winners called and the log loss against the
-    close's. [] with nothing graded."""
+    the winners called and the log loss against the close's. [] with
+    nothing graded. 8.24.2: the picks graded are the first sportst made on
+    each game (standing_read), so the first picks' own line is gone."""
     n = numbers
     out = []
     if n["picks"]:
@@ -15270,9 +15350,6 @@ def track_texts(numbers):
             text += f" (± {n['clv_se'] * 100:.1f})"
         text += f"; beat it {n['beat']} of {n['clv_n']}"
         out.append(("against the close", text))
-    if n["first_n"] and n["first"] is not None:
-        out.append(("first picks", f"{edge_text(n['first'])} against the close on average "
-                                   f"({n['first_n']}): the bet sportst first named on a game"))
     if n["called"]:
         out.append(("winners called", f"{n['right']} of {n['called']} "
                                       f"({n['right'] / n['called'] * 100:.0f}%)"))
@@ -15347,7 +15424,7 @@ def bet_results(events, league, board=None, book=None):
         if event.get("state") != "post":
             continue
         entry = book.get(league, event["id"]) if book else None
-        read = (entry or {}).get("read")
+        read = standing_read(entry)        # 8.24.2: the first pick stands
         off = called_off(event)
         if off or event["away"].get("score") is None or event["home"].get("score") is None:
             if off and read and read.get("pick"):
@@ -16070,10 +16147,10 @@ def results_lines(events, league, width, board=None, week=False, book=None, comp
         lines += result_table(cells, cols, width)
     if not compact:
         if any(g["read"] for g in games):
-            note = ("Each pick is graded on sportst's last read before the start, at the "
-                    "number, price and stake it named (1u = 1% of a bankroll), as a "
-                    "sportsbook settles it; closing lines are the books' consensus, else "
-                    "ESPN's.")
+            note = ("Each pick is the first bet sportst named on the game (a pick, once "
+                    "made, stands), graded at the number, price and stake it named (1u = "
+                    "1% of a bankroll), as a sportsbook settles it; closing lines are the "
+                    "books' consensus, else ESPN's.")
         else:
             note = ("sportst read none of these games before it started, so it has no "
                     "picks of its own to grade here: it reads every game still to start "
@@ -41872,9 +41949,9 @@ def bet_results_head(cv, y, views, numbers, ink, span, width):
     spans = [(f"HOW THE {span.upper()}'S BETS DID", bst(ink["title"], None, True)),
              (f"   {finals} final{'s' if finals != 1 else ''}", bst(ink["dim"]))]
     if any(v["game"].get("read") for v in views):
-        spans = BetAlts([spans + [(" · graded on sportst's last read before each start, as a "
+        spans = BetAlts([spans + [(" · graded on sportst's first pick on each game, as a "
                                    "sportsbook settles it", bst(ink["muted"]))],
-                         spans + [(" · graded on sportst's last read before each start",
+                         spans + [(" · graded on sportst's first pick on each game",
                                    bst(ink["muted"]))],
                          spans + [(" · graded on sportst's reads", bst(ink["muted"]))],
                          spans])
@@ -41907,9 +41984,9 @@ def bet_result_notes(cv, x, y, w, views, ink, min_edge=3.0):
                       "Beating the close over many picks is the surest sign its edges are "
                       "real; a result alone is mostly luck."))
     if any(v["game"].get("read") for v in views):
-        lines.append(("", "Each pick is graded on sportst's last read before the start, at "
-                      "the number, price and stake it named (1u = 1% of a bankroll), as a "
-                      "sportsbook settles it."))
+        lines.append(("", "Each pick is the first bet sportst named on the game (a pick, "
+                      "once made, stands), graded at the number, price and stake it named "
+                      "(1u = 1% of a bankroll), as a sportsbook settles it."))
     else:
         lines.append(("", "sportst read none of these games before it started, so it has no "
                       "picks of its own to grade here: it reads every game still to start "
@@ -45330,14 +45407,14 @@ def info_betting(league):
         _p("Once games finish, V shows the day's finals (the week's in football), each "
            "graded against sportst's read of it, in the style picked; they appear on their "
            "own when nothing is left to bet, and j / k, the page keys and the wheel scroll "
-           "them. sportst keeps its last read before each start (the bet it rated highest, "
-           "at the number, price and stake it named, and the side it favoured) and grades "
-           "it as a sportsbook settles a bet: had you placed it, did it win or lose? While "
-           "running, sportst reads every game starting in the next 36 hours (a week in "
-           "football, whose lines open that early) in each league in season with lines, "
-           "Betting open or not (Settings, Betting, Read every game); sportst --read does "
-           "the same from cron while the app is closed. No read is made after the start, "
-           "so a game unread by then has nothing to grade."),
+           "them. sportst grades the first bet it named on each game, at its number, price "
+           "and stake, as a sportsbook settles it: had you placed it, did it win or lose? "
+           "A later read cannot take it back. While running, sportst reads every game "
+           "starting in the next 36 hours (a week in football, whose lines open that early) "
+           "in each league in season with lines, Betting open or not (Settings, Betting, "
+           "Read every game), and grades games that finished while it was closed; sportst "
+           "--read reads from cron while it is closed. No read is made after the start, so "
+           "a game unread by then has nothing to grade."),
         ("SPORTST", "its bets won-lost (and pushed), the units won or lost at its stakes "
                     "(1u = 1% of a bankroll), the return on them, the winners it called "
                     "and its record over the line history kept (Settings, Betting, Keep "
@@ -47474,7 +47551,9 @@ HELP_TEXT = [
     ("V", "the day's results and back: once games are over, how sportst's bets did, "
           "each graded on sportst's read before its start as a sportsbook settles it, "
           "won or lost, the units and how it settled (8.12.0, 8.12.3), and its price "
-          "against the closing line (8.16.0); with no game "
+          "against the closing line (8.16.0); the bet graded is the first sportst made on "
+          "the game, which stands though a later read drops it, and finals it was not "
+          "running to see are graded the next time it runs (8.24.2); with no game "
           "left to start they show on their own. Each style opens them on the day's "
           "numbers its own way (8.18.1: the Ledger's summary bar in the Report too, two "
           "tickets on the Bet slips, a broadcast band on the Stadium board). sportst "
@@ -71295,7 +71374,9 @@ def pane_line(event, league, width):
 def pane_read(read, event, league, width, reads=True):
     """sportst's read of the game (the line book's): the side it gives the
     better chance and how likely, its projected score, the bet it rates
-    highest with its stars - or why there is none yet."""
+    highest with its stars - or why there is none yet. 8.24.2: the read as
+    it stands (standing_read): a bet made by an earlier read still stands,
+    with how long before the start it was picked."""
     if not read:
         why = "sportst reads every game still to start while it runs." if reads else \
             "Read every game is off (Settings, Betting)."
@@ -71333,6 +71414,13 @@ def pane_read(read, event, league, width, reads=True):
     else:
         row.add("none: no edge", "dim")
     out.append(row)
+    picked, start = read.get("picked"), parse_iso(event.get("date"))
+    if pick and isinstance(picked, (int, float)) and start:
+        # 8.24.2: an earlier read's pick stands (standing_read)
+        hours = max(0.0, (start.timestamp() - picked) / 3600)
+        out.append(Line().add(f"{'Picked':<9}", "muted").add(
+            f"{hours:.0f}h before the start; stands" if hours >= 1 else
+            "under an hour before the start; stands", "dim"))
     return [fit_line(line, width) for line in out]
 
 
@@ -84938,9 +85026,99 @@ class App:
             wait = self.read_league(league, state)
         except Exception:  # noqa: BLE001 - reading ahead never costs the app
             wait = READ_EVERY
+        try:
+            # 8.24.2: earlier days' finals graded, sportst not having seen
+            # them; a failing grade waits GRADE_RETRY and never costs a read
+            again = self.grade_past(league, state)
+            if again is not None:
+                wait = min(wait, again)
+        except Exception:  # noqa: BLE001 - grading never costs the app
+            state["grade_at"], state["grading"] = time.time() + GRADE_RETRY, False
         state["due"] = now + wait
         if wait < READ_STEP:
             self.reads_next = now + wait        # the rest of a look, in a moment
+
+    def grade_past(self, league, state):
+        """Finals sportst was not running to see, graded on their own
+        (8.24.2): with each league's look, the scoreboards of the earlier
+        days holding a read of it still to grade (LineBook.grade_days),
+        GRADE_DAYS days at a time, the newest first, asked of the fetcher in
+        the background with each day's Action Network board (past_board);
+        each final graded as the Betting results grade it (LineBook.grade,
+        the first pick standing), against the closing consensus as they
+        take it. A day is asked for again only after GRADE_RETRY seconds,
+        and a game it does not settle waits for the next launch. The seconds
+        until the league's next look should come for it: READ_LOAD while a
+        day is still coming, GRADE_NEXT while days are left (what is left of
+        either when a look comes sooner); else None."""
+        if not BETTING.enabled or getattr(self, "book", None) is None:
+            return None
+        now = time.time()
+        if now < state.get("grade_at", 0.0):
+            # days still to come or left: the league is looked at again then,
+            # though its reads are done (else it would wait READ_EVERY)
+            return state["grade_at"] - now if state.get("grading") else None
+        tried, skip = state.setdefault("tried", {}), state.setdefault("skip", set())
+        looked = state.setdefault("looked", {})
+        sources = self.config.get("betting_sources", True) and league in AN_LEAGUES
+        due = self.book.grade_days(league, now, skip)
+        loading = False
+        for day in sorted((d for d in due if tried.get(d, 0.0) <= now), reverse=True)[:GRADE_DAYS]:
+            result = self.read_scoreboard(league, day, today=False)
+            board = self.past_board(league, day, result.data) \
+                if sources and result.data is not None else None
+            if result.data is None or (board is not None and board.data is None and
+                                       board.loading):
+                loading = loading or bool(result.loading) or board is not None
+                if result.data is None and not result.loading:
+                    tried[day] = now + GRADE_RETRY
+                continue
+            tried[day] = now + GRADE_RETRY
+            consensus = board.data if board is not None else None
+            for event in parse_scoreboard(result.data):
+                entry = self.book.get(league, event.get("id")) if event.get("id") else None
+                if event.get("state") != "post" or not regrade_due(entry):
+                    continue
+                # the closing line as the Betting results take it (bet_results)
+                found = match_an_game(event, consensus) if consensus else None
+                if found and found.get("books"):
+                    self.book.set_close(league, event,
+                                        fair_close(fair_market(found["books"], None, league)))
+                elif not isinstance(entry.get("close"), dict):
+                    espn = espn_line_as_book(event.get("line") or event.get("line_raw"))
+                    if espn:
+                        self.book.set_close(league, event,
+                                            fair_close(fair_market({}, espn, league)), "espn")
+                self.book.grade(league, event)
+            for key in due[day]:
+                entry = self.book.games.get(key)
+                if not regrade_due(entry):
+                    continue
+                seen = looked.setdefault(key, set())
+                seen.add(day)
+                kickoff = parse_iso(entry.get("kickoff"))
+                if not kickoff or seen >= set(grade_days_of(kickoff.timestamp())):
+                    skip.add(key)       # not settled on any day it could be on
+        left = any(tried.get(day, 0.0) <= now for day in due)
+        again = READ_LOAD if loading else (GRADE_NEXT if left else None)
+        state["grade_at"], state["grading"] = now + (again or READ_SOON), again is not None
+        return again
+
+    def past_board(self, league, day, data):
+        """Action Network's board of an earlier day, for its closing
+        consensus (8.24.2, grade_past): a football week's for football (the
+        week its scoreboard, `data`, says) - None where it cannot tell."""
+        if LEAGUES[league]["week_based"]:
+            season, week, stype = scoreboard_week(data)
+            if not week:
+                return None
+            return self.fetcher.get(("an", league, "w", week, stype, season),
+                                    Loader("api.actionnetwork.com", an_board, league, week=week,
+                                           season=season, seasontype=stype),
+                                    ttl=1800, background=True)
+        return self.fetcher.get(("an", league, "d", day.isoformat()),
+                                Loader("api.actionnetwork.com", an_board, league, day=day),
+                                ttl=1800, background=True)
 
     def read_scoreboard(self, league, day, today=True):
         """A day's games for read_ahead, through the background slate's own
@@ -94376,7 +94554,7 @@ class App:
                 event = chky_with_summary(event, summary)
         entry = self.book.get(league, event["id"]) if BETTING.enabled else None
         rows = compose_today_pane(
-            event, summary, league, width, height, read=(entry or {}).get("read"),
+            event, summary, league, width, height, read=standing_read(entry),
             art=lambda team, cols, rows_: self.team_art(league, team, cols, rows_) or
             tile_badge(league, team, cols, rows_),
             bulb_art=self.center_bulbs, betting=BETTING.enabled,
