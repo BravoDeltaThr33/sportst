@@ -77173,10 +77173,11 @@ def scout_curve(points, steps=10):
 
 
 def scout_letters(text):
-    """A name as the badge font's block letters can spell it."""
+    """A name as the badge font's block letters can spell it: Miami (OH) as
+    MIAMI OH."""
     plain = "".join(char for char in unicodedata.normalize("NFKD", str(text))
                     if not unicodedata.combining(char)).upper()
-    return "".join(char if char in BADGE_FONT else " " for char in plain)
+    return " ".join("".join(char if char in BADGE_FONT else " " for char in plain).split())
 
 
 def scout_dots(text):
@@ -79300,12 +79301,14 @@ class ScoutReport(ScoutPage):
                 "table", self.facts.lacking((side,))), w - 2), "muted")
             return
         each = w / len(units)
+        # on whole columns the longest word would end on its card's edge
+        ease = 0.25 if each == int(each) else 0.0
         for index, (name, part) in enumerate(units):
             left, letter = x + index * each, scout_grade(part)
             color = self.grade(letter)
-            self.draw("plate", left + 0.15, y + 0.06, each - 0.3, 4.88,
+            self.draw("plate", left + 0.15 + ease, y + 0.06, each - 0.3, 4.88,
                       self.mix("frame", color, 0.45), self.mix("band", color, 0.07), 1, 5)
-            self.draw("block", left + 1.2, y + 1.12, each - 2.4, 2.6, letter,
+            self.draw("block", left + 1.2 + ease, y + 1.12, each - 2.4, 2.6, letter,
                       self.mix(color, "white", 0.38), color, 0.5)
             name = name if len(name) + 1 <= each else SCOUT_CRAMPED.get(name, name)
             self.put(int(left + (each - len(name) + 1) / 2.0), y, name, "dim")

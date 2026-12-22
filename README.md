@@ -732,7 +732,7 @@ A pop-up that explains the screen in front of you (the league, game, player view
 
 ## 7. Scouting reports
 
-Press enter on a game that has not started, or 2 at any time; every league has one, the Olympic tournaments included. It comes in three styles. Y lists them, each drawn behind the list as the cursor comes to it, and the one you keep is used for every sport and league (Settings → Display → Scouting style too).
+Press enter on a game that has not started, or 2 at any time; every league has one, the Olympic tournaments included. It comes in three styles. Y lists them, each drawn behind the list as the cursor comes to it, and the one you keep is used for every sport and league (Settings → Game day → Scouting style too).
 
 - **The Chalkboard**, the one it starts with: where the game is won. The sport's field, court, rink, pitch or diamond in chalk, and on it a plate for each matchup where it is played: the attack's number, the defence's it meets and where both stand in the league, in the colour of the team with the edge (EVEN when they are within a tenth of the league of each other). A play is drawn for each team, brighter the bigger its edge. Under the board are the key players with their photos, who is out and sportst's call.
 - **The Pregame Show**: who is favoured, and why. One bar split between the two teams' chances, with who else says so (the books, ESPN's predictor); three keys a team, each with two lamps on a ladder from the league's last to its first; star against star; the last five games; who is out; and how the teams come in.
