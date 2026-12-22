@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.24.2"
+VERSION = "8.25.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -845,6 +845,9 @@ DEFAULT_CONFIG = {
     # 8.16.0: an edge past this (%) is flagged ("check the news"), not rated;
     # Best price shops the exchanges (Kalshi, Polymarket US) too
     "betting_edge_warn": 6.0,
+    # 8.25.0: how aggressively sportst bets - "baseline" (its own engine),
+    # "more" or "most" (BET_LEVELS)
+    "betting_aggression": "baseline",
     "betting_exchanges": True,
     # 8.18.0: an edge past the warning checked against the news (explain_edge);
     # the wind at the start from Open-Meteo's forecast (game_weather)
@@ -7053,6 +7056,69 @@ def parse_scoreboard(data):
     return events
 
 
+def week_of(day):
+    """The Sunday that begins `day`'s week, as the calendar (C) draws it
+    (8.25.0): the Scoreboard's week of a day-by-day league runs from it to
+    the Saturday after."""
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+def week_caption(day, short=False):
+    """A calendar week's name (8.25.0): "Week of Dec 20-26, 2026", or
+    "Week of Dec 27 - Jan 2, 2027" across a month; short, without the year."""
+    start = week_of(day)
+    end = start + timedelta(days=6)
+    if start.month == end.month:
+        text = f"Week of {strf(start, '%b')} {start.day}–{end.day}"
+    else:
+        text = f"Week of {strf(start, '%b')} {start.day} – {strf(end, '%b')} {end.day}"
+    return text if short else f"{text}, {end.year}"
+
+
+def merge_scoreboards(parts):
+    """Several days' scoreboards as one, the shape ESPN's has (8.25.0): the
+    first day's league, season and day, and every day's games, each once
+    (a game on two days' boards, as a postponed one can be, counted once).
+    parse_scoreboard puts them in order of their starts."""
+    merged, events, seen = {}, [], set()
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        for key in ("leagues", "season", "week", "day"):
+            if key not in merged and part.get(key) is not None:
+                merged[key] = part[key]
+        for raw in part.get("events") or []:
+            ident = raw.get("id") if isinstance(raw, dict) else None
+            if ident is not None:
+                if ident in seen:
+                    continue
+                seen.add(ident)
+            events.append(raw)
+    merged["events"] = events
+    return merged
+
+
+def raw_games_live(data):
+    """Whether a scoreboard's answer, as it came, has a game being played
+    (8.25.0): a day of the Scoreboard's week is then asked for as often as
+    today's."""
+    events = data.get("events") if isinstance(data, dict) else None
+    return any(dig(raw, "status", "type", "state") == "in"
+               for raw in events or [] if isinstance(raw, dict))
+
+
+def week_status(event):
+    """A game's status with its weekday in front, for a list of a week's
+    games (8.25.0): "Sun 12:00 PM", "Sat Final"; "" for a game being
+    played (its clock is enough) or one without a start."""
+    if event.get("state") == "in":
+        return ""
+    when = parse_iso(event.get("date"))
+    if not when:
+        return ""
+    return f"{strf(when.astimezone(), '%a')} {status_text(event)}"
+
+
 def ordinal(number):
     try:
         number = int(number)
@@ -7430,6 +7496,7 @@ class BettingSettings:
         self.track = {}             # 8.16.0: {league: the track record rate_bet reads}
         self.news = True            # 8.18.0: a big edge checked against the news
         self.weather = True         # 8.18.0: Open-Meteo's forecast at the venue
+        self.level = "baseline"     # 8.25.0: the aggressiveness level (BET_LEVELS)
 
     def configure(self, config):
         def number(key, default):
@@ -7452,6 +7519,44 @@ class BettingSettings:
         self.exchanges = bool(config.get("betting_exchanges", True))
         self.news = bool(config.get("betting_news", True))
         self.weather = bool(config.get("betting_weather", True))
+        self.level = bet_level(config)
+
+
+# 8.25.0: how aggressively sportst bets (Settings, Betting, Aggressiveness),
+# each level a picks tag (the line book's "level") and these:
+#   edge  - the share of Value-pick edge from which a bet earns its first star
+#   kelly - the stake's share of the Kelly stake, and "cap" its most (units)
+#   flagged - an edge past Edge warning is bet, two stars at most, at the
+#             warning bar's edge, unless the news is against its side or its
+#             price is further off than anything explains (explain_edge)
+#   long  - the shortest price never rated (a long shot)
+BET_LEVELS = {
+    "baseline": {"name": "Baseline", "edge": 1.0, "kelly": 1 / 8, "cap": 2.0,
+                 "flagged": False, "long": 300},
+    "more": {"name": "More aggressive", "edge": 2 / 3, "kelly": 1 / 6, "cap": 3.0,
+             "flagged": False, "long": 300},
+    "most": {"name": "Most aggressive", "edge": 1 / 2, "kelly": 1 / 4, "cap": 4.0,
+             "flagged": True, "long": 400},
+}
+BET_LEVEL_ORDER = ("baseline", "more", "most")
+
+
+def bet_level(config):
+    """The aggressiveness level the config names (8.25.0), "baseline" for
+    anything else."""
+    level = str((config or {}).get("betting_aggression") or "baseline").lower()
+    return level if level in BET_LEVELS else "baseline"
+
+
+def value_edge(config):
+    """The edge (%) a bet's first star takes (8.25.0): Settings, Betting,
+    Value-pick edge (half a percent at least), times the aggressiveness
+    level's share of it."""
+    try:
+        edge = max(0.5, float((config or {}).get("betting_min_edge", 3.0)))
+    except (TypeError, ValueError):
+        edge = 3.0
+    return round(edge * BET_LEVELS[bet_level(config)]["edge"], 2)
 
 
 BETTING = BettingSettings()
@@ -9447,7 +9552,7 @@ def cbase_logo_urls(team, size):
 # not kept, as for a caps' mark (LogoStore).
 SPORTSLOGOS_HOST = "content.sportslogos.net"
 SPORTSLOGOS = f"https://{SPORTSLOGOS_HOST}/logos/"
-RETRO_LOGO_LEAGUES = ("cbb", "wcbb")
+RETRO_LOGO_LEAGUES = ("cbb", "wcbb", "chky")
 CBB_RETRO_LOGOS = {
     # the ACC
     # Boston College: the eagle between B and C (1946-77)
@@ -9611,6 +9716,105 @@ CBB_RETRO_LOGOS = {
     # Tulane: the pelican riding a wave (1920-24)
     "2655": "34/877/full/tulane_green_wave_logo_primary_1920_sportslogosnet-8698.png",
 }
+# College hockey's retro logos (8.25.0), from the same site and on the same
+# rules. ESPN numbers a school alike in hockey and basketball, so a school
+# not listed here that has a basketball mark shows that one (Michigan's
+# wolverine in a sailor's cap, Michigan State's Sparty, Boston College's
+# eagle); these are hockey's own, a school's hockey mark where it has one
+# (Minnesota's Goldy skating with his stick, Quinnipiac's bobcat at a puck)
+# and its best old mark otherwise. Left out: North Dakota's Fighting Sioux
+# head; Minnesota Duluth's skating bulldog, which SportsLogos.Net does not
+# have; marks it has only as a GIF (RPI's hawk, Maine's 1980 bear,
+# Colgate's flaming C); RIT's tiger over black letters that vanish on a dark
+# screen; and schools whose old marks are today's or none.
+CHKY_RETRO_LOGOS = {
+    # Atlantic Hockey America
+    # Air Force: the falcon holding two lightning bolts (1956-99)
+    "2005": "30/595/full/air_force_falcons_logo_primary_1956sportslogosnet8968.png",
+    # Army: the kicking mule on the block A (1975-2000)
+    "349": "30/609/full/army_black_knights_logo_primary_19755680.png",
+    # Bentley: the falcon over the B (1988-2012)
+    "2060": "30/5072/full/1896_bentley__falcons-primary-1988.png",
+    # Holy Cross: the crusader's helmet on a white ring (1998-2000)
+    "107": "31/699/full/holy-cross-crusaders-secondary-logo-1998-69936441998.png",
+    # Mercyhurst: the Lakers' old ship in its diamond (1994-2000)
+    "2385": "32/5328/full/mercyhurst_lakers_logo_primary_1994_sportslogosnet-4470.png",
+    # Robert Morris: the colonial in his tricorne (2006-20)
+    "2523": "33/816/full/robert_morris_colonials_logo_secondary_20064792.png",
+    # Sacred Heart: the pioneer over PIONEERS (2004-12)
+    "2529": "34/820/full/2922_sacred_heart_pioneers-alternate-2004.png",
+
+    # the Big Ten (Michigan, Michigan State, Notre Dame, Ohio State and Penn
+    # State show their basketball marks)
+    # Minnesota: Goldy Gopher skating with his stick (1973-85)
+    "135": "32/753/full/9072_minnesota_golden_gophers-mascot-1973.png",
+    # Wisconsin: Bucky Badger in front of the W (1948-56)
+    "275": "35/914/full/5160_wisconsin_badgers-primary-1948.png",
+
+    # the CCHA
+    # Bowling Green: the falcon looking back in flight (1964-76)
+    "189": "30/620/full/bowling_green_falcons_logo_primary_19648201.png",
+    # Michigan Tech: the husky in the university's ring (1984-92)
+    "2392": "32/5058/full/8483_michigan_tech__huskies-primary-1984.png",
+    # Northern Michigan: the wildcat's head (1993-2015)
+    "128": "33/5327/full/6659_northern_michigan_wildcats_-partial-0.png",
+    # St. Thomas: Tommie in his purple sweater (2009-21)
+    "2900": "34/6817/full/st_thomas_tommies_logo_mascot_2009_sportslogosnet-5081.png",
+
+    # the ECAC
+    # Brown: the bear's head (1997-2018)
+    "225": "30/623/full/brown_bears_logo_alternate_19976345.png",
+    # Colgate: the block C at speed (1993-2006)
+    "2142": "30/646/full/colgate_raiders_logo_secondary_1993_sportslogosnet-6106.png",
+    # Cornell: the bear growling under BIG RED (2002-18)
+    "172": "30/651/full/2460.png",
+    # Harvard: the Veritas seal in its wreath (1971-2002)
+    "108": "31/695/full/harvard_crimson_logo_primary_19714870.png",
+    # Princeton: the tiger leaping (1984-2004)
+    "163": "33/807/full/princeton_tigers_logo_primary_19845156.png",
+    # Quinnipiac: the bobcat at a puck, QUINNIPIAC HOCKEY (2002-17)
+    "2514": "33/810/full/quinnipiac_bobcats_logo_mascot_20021164.png",
+    # Yale: the bulldog in his sweatshirt on the Y (1972-95)
+    "43": "35/920/full/yale_bulldogs_logo_primary_19724512.png",
+
+    # Hockey East (Boston College and UConn show their basketball marks)
+    # Boston University: the terrier's head (1960-80)
+    "104": "30/619/full/boston_university_terriers_logo_primary_1960_sportslogosnet-1587.png",
+    # Massachusetts: the Minuteman on the run (2003-21)
+    "113": "32/887/full/4713_massachusetts_minutemen-mascot-2003.png",
+    # Merrimack: the warrior on skates, MERRIMACK COLLEGE HOCKEY (2006-09)
+    "2771": "32/5022/full/merrimack_warriors_logo_secondary_2006sportslogosnet8659.png",
+    # New Hampshire: the wildcat snarling (1993-2000)
+    "160": "33/768/full/new_hampshire_wildcats_logo_secondary_1993_sportslogosnet-3419.png",
+    # Northeastern: the husky standing (2001-06)
+    "111": "33/783/full/5562_northeastern_huskies-alternate-1987.png",
+    # Providence: PC and FRIARS (1996-2002)
+    "2507": "33/808/full/providence_friars_logo_primary_19963181.png",
+    # UMass Lowell: the river hawk's head (1994-2006)
+    "2349": "35/5023/full/umass_lowell_river_hawks_logo_secondary_1997_sportslogosnet-1226.png",
+    # Vermont: the catamount on a gold circle (1982-96)
+    "261": "35/896/full/vermont-catamounts-logo-primary-1982-89613471982.png",
+
+    # the NCHC (Arizona State shows its basketball mark)
+    # Colorado College: the tiger in its shield (1978-2019)
+    "2144": "30/5055/full/8284_colorado_college__tigers_-primary-1978.png",
+    # Denver: Denver Boone (1968-85)
+    "2172": "31/659/full/2765_denver_pioneers-primary-1968.png",
+    # Miami: the RedHawk's head (1997-2010)
+    "193": "32/749/full/miami_%28ohio%29_redhawks_logo_secondary_19975939.png",
+    # Omaha: the bull's head (1997-2003)
+    "2437": "33/5049/full/3861_nebraska_omaha__mavericks-secondary-1997.png",
+    # St. Cloud State: the husky's head (2000-13)
+    "2594": "34/5057/full/4031_st_cloud_state__huskies-secondary-2000.png",
+    # Western Michigan: the bronco leaping on the W (1994-98)
+    "2711": "35/910/full/western_michigan_broncos_logo_primary_19882722.png",
+
+    # the independents
+    # Lindenwood: the lion in his LU shirt (2009-12)
+    "2815": "32/6858/full/lindenwood_lions_logo_mascot_2009_sportslogosnet-7961.png",
+    # Stonehill: Ace the skyhawk in his aviator's cap (2005-12)
+    "284": "34/6861/full/stonehill_skyhawks_logo_primary_dark_2005_sportslogosnet-4633.png",
+}
 # 8.23.0: the clear pixels left round a retro mark kept LOGO_IMAGE_PX a
 # side - as many as ESPN leaves round its logos, so a mark stands as big
 # as the logo of the school it plays
@@ -9619,10 +9823,14 @@ RETRO_LOGO_MARGIN = 10
 
 def retro_logo_url(league, team):
     """Where a college basketball school's retro mark is (CBB_RETRO_LOGOS,
-    8.23.0), or "" for a school, or a league, without one."""
+    8.23.0), or "" for a school, or a league, without one. 8.25.0: in
+    college hockey a school's hockey mark (CHKY_RETRO_LOGOS), else its
+    basketball one."""
     if league not in RETRO_LOGO_LEAGUES:
         return ""
-    path = CBB_RETRO_LOGOS.get(str(team.get("id") or ""), "")
+    ident = str(team.get("id") or "")
+    path = (CHKY_RETRO_LOGOS.get(ident, "") if league == "chky" else "") or \
+        CBB_RETRO_LOGOS.get(ident, "")
     return SPORTSLOGOS + path if path else ""
 
 
@@ -9668,7 +9876,8 @@ def logo_groups(league, team, size=LOGO_SOURCE_PX):
     first group is a program's own cap mark, its second the school's logo;
     every other league has one group. 8.23.0: a college basketball school
     with a retro mark (CBB_RETRO_LOGOS) has that mark first, alone, and its
-    logo of today after it."""
+    logo of today after it; 8.25.0: a college hockey school too
+    (retro_logo_url)."""
     if league == "cbase":
         return cbase_logo_groups(team, size)
     urls = logo_urls(league, team, size)
@@ -9916,9 +10125,10 @@ class LogoStore:
                             if cleared is not decoded:
                                 decoded, changed = cleared, True
                         elif on_sportslogos(url):
-                            # a college basketball school's retro mark
-                            # (8.23.0): cleared, cut to the drawing and made
-                            # LOGO_IMAGE_PX a side, once, before it is kept
+                            # a college basketball or hockey school's retro
+                            # mark (8.23.0, 8.25.0): cleared, cut to the
+                            # drawing and made LOGO_IMAGE_PX a side, once,
+                            # before it is kept
                             decoded, changed = retro_logo_image(decoded), True
                         if changed:
                             blob = png_encode(*decoded)
@@ -10051,12 +10261,68 @@ class LeaderBlinks:
         self.changes = {}       # (player, tag, width) -> [(start, end)] of its new numbers
         self.players = {}       # player -> {"step": 0 lit first .. 2 * BLINK_TIMES, "at"}
         self.glows = {}         # 8.22.5: player -> {"step", "at"} of its photo's glow
+        self.values = {}        # 8.25.0: what number() and shots() last saw
+        self.fresh = []         # 8.25.0: the shot map's shots new at its blink
 
     def follow(self, game):
         """The game the Game Center shows: another one starts afresh."""
         if game != self.game:
             self.game = game
             self.seen, self.changes, self.players, self.glows = {}, {}, {}, {}
+            self.values, self.fresh = {}, []
+
+    def number(self, key, value):
+        """8.25.0: a number shown on its own (hockey's shots on goal, a side's,
+        under its score): True in a blink's lit half, False in its dark one,
+        None when it is not blinking - BLINK_TIMES blinks from the frame it
+        is first seen changed."""
+        old = self.values.get(key)
+        if value is None:
+            # a moment without it (the game file reloading) keeps the last
+            # one seen, so the number it comes back with still blinks
+            return self.lit(key)
+        self.values[key] = value
+        if old is not None and value != old:
+            self.players[key] = {"step": 0, "at": self.now}
+        return self.lit(key)
+
+    def shots(self, shots):
+        """8.25.0: a hockey shot map's shots (hockey_shots) as they show now:
+        those new since the last look blink BLINK_TIMES times, gone in each
+        blink's dark half - SHOT_GOAL_BLINKS times where one is a goal (a
+        shot seen before as a shot and now a goal is a new goal)."""
+        def mark(shot):
+            return (round(float(shot["x"]), 1), round(float(shot["y"]), 1), shot["side"],
+                    bool(shot.get("goal")))
+        marks = [mark(shot) for shot in shots if not shot.get("focus")]
+        old = self.values.get("shots")
+        if not marks and old:
+            return shots        # none for a moment (the game file reloading)
+        self.values["shots"] = marks
+        if old is not None:
+            left = list(old)
+            new = []
+            for one in marks:
+                if one in left:
+                    left.remove(one)
+                else:
+                    new.append(one)
+            if new:
+                self.fresh = new
+                times = SHOT_GOAL_BLINKS if any(one[3] for one in new) else BLINK_TIMES
+                self.players["shots"] = {"step": 0, "at": self.now, "times": times}
+        on = self.lit("shots")
+        if on is None or on or not self.fresh:
+            return shots
+        gone = list(self.fresh)
+        shown = []
+        for shot in shots:
+            one = mark(shot) if not shot.get("focus") else None
+            if one is not None and one in gone:
+                gone.remove(one)
+                continue
+            shown.append(shot)
+        return shown
 
     def advance(self, now):
         """A frame at `now`: each blink a step on whose step has lasted
@@ -10070,7 +10336,7 @@ class LeaderBlinks:
             # the next step counts from this frame: one that came late (the
             # loop busy a moment) never cuts the next half short
             state["at"] = now
-            if state["step"] >= 2 * BLINK_TIMES:
+            if state["step"] >= 2 * state.get("times", BLINK_TIMES):
                 del self.players[player]
                 self.changes = {key: ranges for key, ranges in self.changes.items()
                                 if key[0] != player}
@@ -10147,6 +10413,10 @@ class GlowBlinks:
 
     def __init__(self, blinks):
         self.blinks = blinks
+
+    def __getattr__(self, name):
+        # 8.25.0: the rest as LeaderBlinks has it (number, shots, lit)
+        return getattr(self.blinks, name)
 
     def line(self, player, tag, width, line, now=None):
         return self.blinks.line(player, tag, width, line, now)
@@ -10441,6 +10711,69 @@ BLINK_YELLOW = (255, 214, 0)
 LEADER_GLOW = (255, 255, 255)
 LEADER_GLOW_PULSES = 3
 LEADER_GLOW_FRAMES = 4
+# 8.25.0: hockey's shot map - a shot new since the last look blinks
+# BLINK_TIMES times, a goal SHOT_GOAL_BLINKS (it goes in each blink's dark
+# half); the shots on goal under each score blink BLINK_TIMES when they change
+SHOT_GOAL_BLINKS = 10
+# 8.25.0: basketball's possession P fades in and out the whole time a game is
+# on, in every Game Center style: BALL_PULSE seconds out and back in
+# BALL_PULSE_LEVELS shades, its faintest BALL_PULSE_LOW of the way from what
+# is behind it to its light. Between the screen's frames its cells alone are
+# drawn again (App.draw_pulse_only), so it costs next to nothing
+BALL_PULSE = 1.6
+BALL_PULSE_LEVELS = 7
+BALL_PULSE_LOW = 0.12
+
+
+def _ball_pulse_marks():
+    """Where in a pulse (0 to 1) the P's shade changes: its light rises as a
+    cosine, then falls."""
+    top = BALL_PULSE_LEVELS - 1
+    marks = []
+    for level in range(top):
+        rise = math.acos(1 - 2 * (level + 0.5) / top) / (2 * math.pi)
+        marks += [rise, 1 - rise]
+    return tuple(sorted(marks)) + (1.0,)
+
+
+BALL_PULSE_MARKS = _ball_pulse_marks()
+
+
+def ball_pulse_level(now):
+    """The possession P's shade at `now` (seconds): 0 faded out to
+    BALL_PULSE_LEVELS - 1 lit."""
+    phase = (now % BALL_PULSE) / BALL_PULSE
+    light = 0.5 - 0.5 * math.cos(2 * math.pi * phase)
+    return int(round(light * (BALL_PULSE_LEVELS - 1)))
+
+
+def ball_pulse_due(now):
+    """When (in now's terms) the P's shade next changes."""
+    start = now - now % BALL_PULSE
+    phase = (now - start) / BALL_PULSE
+    mark = next((m for m in BALL_PULSE_MARKS if m > phase + 1e-6), 1.0)
+    return start + mark * BALL_PULSE
+
+
+def ball_pulse_style(style, level, back=None):
+    """A pulsing span's style ('@RRGGBB~bq', '@RRGGBB:RRGGBB~bq' or
+    '=RRGGBB:RRGGBB~bq': 'q' marks it) in its shade for `level`, as a style
+    the palette knows: its colour that far from the colour behind it (the
+    style's own, else `back`, RRGGBB: the screen's)."""
+    head, _, mods = style.partition("~")
+    kind, body = head[:1], head[1:]
+    fg_hex, colon, bg_hex = body.partition(":")
+    fg = hex_to_rgb("#" + fg_hex) or (255, 201, 74)
+    bg = hex_to_rgb("#" + (bg_hex or back or "")) or (0, 0, 0)
+    part = BALL_PULSE_LOW + (1 - BALL_PULSE_LOW) * level / max(1, BALL_PULSE_LEVELS - 1)
+    shade = "%02X%02X%02X" % _mix(bg, fg, part)
+    mods = mods.replace("q", "")
+    return kind + shade + (colon + bg_hex if colon else "") + ("~" + mods if mods else "")
+
+
+def pulsing_style(style):
+    """Whether a span's style is the possession P's, which pulses."""
+    return bool(style) and style[0] in "@=" and "q" in style.partition("~")[2]
 
 
 def glow_phase(start, now, length):
@@ -11226,8 +11559,8 @@ def kitty_store(image_id, png):
 # UNDERLAYS[number] saying what it is - (key, maker(cell width, cell height)
 # -> PNG, cols, rows). The text is drawn over it, the cells' own backgrounds
 # under it; a row scrolled out of sight is simply not laid.
-UNDER_BASE = 880        # their picture numbers: 880-885
-UNDER_SLOTS = 6
+UNDER_BASE = 880        # their picture numbers: 880-889
+UNDER_SLOTS = 10        # 8.25.0: 10 (6 before): a hockey Game Center's bands as well
 UNDERLAYS = {}
 
 
@@ -11270,7 +11603,8 @@ def under_own_colours(key):
     `key`: (its key, the cell's width, its height), as Graphics.underlay
     has it."""
     inner = key[0] if isinstance(key, tuple) and key else None
-    return isinstance(inner, tuple) and inner[:1] == ("todaybands",)
+    # 8.25.0: the Game Center's team bands too (band_rows_png)
+    return isinstance(inner, tuple) and inner[:1] in (("todaybands",), ("bandrows",))
 
 
 def image_cells(image_id, cols, rows, first=0):
@@ -12304,16 +12638,15 @@ TILIX_FONT_SIZE = 12.0      # the size where Tilix's font names none
 TERMINAL_FONT_HELP = (
     "The font your terminal draws everything in. h and l step through the monospaced "
     "fonts installed here - the terminal's own first, then A to Z - and the terminal "
-    "changes to each a moment after the last step; enter lists them all to pick from "
-    "(/ filters the list); R puts the terminal's own back. In Kitty on this machine "
-    "sportst puts font_family at the end of kitty.conf, in a block of its own, and has "
-    "Kitty read the file again: the font changes at once and stays after sportst "
-    "closes (kitty.conf.sportst-backup keeps the file as it was before sportst first "
-    "changed it). In Tilix it sets the font of Tilix's default profile, at the size it "
-    "had: every Tilix window on that profile changes at once. Ghostty changes its font "
-    "only in new windows, so there, as in other terminals, enter copies the line for "
-    "its config instead. A new font changes the size of a cell, so the terminal's "
-    "columns and rows change with it: Font size, below, brings them back near.")
+    "changes to each a moment after the last step; enter lists them (/ filters); R "
+    "puts the terminal's own back. In Kitty sportst puts font_family at the end of "
+    "kitty.conf and has Kitty read the file again: the font changes at once and stays "
+    "after sportst closes (kitty.conf.sportst-backup keeps the file as it was). In "
+    "Tilix it sets the font of Tilix's default profile, at the size it had: every Tilix "
+    "window on that profile changes at once. Ghostty changes its font only in new "
+    "windows, so there, as in other terminals, enter copies the line for its config "
+    "instead. A new font changes the cell size, and so the terminal's columns and rows: "
+    "Font size, below, brings them back near.")
 
 
 def mono_families_from(text):
@@ -14869,7 +15202,8 @@ def closing_line_for(event, board=None):
 # advice on it. The results lay the day's (or week's) finished games out as
 # a scorecard and a table grouped by what sportst advised.
 
-READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p", "why")
+READ_PICK_KEYS = ("kind", "side", "line", "price", "book", "stars", "stake", "ev", "p", "why",
+                  "level")      # 8.25.0: the aggressiveness level it was picked at
 # 8.12.1: the result as a badge, one width, its colour the ground; 8.12.3: a
 # pill with rounded ends where the terminal draws them (a "(" style), and
 # the half results of a quarter line and a game called off
@@ -15093,6 +15427,7 @@ def betting_row(event, league, game, markets, table, summary, mode, top, min_edg
     pick = best_pick(bets)
     if pick:
         pick["why"] = pick_why(pick, model)          # 8.18.0
+        pick["level"] = BETTING.level                # 8.25.0: the aggressiveness it took
     return {"event": event, "line": shown, "market": market, "books": books, "snap": snap,
             "espn_line": espn, "model": model, "bets": bets, "pick": pick,
             "best": bets[0] if bets else None, "kalshi": kalshi, "fair": fair,
@@ -18846,6 +19181,42 @@ def chart_bars_png(spec, cw, ch):
             if x < X1 - 2:
                 raster_shape(buf, W, x + 0.6, top, X1, bottom, (120, 120, 120), alpha=0.32,
                              radius=2.0)
+    return png_encode(W, H, buf)
+
+
+def outlined_bars_png(spec, cw, ch):
+    """Focus's bars as a picture under their text (8.25.0: the team page's
+    margins, title odds and games to come): spec {'cols', 'rows', 'bars':
+    ((row, c0, c1, 'rrggbb'), ...), 'tracks': ((row, c0, c1), ...)}, c0
+    and c1 in cells with their fractions, so a bar is as long as its
+    number, not the next whole cell. A bar grows from c0 toward c1 (a
+    sliver at the least), nearly the row's height, flat in its colour
+    inside a dark outline of it: the bars of rows one above another never
+    run into one. A track: a faint line where a bar would reach."""
+    cw, ch = max(4, int(cw)), max(8, int(ch))
+    W, H = spec["cols"] * cw, spec["rows"] * ch
+    buf = bytearray(W * H * 4)
+    edge = 2 if ch >= 16 else 1                  # the outline
+    gap = max(1, int(round(ch * 0.1)))           # clear above and below a bar
+    least = 2 * edge + 3                         # the shortest bar, in pixels
+    for row, c0, c1 in spec.get("tracks") or ():
+        middle = row * ch + ch // 2
+        raster_shape(buf, W, c0 * cw + 1, middle - 1, c1 * cw - 1, middle + 1,
+                     (150, 150, 150), alpha=0.3)
+    for row, c0, c1, colour in spec.get("bars") or ():
+        rgb = hex_to_rgb("#" + str(colour or "").lstrip("#")) or (156, 150, 145)
+        start, end = c0 * cw, c1 * cw
+        if abs(end - start) < least:
+            end = start + (least if end >= start else -least)
+        left, right = max(0.0, min(start, end)), min(float(W), max(start, end))
+        top, bottom = row * ch + gap, (row + 1) * ch - gap
+        if right - left < 2 or bottom - top < 3:
+            continue
+        raster_shape(buf, W, left, top, right, bottom, _mix(rgb, (0, 0, 0), 0.62),
+                     radius=1.5)
+        if right - left > 2 * edge and bottom - top > 2 * edge:
+            raster_shape(buf, W, left + edge, top + edge, right - edge, bottom - edge, rgb,
+                         replace=True)
     return png_encode(W, H, buf)
 
 
@@ -37503,10 +37874,12 @@ def rate_bet(bet, event, model, min_edge):
         elif not sig_side.startswith("!"):
             disagree.append(name)
     # past the warning bar an edge is flagged, not rated; a long shot (+300
-    # and longer) is never rated, and its big edge is the bell curve's tail,
-    # not news, so it is not flagged either
-    bet["warn"] = ev > BETTING.edge_warn / 100.0 and (bet["price"] or 0) < 300
+    # and longer; 8.25.0: the aggressiveness level's) is never rated, and its
+    # big edge is the bell curve's tail, not news, so it is not flagged either
+    level = BET_LEVELS.get(BETTING.level) or BET_LEVELS["baseline"]
+    bet["warn"] = ev > BETTING.edge_warn / 100.0 and (bet["price"] or 0) < level["long"]
     capped = False
+    why = None
     if bet["warn"] and BETTING.news:
         # 8.18.0: why the edge is that big, and what becomes of the bet
         why, words, edge = explain_edge(bet, model, model.get("league"))
@@ -37516,11 +37889,20 @@ def rate_bet(bet, event, model, min_edge):
             ev = bet["ev"] = edge
             bet["p"] = (edge / (1 - (bet.get("push") or 0.0)) + 1) / bet["dec"]
             stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
+    if bet["warn"] and level["flagged"] and why not in ("news", "off") and bet.get("dec"):
+        # 8.25.0: Most aggressive bets the flagged edge (nothing found against
+        # it) at the warning bar's edge, two stars at most
+        edge = BETTING.edge_warn / 100.0
+        bet["warn"], capped = False, True
+        bet["flagged"] = True
+        ev = bet["ev"] = edge
+        bet["p"] = (edge / (1 - (bet.get("push") or 0.0)) + 1) / bet["dec"]
+        stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     if bet["warn"]:
         stars = 0
     elif stars:
         stars += track_stars(model.get("league"))
-    if (bet["price"] or 0) >= 300:
+    if (bet["price"] or 0) >= level["long"]:
         stars = 0                      # long shots: where a model is least trustworthy
     elif (bet["price"] or 0) >= 200 or capped:
         stars = min(stars, STAR_CAPPED)
@@ -37528,9 +37910,11 @@ def rate_bet(bet, event, model, min_edge):
     bet["agree"], bet["disagree"] = agree, disagree
     dec = bet["dec"]
     kelly = (bet["p"] * dec - 1) / (dec - 1) if dec > 1 else 0
-    # an eighth of the Kelly stake, as % of bankroll: the model's edges are
-    # estimates, and full Kelly on an over-estimated edge loses money
-    bet["stake"] = round(clamp(kelly / 8 * 100, 0.1, 2.0), 1) if bet["stars"] else 0.0
+    # an eighth of the Kelly stake (8.25.0: the level's share), as % of
+    # bankroll: the model's edges are estimates, and full Kelly on an
+    # over-estimated edge loses money
+    bet["stake"] = round(clamp(kelly * level["kelly"] * 100, 0.1, level["cap"]), 1) \
+        if bet["stars"] else 0.0
     return bet
 
 
@@ -37870,7 +38254,16 @@ def bet_mode_text(league, book, top, sources=True):
     """Where a league's lines come from, as the Betting tab's heading and
     --bets' say it (8.0.0: one wording for both). book is "avg", "best" or
     a sportsbook's name, top the books "avg" averages, sources whether
-    Action Network and Kalshi are asked."""
+    Action Network and Kalshi are asked. 8.25.0: an aggressiveness level
+    other than Baseline named after it."""
+    text = bet_mode_where(league, book, top, sources)
+    if BETTING.level != "baseline":
+        text += f" · {BET_LEVELS[BETTING.level]['name']}"
+    return text
+
+
+def bet_mode_where(league, book, top, sources=True):
+    """Where a league's lines come from (bet_mode_text's words)."""
     if league in ("ahl", "milb", "csoft"):
         return "sportst's projection only"
     if league == "chky":
@@ -37957,10 +38350,7 @@ def cli_read(config, args, width, timeout):
     mode = names.get(mode.lower(), mode)
     top = [n for n in (config.get("betting_top_books") or TOP_BOOKS_DEFAULT)
            if n in names.values()] or TOP_BOOKS_DEFAULT
-    try:
-        min_edge = max(0.5, float(config.get("betting_min_edge", 3.0)))
-    except (TypeError, ValueError):
-        min_edge = 3.0
+    min_edge = value_edge(config)         # 8.25.0: the aggressiveness level's
     sources = config.get("betting_sources", True)
     api, espn = Api(config.get("api_host", "site.api.espn.com")), Espn()
     book = LineBook()
@@ -38095,10 +38485,7 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
     mode = names.get(mode.lower(), mode)
     top = [n for n in (config.get("betting_top_books") or TOP_BOOKS_DEFAULT)
            if n in names.values()] or TOP_BOOKS_DEFAULT
-    try:
-        min_edge = max(0.5, float(config.get("betting_min_edge", 3.0)))
-    except (TypeError, ValueError):
-        min_edge = 3.0
+    min_edge = value_edge(config)         # 8.25.0: the aggressiveness level's
     api = Espn()
     sources = config.get("betting_sources", True)
     board = markets = None
@@ -38957,10 +39344,7 @@ def cli_kim(league, config, args, width, timeout, color):
     mode = names.get(mode.lower(), mode)
     top = [n for n in (config.get("betting_top_books") or TOP_BOOKS_DEFAULT)
            if n in names.values()] or TOP_BOOKS_DEFAULT
-    try:
-        min_edge = max(0.5, float(config.get("betting_min_edge", 3.0)))
-    except (TypeError, ValueError):
-        min_edge = 3.0
+    min_edge = value_edge(config)         # 8.25.0: the aggressiveness level's
     if league not in BET_LEAGUES:
         return [Line().add(f"Ask Kim covers the leagues with betting lines: "
                            f"{', '.join(LEAGUE_SHORT[k] for k in LEAGUE_ORDER if k in BET_LEAGUES)}.",
@@ -43280,8 +43664,13 @@ def info_scoreboard(league):
     sections = [("This screen", [
         _p("Today's games (this week's in football) on the left, the highlighted one in "
            "detail on the right. j / k move; enter opens the scouting report before a "
-           "game and the box score once it starts; Z opens the Game Center. c shows one "
-           "conference or division"
+           "game and the box score once it starts; Z opens the Game Center. "
+           + ("" if is_olympic(league) else
+              "t shows the whole week's games"
+              + (" (ESPN's week)" if LEAGUES[league]["week_based"] else
+                 ", Sunday to Saturday, each with its day")
+              + " and t again today's; h / l then step a week. ")
+           + "c shows one conference or division"
            + (f" (or the {short_group(TOP25_GROUP, league)}, the ranked teams)"
               if league in COLLEGE_LEAGUES else "")
            + ", / finds a team, o shows only the live games (o again shows them all). "
@@ -43289,7 +43678,11 @@ def info_scoreboard(league):
            + (" A program with its own cap mark shows it (Arkansas's A, Florida's F, "
               "LSU's interlocking letters); the rest show the school's logo."
               if league == "cbase" else "")
-           + (" A school with a retro mark shows it (Michigan's wolverine in a "
+           + (" A school with a retro mark shows it (Minnesota's Goldy skating with "
+              "his stick, Denver Boone, Michigan Tech's husky in its ring), from "
+              "SportsLogos.Net; the rest show the school's logo."
+              if league == "chky" else
+              " A school with a retro mark shows it (Michigan's wolverine in a "
               "sailor's cap, UCLA's Joe Bruin, Florida's gator in his F sweater), "
               "men's and women's alike, from SportsLogos.Net; the rest show the "
               "school's logo." if league in RETRO_LOGO_LEAGUES else "")),
@@ -45140,8 +45533,8 @@ def info_track(app, league):
 def info_betting(league):
     sections = [("This screen", [
         _p("Every game yet to start, the books' lines beside sportst's read, in one of "
-           "five styles (Y, or Settings, Betting; one style for every league). sportst's "
-           "numbers (winner, bet, edge rating, stake) are always in its colour (gold; the "
+           "five styles (Y; one for every league). sportst's "
+           "numbers (winner, bet, edge rating, stake) are in its colour (gold; the "
            "scheme's accent in the Ledger) under SPORTST labels, the books' in steel blue "
            "under THE BOOKS (MARKET on the Stadium board). Value picks come first, "
            "ranked, then the other games, then the picked game's detail: the books' "
@@ -45161,9 +45554,8 @@ def info_betting(league):
                   "game; j / k still move) so the cards get the screen; space again "
                   "unrolls it. A click on the slate's ▼ (top right) or the rolled-up line "
                   "does the same"),
-        ("games 1-7 of 24", "on the slate's bottom edge: the games shown (j / k, the page "
-                            "keys or the wheel reach the rest); at its left, how many "
-                            "have started"),
+        ("games 1-7 of 24", "on the slate's bottom edge: the games shown (j / k or the "
+                            "wheel reach the rest); at its left, how many have started"),
         ("Bet slips", "each of sportst's bets on a slip card, four across where they fit; "
                       "then every game on a ruled board"),
         ("Stadium board", "the picked game on a scoreboard (MARKET, the game and "
@@ -45228,8 +45620,8 @@ def info_betting(league):
                         "for sportst's record in the league (one once 200 picks have "
                         "beaten the closing line by one standard error, two by two); one "
                         "off once 50 have lost to it by two. An edge past the warning bar "
-                        "is first checked against the news (Settings, Betting, Check the "
-                        "news): news against the bet that sportst's reads cannot know "
+                        "is first checked against the news (Check the news): "
+                        "news against the bet that sportst's reads cannot know "
                         "drops it ('news: ...'); a stale line (a book still at the opening "
                         "number after the market moved on), or an edge made only by moves "
                         "still to come (rest, the wind, news already priced), is rated on "
@@ -45240,15 +45632,16 @@ def info_betting(league):
                         "the market has moved against it since the open), not rated: an "
                         "edge that big is nearly always news sportst lacks. In college "
                         "basketball a spread or total read 12 hours or more before the "
-                        "start is an early read instead (the reads lead the market, which "
-                        "more often than not moves their way by the close), rated with its "
-                        "edge held to the warning bar, two stars at most. Moneylines of "
-                        "+300 or longer are never picked or flagged; +200 or more stops at "
-                        "two stars"),
+                        "start is an early read instead (the market tends to move its "
+                        "way), rated with its edge held to the warning bar, two stars at "
+                        "most. Moneylines of +300 or longer (+400 at Most aggressive) are "
+                        "never picked or flagged; +200 or more stops at two stars"),
         ("STAKE", "a suggested size in units (1u = 1% of your bankroll): an eighth of the "
                   "Kelly-criterion stake, capped at 2u. Kelly grows a bankroll fastest "
                   "when the edge is real; an eighth allows for sportst's edges being "
                   "estimates"),
+        ("AGGRESSIVENESS", "Settings, Betting: More or Most aggressive picks from smaller "
+                           "edges, with bigger stakes"),
     ]), ("The detail: THE BOOKS", [
         ("book rows", "each sportsbook's spread (with price), total (over/under prices) "
                       "and moneyline; bold rows are the books averaged, the best moneyline "
@@ -45678,8 +46071,8 @@ def info_team_page(league, style, back="esc goes back to the standings"):
             ("Home · Away", "the records at home and on the road"),
             (f"{made} · {let}", f"{score_noun(league)} scored and allowed a game"),
             ("1 SCHEDULE", "a game a row: the date, the opponent and its record, the "
-                           "result, the margin as a bar (right and green for a win, left "
-                           "and red for a loss, the season's widest margin the longest), "
+                           "result in its colour, the margin as an outlined bar (right and "
+                           "green a win, left and red a loss, the widest the longest), "
                            "the record after it, the network and venue. V: the season"),
             ("2 SEASON", "the season's chart across the screen, then cards: the splits, "
                          "by the numbers, the report card, the next game, the road ahead, "
@@ -45705,18 +46098,18 @@ def info_team_page(league, style, back="esc goes back to the standings"):
                "screen, two on a narrower one), each shown where it fits whole. Y, or a "
                "click on 'Y focus' at the top, switches to Focus in every league "
                "(Settings keeps it). " + keys),
-            ("the masthead", "the place, the nickname in block letters in the team's "
-                             "colour and the logo; the league, the season and the place "
-                             "in the standings (one line on a small screen)"),
+            ("the masthead", "the place, the nickname in block letters on a gradient of "
+                             "the team's colour, and the logo; the league, the season and "
+                             "its place (one line on a small screen)"),
             ("the summary", "the record and the place, the last result, the records at "
                             "home and away (and against ranked teams), and the next game: "
                             "who, where, when, on which network"),
             ("1 THE SCHEDULE", "a game a row: the date, vs or at, the opponent's logo and "
-                               "name, then the result (■ green for a win, red for a loss) "
-                               "or the start time; each month a heading with its record. "
+                               "name, the result in green (a win), red (a loss) or gold (a "
+                               "tie), or the start time; each month a heading with its record. "
                                "It scrolls with the picked game"),
-            ("2, 3 …", "the standings, the splits, by the numbers, the next game (with the "
-                       "opponent's logo), the season's chart, the report card, the road "
+            ("2, 3 …", "the standings, the splits, by the numbers, the next game (with its "
+                       "logo), the season's chart, the report card, the road "
                        "ahead and the title odds, numbered in reading order"),
         ])
     return [first, ("The schedule's words", words), ("The season's words", season)] + \
@@ -47411,13 +47804,18 @@ HELP_TEXT = [
     ("CBB logos", "men's and women's college basketball show a school's retro mark where "
                   "it has one (Michigan's wolverine in a sailor's cap, UCLA's Joe Bruin, "
                   "Florida's gator in his F sweater), else the school's logo"),
+    ("CHKY logos", "college hockey shows a school's retro mark where it has one "
+                   "(Minnesota's Goldy skating with his stick, Wisconsin's Bucky in "
+                   "front of the W, Denver Boone), else the school's logo"),
     ("", ""),
     ("Time", ""),
-    ("h / l  ← →  [ ]", "previous / next day (week, in week mode; Games, in the Olympics)"),
-    ("T", "back to today, the current week, or the current Games"),
+    ("h / l  ← →  [ ]", "previous / next day (week, showing a week; Games, in the Olympics)"),
+    ("T", "today's games, then the whole week's (football: ESPN's week; the rest: "
+          "Sunday to Saturday), in turn; from another day or week back to today or "
+          "this week; the current Games in the Olympics"),
     ("D", "jump to a date: 2026-09-13, 09/13, 13, yesterday or tomorrow"),
     ("C", "calendar: game days lit, ★ your teams; enter goes to that day"),
-    ("W", "toggle week mode / day mode (football only)"),
+    ("W", "the week round the day shown, or the day again"),
     ("", ""),
     ("Filtering", ""),
     ("/", "find a team: Scoreboard, Standings, Stats, Betting; empty clears"),
@@ -47565,6 +47963,10 @@ HELP_TEXT = [
           "best price (the Kalshi and Polymarket exchanges too), or one sportsbook"),
     ("s", "best bets first, ranked / start-time order"),
     ("M", "value picks only"),
+    ("aggressiveness", "Settings, Betting, Aggressiveness: Baseline (sportst's own "
+                       "engine), More aggressive (more picks, bigger stakes) or Most "
+                       "aggressive (more again, and edges past the warning bet); the "
+                       "heading names any level but Baseline (8.25.0)"),
     ("enter", "the scouting report for that game"),
     ("$", "Ask Kim: the week's three best bets, from Kim himself"),
     ("enter, R  (Kim)", "skip to the end of his picks, then close · ask him again"),
@@ -47617,7 +48019,14 @@ HELP_TEXT = [
                  "for three seconds; a final's winner on the Scoreboard for five"),
     ("blink (Z)", "a leader's numbers that change blink five times, a yellow square "
                   "round the photo with them (in Broadcast the photo's outline pulses "
-                  "three times in a white glow, the name white without one)"),
+                  "three times in a white glow, the name white without one); hockey's "
+                  "shots on goal blink five times as they change, a new shot on the rink "
+                  "five times, a goal ten, in every style (8.25.0)"),
+    ("pulse (Z)", "basketball: the yellow P of the team with the ball fades in and out "
+                  "the whole time, in every style (8.25.0)"),
+    ("bands (Z)", "hockey: each goal's line and each goalie's on a faint band of the "
+                  "team's colour, as faint as Today's league bands (Standard, Broadcast "
+                  "and Square cards; 8.25.0)"),
     ("★ alerts", "your teams' starts, scores and finals flash on the bottom line; a "
                  "score flashes TOUCHDOWN ARKANSAS over the BottomLine for three seconds"),
     ("Settings O", "Game day: Around the Leagues on / off / auto, the live wire, "
@@ -50394,8 +50803,18 @@ def espn_team_schedule(league, team_id, timeout=15):
             game["record"] = "-".join(str(tally[k]) for k in "WDL") if letter in tally else ""
     return {"games": games,
             "season": clean(dig(data, "season", "displayName", default="") or ""),
-            "standing": clean(dig(data, "team", "standingSummary", default="") or ""),
+            "standing": espn_standing(dig(data, "team", "standingSummary", default="")),
             "record": clean(dig(data, "team", "recordSummary", default="") or "")}
+
+
+def espn_standing(text):
+    """ESPN's "1st in AFC West" for a team, or '' where it names no group:
+    college hockey's is "1st in null" (8.25.0), so the standings' own words
+    stand in (standings_place)."""
+    text = clean(text or "") if isinstance(text, str) else ""
+    if re.search(r"\bin\s+(?:null|none|undefined)?\s*$", text, re.I):
+        return ""
+    return text
 
 
 def schedule_focus(games):
@@ -52969,24 +53388,18 @@ def tp_breadcrumb(tp, cv, width):
                         lambda t=team: app.open_roster(t) or True, None))
 
 
-def tp_light(tp, result, glyph="■"):
-    """A square light in a result's colour."""
-    if not result:
-        return (glyph, bst(tp.ink["rule"]))
-    return (glyph, bst(tp.tone_ink(result[2]), None, True))
-
-
 def tp_game_cells(tp, game, room=None):
     """A schedule row's result (or the time and how it stands to come) for
-    `room` columns."""
+    `room` columns: 8.25.0, the result and score in the result's colour
+    (green a win, red a loss, gold a tie, a draw or a hockey loss in
+    overtime or a shootout), no square light before them."""
     result = tp.result(game)
     if result:
         mark, score, tone, extra, _ = result
-        res = [tp_light(tp, result), (f" {mark} ", bst(tp.tone_ink(tone), None, True)),
-               (f"{score}{extra}", bst(tp.ink["bright"]))]
+        res = [(f"{mark} {score}{extra}", bst(tp.tone_ink(tone), None, True))]
     else:
-        text, tone = tp.status(game, None if room is None else room - 2)
-        res = [("□ ", bst(tp.ink["rule"])), (text, bst(tp.tone_ink(tone)))]
+        text, tone = tp.status(game, room)
+        res = [(text, bst(tp.tone_ink(tone)))]
     return result, res
 
 
@@ -53244,21 +53657,26 @@ def tp_bc_next(tp, width):
     if game.get("state") == "in":
         when = tp.status(game)[0]
     away = tp.where(game) == "at"
-    left, right = (theirs, ours) if away else (ours, theirs)
+    # 8.25.0: the team always on the left, as its schedule reads ("ARS AT
+    # CRY" on the road, "TB VS STL" at home); the opponent came first away
+    left, right = ours, theirs
     lw = max(6, tp_width(left))
     lines = []
-    ab_l = (opp.get("abbr") if away else tp.team.get("abbr")) or "?"
-    ab_r = (tp.team.get("abbr") if away else opp.get("abbr")) or "?"
+    ab_l = tp.team.get("abbr") or "?"
+    ab_r = opp.get("abbr") or "?"
+    # the logos' other rows as wide as the middle one, with the names, so
+    # the right logo's rows stay one over another (8.25.0)
+    name_l, name_r = f"  {ab_l:>4}  ", f"  {ab_r:<4}  "
+    middle = len(name_l) + 2 + len(name_r)
     for index in range(3):
         line = Line()
         piece = left[index] if index < len(left) else Line()
         line.extend(piece)
         line.add(" " * (lw - len(piece.text)), "normal")
         if index == 1:
-            line.add(f"  {ab_l:>4}  ", "bold").add("AT" if away else "VS", "muted").add(
-                f"  {ab_r:<4}  ", "bold")
+            line.add(name_l, "bold").add("AT" if away else "VS", "muted").add(name_r, "bold")
         else:
-            line.add(" " * 16, "normal")
+            line.add(" " * middle, "normal")
         piece = right[index] if index < len(right) else Line()
         line.extend(piece)
         line.add(" " * (lw - len(piece.text)), "normal")
@@ -53295,7 +53713,7 @@ def tp_bc_next(tp, width):
                 line.add("  ", "normal").add(tv, "(tabsel")
         lines.append(fit_line(line, width))
     if tp.line_text:
-        pad = lw * 2 + 16
+        pad = lw * 2 + middle
         lines.append(fit_line(Line().add(" " * pad + "   Line ", "muted").add(
             tp.line_text, "bold"), width))
     return lines
@@ -53421,10 +53839,20 @@ def tp_this_game(tp, game, width):
         name = game.get("opp_name") or game.get("opp") or name
     out.append(Line().add(f"{tp.where(game)} ", "muted").add(
         f"{rank}{name}"[:max(1, room - 3)], THEME.style(tp.league, opp, bold=True)))
-    bits = [b for b in (tp.opp_record(game), standings_place(
-        tp.index.get(str(game.get("opp_id") or "")), tp.league)) if b]
-    if bits:
-        out.append(Line().add(" · ".join(bits), "dim"))
+    record = tp.opp_record(game)
+    place = standings_place(tp.index.get(str(game.get("opp_id") or "")), tp.league)
+    # 8.25.0: the record and place whole where they fit, the place shorter
+    # ("3rd in AL East", "18th in Premier League") or left out where not -
+    # never cut off mid-word at the panel's edge
+    compact = re.sub(r"\bAmerican League\b", "AL",
+                     re.sub(r"\bNational League\b", "NL", place)).replace(" in the ", " in ")
+    text = ""
+    for bits in ((record, place), (record, compact), (record,), (place,), (compact,)):
+        text = " · ".join(b for b in bits if b)
+        if len(text) <= room:
+            break
+    if text:
+        out.append(Line().add(clip(text, room), "dim"))
     out.append(Line())
     text, tone = tp.status(game, room)
     if game.get("state") != "in":
@@ -53519,10 +53947,10 @@ def tp_guide_schedule(app, tp, cv, x, y, w, bottom):
         result = tp.result(game)
         rx = x + w - res_w
         if result:
+            # 8.25.0: the result and score in its colour, no light before it
             mark, score, tone, extra, _ = result
-            cv.spans(rx, yy, [("■ ", bst(tp.tone_ink(tone))),
-                              (f"{mark} {score}{extra}"[:res_w - 2],
-                               bst(ink["bright"], None, True))])
+            cv.put(rx + 2, yy, f"{mark} {score}{extra}"[:res_w - 2],
+                   bst(tp.tone_ink(tone), None, True))
         else:
             text, tone = tp.status(game, res_w - 2)
             cv.put(rx + 2, yy, text[:res_w - 2], bst(tp.tone_ink(tone)))
@@ -53610,6 +54038,67 @@ def tp_guide_section(tp, cv, x, y, w, bottom, number, key, section):
     return y + len(lines) + 1
 
 
+def tp_banner_base(tp):
+    """8.25.0: the colour of the Media guide's masthead band (RRGGBB): the
+    team's own (its second colour where its own is near black), raised
+    where it is too dark to show and darkened where white letters would not
+    read on it."""
+    rgb = hex_to_rgb(tp.color) or (90, 90, 90)
+    if max(rgb) < 40:
+        rgb = hex_to_rgb("#" + str(tp.team.get("alt_color") or "").lstrip("#")) or \
+            (70, 76, 86)
+    rgb = lift(rgb, 0.5)            # a navy bright enough to show as blue
+    for _ in range(16):
+        if _contrast((255, 255, 255), rgb) >= 3.2:
+            break
+        rgb = _mix(rgb, (0, 0, 0), 0.12)
+    return "%02X%02X%02X" % rgb
+
+
+def tp_banner_png(spec, cw, ch):
+    """8.25.0: the Media guide's masthead band under its text, the
+    Broadcast concept's banner (Dec 2026): spec {'cols', 'rows', 'color'
+    (RRGGBB), 'fade'}. The team's colour from the left, clearing into the
+    page `fade` of the way across (it meets the page's own black, CRT
+    mode's too), with fine diagonal stripes and a lighter sheen along the
+    top. Made a row at a time from ready rows: quick enough for the main
+    thread."""
+    cw, ch = max(4, int(cw)), max(8, int(ch))
+    W, H = spec["cols"] * cw, spec["rows"] * ch
+    base = hex_to_rgb("#" + str(spec.get("color") or "")) or (90, 90, 90)
+    fade = max(0.2, float(spec.get("fade") or 0.8))
+    alphas = []
+    for x in range(W):
+        t = min(1.0, x / max(1, W - 1) / fade)
+        alphas.append(int(round(255 * (1 - t * t * (3 - 2 * t)))))
+    steps = 8
+    ready = {}
+
+    def rows_for(level):
+        if level not in ready:
+            lit = _mix(base, (255, 255, 255), 0.10 * level / steps)
+            dim = _mix(lit, (0, 0, 0), 0.12)
+            plain, striped = bytearray(W * 4), bytearray(W * 4)
+            for x, a in enumerate(alphas):
+                plain[x * 4:x * 4 + 4] = bytes((lit[0], lit[1], lit[2], a))
+                striped[x * 4:x * 4 + 4] = bytes((dim[0], dim[1], dim[2], a))
+            ready[level] = (plain, striped)
+        return ready[level]
+    out = []
+    for y in range(H):
+        sheen = max(0.0, 1.0 - y / (H * 0.55))
+        plain, striped = rows_for(int(round(sheen * steps)))
+        row = bytearray(plain)
+        x = (-y) % 18 - 18                  # a stripe 3 pixels wide every 18
+        while x < W:
+            a, b = max(0, x), min(W, x + 3)
+            if b > a:
+                row[a * 4:b * 4] = striped[a * 4:b * 4]
+            x += 18
+        out.append(bytes(row))
+    return png_encode(W, H, b"".join(out))
+
+
 def tp_guide(app, tp, W, H):
     """A media guide's page: a masthead (the nickname in block letters in
     the team's colour over a double rule; one line on a small screen), the
@@ -53635,19 +54124,36 @@ def tp_guide(app, tp, W, H):
     if big:
         logo = tp_logo(tp, tp.team, 10, 5)
         lw = tp_width(logo)
+        # 8.25.0: the masthead on a band of the team's colour fading into
+        # the page (the Broadcast concept's banner), the name on it in
+        # white; the band stops short of the logo, which a picture under
+        # the text would cover in Kitty
+        band_w = W - lw - 2
+        base = tp_banner_base(tp)
+        if not UNDER["on"]:
+            for x in range(band_w):          # in text: a colour a column
+                t = min(1.0, x / max(1, band_w - 1) / 0.8)
+                cv.fill(x, 1, 1, 5, tp_mix(base, ink["bg"], t * t * (3 - 2 * t)))
         if place:
             cv.put(1, 1, "   ".join(" ".join(word) for word in place.upper().split()),
-                   bst(ink["text"], None, True), W - lw - 4)
+                   bst("#E4E8EE", None, True), W - lw - 4)
         right_w = max((len(f) for f in facts), default=0)
         letters = tp_letters(nick)
         if max(len(r) for r in letters) > W - lw - right_w - 8:
             letters = tp_letters(team.get("abbr") or nick[:8])
         for index, row in enumerate(letters):
-            cv.put(1, 2 + index, row, bst(tp.color, None, True, True))
+            cv.put(1, 2 + index, row, bst("#FFFFFF", None, True))
         tp_blit(cv, W - lw - 1, 1, logo)
         for index, text in enumerate(facts):
             cv.put(W - lw - 4 - len(text), 2 + index, text,
                    bst(ink["bright"] if not index else ink["dim"], None, not index))
+        if UNDER["on"] and band_w > 8:
+            spec = {"cols": band_w, "rows": 5, "color": base, "fade": 0.8}
+            number = underlay_number(("tpbanner", repr(spec)),
+                                     lambda cw, ch, sp=spec: tp_banner_png(sp, cw, ch),
+                                     band_w, 5)
+            for row in range(5):
+                cv.put(0, 1 + row, " ", f"!u:{number}:{row}|")
         rule_y = 6
         summary_rows = 3
     else:
@@ -53776,27 +54282,25 @@ def tp_focus(app, tp, W, H, view):
     draw(app, tp, cv, 0, body, W, BH)
 
 
-def tp_margin_bar(tp, margin, top, half):
+def tp_margin_bar(tp, margin, top, half, picture=False):
     """A game's margin as a bar either side of a middle line, `half` cells a
-    side."""
+    side, in whole cells of "▆" (8.25.0: lower than the row, so the bars of
+    games one under another stay apart); with `picture` the middle line
+    alone, the bar a picture under it (tp_focus_schedule)."""
     ink = tp.ink
     if margin is None:
         return [(" " * half, None), ("┊", bst(ink["rule"])), (" " * half, None)]
-    size = abs(margin) / max(1, top) * half
-    full = int(size)
-    part = size - full
+    if not margin:
+        return [(" " * half, None), ("◆", bst(ink["star"])), (" " * half, None)]
+    axis = ("│", bst(ink["rule"]))
+    if picture:
+        return [(" " * half, None), axis, (" " * half, None)]
+    cells = clamp(int(round(abs(margin) / max(1, top) * half)), 1, half)
     if margin > 0:
-        eighths = " ▏▎▍▌▋▊▉"
-        tail = eighths[int(part * 8)] if full < half else ""
-        bar = ("█" * full + tail.strip())[:half]
-        return [(" " * half, None), ("│", bst(ink["rule"])),
-                (bar, bst(ink["good"])), (" " * (half - len(bar)), None)]
-    if margin < 0:
-        bar = ("▐" if part >= 0.5 and full < half else "") + "█" * full
-        bar = bar[-half:]
-        return [(" " * (half - len(bar)), None), (bar, bst(ink["bad"])),
-                ("│", bst(ink["rule"])), (" " * half, None)]
-    return [(" " * half, None), ("◆", bst(ink["star"])), (" " * half, None)]
+        return [(" " * half, None), axis, ("▆" * cells, bst(ink["good"])),
+                (" " * (half - cells), None)]
+    return [(" " * (half - cells), None), ("▆" * cells, bst(ink["bad"])), axis,
+            (" " * half, None)]
 
 
 def tp_focus_widths(w, football, rec=7, their=9):
@@ -53858,6 +54362,10 @@ def tp_focus_schedule(app, tp, cv, x0, y0, w, h):
     logos = [None] * view
     selected = -1
     logo_x = x0 + 1 + (s["week"] + 1 if football else 0) + s["date"] + 1 + 4
+    # 8.25.0: where pictures go under the text, the margins are one picture
+    # of outlined bars at their exact lengths (outlined_bars_png)
+    picture = UNDER["on"]
+    bars, marks = [], []
     for slot in range(view):
         index = offset + slot
         if index >= len(rows):
@@ -53904,14 +54412,22 @@ def tp_focus_schedule(app, tp, cv, x0, y0, w, h):
         # a game under way has no margin yet: its clock may run on into the
         # margin's columns ("LIVE 3-0 End of 2nd")
         spare = (2 * half + 2) if half and not tp.result(game) else 0
-        result, res = tp_game_cells(tp, game, s["res"] - 1 + spare)
+        result, res = tp_game_cells(tp, game, s["res"] - 2 + spare)
         cv.spans(x + 1, y, res, x + s["res"] + spare)
         x += s["res"] + 1
         if half:
             margin = (game["us"] - game["them"]) if result and game.get("us") is not None \
                 else None
             if result or game.get("state") != "in":
-                cv.spans(x, y, tp_margin_bar(tp, margin, top, half))
+                cv.spans(x, y, tp_margin_bar(tp, margin, top, half, picture))
+                if picture and margin:
+                    # from beside the middle line, out as far as the margin
+                    axis = half + 0.5
+                    size = min(1.0, abs(margin) / top) * half
+                    sign = 1 if margin > 0 else -1
+                    bars.append((slot, axis + 0.15 * sign, axis + size * sign,
+                                 ink["good"] if margin > 0 else ink["bad"]))
+                    marks.append((slot, x, y))
             x += 2 * half + 2
         if s["rec"]:
             cv.put(x, y, f" {game.get('record') or ''}"[:s["rec"]], bst(ink["dim"]))
@@ -53926,6 +54442,14 @@ def tp_focus_schedule(app, tp, cv, x0, y0, w, h):
                 cv.put(x, y, " " + cut_text(text, room - 1), bst(ink["dim"]))
         tp.hots.append((y, x0, x0 + w, lambda i=row["index"]: app.click_schedule(i),
                         lambda i=row["index"]: app.click_schedule(i, True)))
+    if marks:
+        cols = 2 * half + 1
+        spec = {"cols": cols, "rows": view, "bars": tuple(bars)}
+        number = underlay_number(("tpmargins", repr(spec)),
+                                 lambda cw, ch, sp=spec: outlined_bars_png(sp, cw, ch),
+                                 cols, view)
+        for slot, mx, my in marks:
+            cv.put(mx, my, " ", f"!u:{number}:{slot}|")
     tp_note_logos(tp, y0 + 2, logo_x, logos, selected=selected)
 
 
@@ -54095,15 +54619,15 @@ def tp_focus_h2h(app, tp, cv, x0, y0, w, h, rows):
         for game in games:
             result = tp.result(game)
             if result:
+                # 8.25.0: the result and score in its colour, as the
+                # schedule has them, not on a green or red chip
                 mark, score, tone, extra, _ = result
-                chip = tp.tone_ink(tone)
-                piece = [(f" {mark} ", bst("#0B0D11", chip, True)),
-                         (f" {score}{extra} ", bst(ink["bright"], ink["plate"])),
-                         (f" {tp.where(game)} ", bst(ink["muted"], ink["plate"]))]
+                piece = [(f" {mark} {score}{extra} ", bst(tp.tone_ink(tone), ink["plate"],
+                                                          True)),
+                         (f"{tp.where(game)} ", bst(ink["muted"], ink["plate"]))]
             else:
-                text = f" {tp.day(game, '%b %-d')} {tp.where(game)} "
-                piece = [(" □ ", bst(ink["rule"], ink["plate"])),
-                         (text, bst(ink["star"], ink["plate"]))]
+                piece = [(f" {tp.day(game, '%b %-d')} ", bst(ink["star"], ink["plate"])),
+                         (f"{tp.where(game)} ", bst(ink["muted"], ink["plate"]))]
             size = sum(len(t) for t, _ in piece)
             if x + size > x0 + w - 1:
                 break
@@ -54128,6 +54652,8 @@ def tp_focus_field(app, tp, cv, x0, y0, w, h):
         shown = shown[:room - 2] + [-1, place]
     top = board[0]["chance"] or 1.0
     bar_w = max(4, w - 30)
+    picture = UNDER["on"]           # 8.25.0: outlined bars at their exact lengths
+    bars, marks = [], []
     for index, at in enumerate(shown):
         y = y0 + 1 + index
         if at == -1:
@@ -54142,10 +54668,26 @@ def tp_focus_field(app, tp, cv, x0, y0, w, h):
         cv.put(x0 + 6, y, label[:14], bst(ink["bright"] if me else ink["text"], None, me))
         chance = row["chance"] * 100
         text = f"{chance:.1f}%" if chance >= 0.95 else f"{chance:.2f}%"
-        filled = max(1, int(round(row["chance"] / top * bar_w)))
-        cv.put(x0 + 21, y, "▆" * filled, bst(tp.color if me else ink["accent"]))
+        if picture:
+            # the team's own bar in its colour raised to read on its row
+            # (the Seahawks' navy on the navy row was lost)
+            own = "%02X%02X%02X" % lift(hex_to_rgb(tp.color) or (156, 150, 145), 0.75)
+            bars.append((index, 0.0, clamp(row["chance"] / top, 0.0, 1.0) * bar_w,
+                         own if me else ink["accent"]))
+            marks.append((index, y))
+        else:
+            filled = max(1, int(round(row["chance"] / top * bar_w)))
+            cv.put(x0 + 21, y, "▆" * filled, bst(tp.color if me else ink["accent"], None,
+                                                 False, me))
         cv.put(x0 + 22 + bar_w, y, f"{text:>6}", bst(ink["bright"] if me else ink["dim"],
                                                     None, me), x0 + w - 1)
+    if marks:
+        spec = {"cols": bar_w, "rows": len(shown), "bars": tuple(bars)}
+        number = underlay_number(("tpodds", repr(spec)),
+                                 lambda cw, ch, sp=spec: outlined_bars_png(sp, cw, ch),
+                                 bar_w, len(shown))
+        for index, y in marks:
+            cv.put(x0 + 21, y, " ", f"!u:{number}:{index}|")
 
 
 def tp_focus_players(app, tp, cv, x0, y0, w, h):
@@ -54355,6 +54897,8 @@ def tp_focus_outlook(app, tp, cv, x0, y0, w, h):
     wide = rw >= 60
     name_w = 22 if wide else max(6, rw - 13 - 9)
     bar_w = max(4, rw - 52) if wide else 0
+    picture = UNDER["on"] and wide  # 8.25.0: outlined bars on a faint track
+    bars, tracks, marks = [], [], []
     for index, game in enumerate(rest[:max(0, h - 2)]):
         yy = y0 + 1 + index
         row = tp.index.get(str(game.get("opp_id") or ""))
@@ -54365,13 +54909,26 @@ def tp_focus_outlook(app, tp, cv, x0, y0, w, h):
         if pct is None:
             continue
         if wide:
-            filled = int(round(pct * bar_w))
             tone = ink["bad"] if pct >= 0.6 else ink["star"] if pct >= 0.45 else ink["good"]
-            cv.put(rx + 41, yy, "■" * filled, bst(tone))
-            cv.put(rx + 41 + filled, yy, "·" * (bar_w - filled), bst(ink["rule"]))
+            if picture:
+                tracks.append((index, 0.0, bar_w))
+                bars.append((index, 0.0, clamp(pct, 0.0, 1.0) * bar_w, tone))
+                marks.append((index, yy))
+            else:
+                filled = int(round(pct * bar_w))
+                cv.put(rx + 41, yy, "■" * filled, bst(tone))
+                cv.put(rx + 41 + filled, yy, "·" * (bar_w - filled), bst(ink["rule"]))
             cv.put(rx + 42 + bar_w, yy, _pct3(pct), bst(ink["bright"]), rx + rw - 1)
         else:
             cv.put(rx + rw - 7, yy, _pct3(pct), bst(ink["bright"]), rx + rw - 1)
+    if marks:
+        count = max(index for index, _ in marks) + 1
+        spec = {"cols": bar_w, "rows": count, "bars": tuple(bars), "tracks": tuple(tracks)}
+        number = underlay_number(("tpahead", repr(spec)),
+                                 lambda cw, ch, sp=spec: outlined_bars_png(sp, cw, ch),
+                                 bar_w, count)
+        for index, yy in marks:
+            cv.put(rx + 41, yy, " ", f"!u:{number}:{index}|")
 
 
 def nfl_seed_order(entries):
@@ -55138,6 +55695,41 @@ class Canvas:
             if height is not None and index >= height:
                 break
             self.line(y + index, x, line, width)
+        # 8.25.0: a line with a band (Line.band: hockey's goals and goalies
+        # in the Game Center) on it, a cell past its text either side
+        shown = list(lines)[:height] if height is not None else list(lines)
+        if width and any(getattr(line, "band", None) for line in shown):
+            self.bands(y, x - 1, shown, width + 2)
+
+    def bands(self, y, x, lines, width):
+        """8.25.0: a faint band of its team's colour under each line that has
+        one (Line.band, RRGGBB: team_band), from x across `width` cells - one
+        picture under the text where the terminal shows them, else each
+        cell's style on the band's colour where it has 256 colours or more."""
+        x = max(0, x)
+        width = min(width, self.width - x)
+        rows = tuple((index, line.band) for index, line in enumerate(lines)
+                     if getattr(line, "band", None) and 0 <= y + index < self.height)
+        if not rows or width < 2:
+            return
+        if UNDER["on"]:
+            count = rows[-1][0] + 1
+            spec = {"cols": width, "rows": count, "bands": rows}
+            number = underlay_number(("bandrows", repr(spec)),
+                                     lambda cw, ch, sp=spec: band_rows_png(sp, cw, ch),
+                                     width, count)
+            for index, _ in rows:
+                ch, style = self.cells[y + index][x]
+                self.cells[y + index][x] = (ch, f"!u:{number}:{index}|{style}")
+            return
+        if not UNDER.get("band_text"):
+            return
+        for index, band in rows:
+            row = self.cells[y + index]
+            for col in range(x, x + width):
+                ch, style = row[col]
+                if not style or style[0] not in "!&@=(^%":
+                    row[col] = (ch, f"&{band}|{style or 'normal'}")
 
     def fill(self, y, x, width, height, ch=" ", style="normal"):
         for row in range(y, y + height):
@@ -56505,6 +57097,8 @@ COURT_GROW = 5          # the columns each half court may gain over the old layo
 COURT_COLS_MAX = 39     # the widest a half court gets (34 before)
 PERF_FULL = 56          # TOP PERFORMERS' inside width for its photos and full lines
 PERF_COMPACT = 39       # and what a narrow card's lines need (name, PTS, REB, AST)
+PERF_CARDS = 42         # 8.25.0: Square cards' TOP PERFORMERS, its photos from this width
+CARDS_PICTURE_GIVE = 12  # the columns Square cards' shot chart gives up for them, at most
 
 
 def grow_courts(league, cols, width, mid_w, perf_on, room, tallest=None):
@@ -56586,12 +57180,15 @@ def bball_box_refs(summary, event):
     return refs
 
 
-def bball_center_performers(summary, event, league, width, count=3, face=None, blink=None):
+def bball_center_performers(summary, event, league, width, count=3, face=None, blink=None,
+                            least=PERF_FULL):
     """The Game Center's TOP PERFORMERS card: each team's best by game score,
     a line each - his name, game score and line - with foul trouble flagged
     while the game is on (two fouls from fouling out, then one) and a player
     who fouled out; where the terminal shows pictures, each team's best in his
-    photo beside them (`face(ref, cols, rows)`). `blink` (LeaderBlinks,
+    photo beside them (`face(ref, cols, rows)`) on a card `least` wide or
+    wider (8.25.0: Square cards' PERF_CARDS, its lines the narrow card's,
+    their last items going where they do not fit). `blink` (LeaderBlinks,
     7.5.0): a player's new numbers blink, and the photo's outline with them
     (the name, for the players without one)."""
     refs = bball_box_refs(summary, event)
@@ -56611,9 +57208,12 @@ def bball_center_performers(summary, event, league, width, count=3, face=None, b
         if out:
             out.append(blank())
         photo = []
-        if face and width >= PERF_FULL:
+        # a narrower photo on a card narrower than the Standard layout's
+        # (8.25.0), so more of each line fits beside it
+        photo_cols = 12 if width >= PERF_FULL else 10
+        if face and width >= least:
             try:
-                photo = face(mine[ranked[0][1]], 12, len(ranked) + 1) or []
+                photo = face(mine[ranked[0][1]], photo_cols, len(ranked) + 1) or []
             except Exception:  # noqa: BLE001 - a photo is a nicety
                 photo = []
         photo_w = max((len(line.text) for line in photo), default=0)
@@ -56658,7 +57258,8 @@ def bball_center_performers(summary, event, league, width, count=3, face=None, b
                 lit = blink.lit(ident)
                 if lit is not None and photo and index == ranked[0][1]:
                     try:
-                        photo = face(dict(ref, outline=lit), 12, len(ranked) + 1) or photo
+                        photo = face(dict(ref, outline=lit), photo_cols,
+                                     len(ranked) + 1) or photo
                     except Exception:  # noqa: BLE001 - a photo is a nicety
                         pass
                 elif lit:
@@ -57032,22 +57633,27 @@ def football_leader_text(player, value, league, width, positions):
 
 
 def football_center_leaders(summary, event, league, width, face=None, rows=None,
-                            positions=None, blink=None):
+                            positions=None, blink=None, small=False):
     """The Game Center's LEADERS card for football: the game's top three
     players by fantasy points (the Boxscore's measure), each in his photo
     where the terminal shows pictures, beside his name and points, his
     position and team, and his line in every table he is in. As many whole
     players as `rows` holds, a blank line between them when there is room.
     `blink` (LeaderBlinks, 7.5.0): a leader's new numbers blink, and the
-    photo's outline with them (the name without one)."""
+    photo's outline with them (the name without one). `small` (8.25.0,
+    Square cards): on a card too narrow for the photos, smaller ones
+    (CENTER_LEADER_SMALL), his lines beside them shorter."""
     best = football_best_players(summary, event, 3)
     if not best:
         return []
     known = football_positions(summary, positions)
     cols, tall = CENTER_LEADER_PHOTO
+    least = CENTER_LEADER_ROOM
+    if small and width < least:
+        (cols, tall), least = CENTER_LEADER_SMALL, CENTER_LEADER_SMALL_ROOM
 
     def photo_of(player, outline=None):
-        if not face or width < 46:
+        if not face or width < least:
             return []
         try:
             return face({"id": player["id"], "headshot": player["headshot"],
@@ -57097,6 +57703,9 @@ def football_center_leaders(summary, event, league, width, face=None, rows=None,
 
 
 CENTER_LEADER_PHOTO = (14, 5)     # a LEADERS photo at most, in cells
+CENTER_LEADER_ROOM = 46           # the card's inside width from which it shows
+CENTER_LEADER_SMALL = (10, 4)     # 8.25.0: Square cards' on a narrower card,
+CENTER_LEADER_SMALL_ROOM = 34     # from this width
 
 
 def football_best_players(summary, event, count=1):
@@ -59387,9 +59996,11 @@ def chn_facts(summary):
     return facts if isinstance(facts, dict) else None
 
 
-def hockey_rink_lines(shots, event, league, cols):
+def hockey_rink_lines(shots, event, league, cols, blink=None):
     """The rink with every shot on goal, headed by each side's shots, the
-    key underneath."""
+    key underneath. 8.25.0: with `blink` (the Game Center's), a shot new
+    since the last look blinks (LeaderBlinks.shots) - the heading's counts
+    stay whole."""
     head = Line()
     for side in ("away", "home"):
         team = event[side]
@@ -59398,7 +60009,8 @@ def hockey_rink_lines(shots, event, league, cols):
             head.add("   ", "normal")
         head.add(f"{team.get('abbr', '')} ", THEME.style(league, team, bold=True))
         head.add(("◀ " if side == "away" else "▶ ") + f"{len(mine)} shots", "dim")
-    return [head] + rink_lines(shots, event, league, cols) + \
+    shown = blink.shots(shots) if blink is not None else shots
+    return [head] + rink_lines(shown, event, league, cols) + \
         [Line().add("• shot on goal  ● goal", "muted")]
 
 
@@ -59487,9 +60099,9 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
     elif sport == "hockey":
         shots = hockey_shots(summary, event)
         numbers = hockey_story(summary, event, league, goalies=False)
-        keepers = hockey_goalies(summary, event, league)
+        keepers = hockey_goalies(summary, event, league, bands=True)
         goals = hockey_goals(summary, event, league, limit=max(3, room - 5 - len(keepers)),
-                             width=max(40, width - 46 - (64 if shots else 0) - 4))
+                             width=max(40, width - 46 - (64 if shots else 0) - 4), bands=True)
         goals = goals[1:]
         side_cards = ([("GOALS", goals)] if goals else []) +             ([("GOALIES", keepers)] if keepers else [])
         mid = quarters_card + ([("THE GAME", numbers)] if numbers else [])
@@ -59504,7 +60116,7 @@ def compose_cards(canvas, y, event, summary, league, width, height, corners=None
                 cols = 0
         if cols:
             columns.append((cols + 4, [("SHOTS ON GOAL", hockey_rink_lines(
-                shots, event, league, cols))]))
+                shots, event, league, cols, blink))]))
         rest_w = width - (cols + 4 if cols else 0)
         if league == "chky":
             # 8.1.0: the top performers by game score over the goals and the
@@ -60086,8 +60698,10 @@ def hockey_strength(summary, event):
     return None
 
 
-def hockey_goalies(summary, event, league):
-    """'J. Woll  21 saves on 26  .808' for each team's goalies."""
+def hockey_goalies(summary, event, league, bands=False):
+    """'J. Woll  21 saves on 26  .808' for each team's goalies; `bands`
+    (8.25.0, the Game Center's Standard, Broadcast and Square cards styles):
+    each line on a faint band of its team's colour (Line.band)."""
     lines, rows = [], []
     for block in dig(summary, "boxscore", "players", default=[]) or []:
         side = side_of(event, dig(block, "team", "id"))
@@ -60112,6 +60726,8 @@ def hockey_goalies(summary, event, league):
         line.add(f"{stats.get('SV', '?')} saves on {stats.get('SA', '?')}", "dim")
         if stats.get("SV%"):
             line.add(f"  {stats['SV%']}", "bold")
+        if bands:
+            line.band = team_band(league, team)
         lines.append(line)
     return lines
 
@@ -60194,10 +60810,12 @@ def goal_assists(play):
             if part and part.lower() not in ("none", "unassisted")]
 
 
-def hockey_goals(summary, event, league, limit=12, width=None):
+def hockey_goals(summary, event, league, limit=12, width=None, bands=False):
     """GOALS: period, time, team, scorer, PP or SH - every one, or the last
     `limit` when there are more (the heading then says so); with `width`,
-    the assists after the scorer where they fit."""
+    the assists after the scorer where they fit. `bands` (8.25.0, the Game
+    Center's Standard, Broadcast and Square cards styles): each goal's line
+    on a faint band of the scoring team's colour (Line.band)."""
     lines = []
     goals = []
     for play in dig(summary, "plays", default=[]) or []:
@@ -60238,6 +60856,8 @@ def hockey_goals(summary, event, league, limit=12, width=None):
                     assists = assists[:-1]
                 if assists:
                     line.add(f"  ({', '.join(assists)})", "dim")
+            if bands:
+                line.band = team_band(league, team)
             lines.append(line)
     return lines
 
@@ -68790,6 +69410,18 @@ def hockey_scorebug(summary, event, league, live=None):
     return out
 
 
+def gc_bug_blinks(bug, blink):
+    """8.25.0: a hockey scorebug (hockey_scorebug) with each side's shots on
+    goal blinking as they change: info["sog_blink"] True in a blink's lit
+    half (LeaderBlinks.number). The bug as it is without `blink`."""
+    if not bug or blink is None:
+        return bug
+    for side, info in bug.items():
+        if isinstance(info, dict) and "sog" in info:
+            info["sog_blink"] = blink.number(("sog", side), info.get("sog"))
+    return bug
+
+
 def hockey_bug_line(info, league, width, compact=False):
     """One team's hockey scorebug line under its score (7.0.0): its shots on
     goal, then POWER PLAY and the time left lit while it has one (PP when
@@ -68797,8 +69429,11 @@ def hockey_bug_line(info, league, width, compact=False):
     own, so nothing moves when a penalty starts or ends. 8.21.2: `compact`
     (Broadcast's strip): where even the shortest words and the slot do not
     fit, the power play's time or EN alone while one is on, else the shots,
-    rather than a line cut short."""
+    rather than a line cut short. 8.25.0: the shots blink BLINK_TIMES times
+    when they change (info["sog_blink"]: gc_bug_blinks)."""
     lit = f"@{BULB_TEXT['lit']}~b"
+    # 8.25.0: a new number blinks BLINK_TIMES times (LeaderBlinks.number)
+    number = "blinknum" if info.get("sog_blink") else "bold"
     for label, power, empty in (("SOG ", "POWER PLAY ", "EMPTY NET"), ("SOG ", "PP ", "EN"),
                                 ("S ", "PP ", "EN")):
         status = ""
@@ -68819,11 +69454,11 @@ def hockey_bug_line(info, league, width, compact=False):
             elif info.get("pp"):
                 line.add(status, lit)
             elif sog:
-                line.add(label, "muted").add(sog, "bold")
+                line.add(label, "muted").add(sog, number)
             return line if len(line.text) <= width else fit_line(line, max(0, width))
     line = Line()
     if sog:
-        line.add(label, "muted").add(sog, "bold").add("  ", "normal")
+        line.add(label, "muted").add(sog, number).add("  ", "normal")
     if status:
         line.add(f"{status:<{slot}}"[:slot], "warn" if info.get("en") else lit)
     elif info.get("sh"):
@@ -68834,10 +69469,11 @@ def hockey_bug_line(info, league, width, compact=False):
 
 
 def scorebug_line(info, league, width):
-    """One team's scorebug line under its score: P lit when it has the ball,
-    its team fouls, BONUS (2X BONUS in college) when it is in the bonus -
-    the lamps that are off left blank in their places, so nothing moves;
-    shorter words when the room is short."""
+    """One team's scorebug line under its score: P lit when it has the ball
+    (8.25.0: fading in and out, ball_pulse_style), its team fouls, BONUS
+    (2X BONUS in college) when it is in the bonus - the lamps that are off
+    left blank in their places, so nothing moves; shorter words when the
+    room is short."""
     lit = f"@{BULB_TEXT['lit']}~b"
     slot = 8 if league == "cbb" else 5
     for foul_word, bonus_word, gap in (("FOULS ", None, "  "), ("FOULS ", None, " "),
@@ -68849,7 +69485,8 @@ def scorebug_line(info, league, width):
             (slot if bonus_word is None else 6)
         if size <= width:
             break
-    line = Line().add("P" if info["ball"] else " ", lit)
+    # 8.25.0: the P fades in and out the whole time ('q': App.put_span)
+    line = Line().add("P", lit + "q") if info["ball"] else Line().add(" ", lit)
     line.add(gap + foul_word, "muted").add(str(info["fouls"]), "bold").add(gap, "normal")
     width_left = slot if bonus_word is None else 6
     line.add(f"{bonus:<{width_left}}"[:width_left], lit)
@@ -69049,8 +69686,8 @@ def compose_center(event, summary, league, width, height, now=None, flash=None,
     # basketball, while it is played: a broadcast scorebug's possession,
     # fouls, bonus (under the score) and timeouts (under the logo); hockey's
     # shots, power play and empty net, and its timeout (7.0.0)
-    scorebug = basketball_scorebug(summary, event, league) or \
-        hockey_scorebug(summary, event, league, hockey)
+    scorebug = gc_bug_blinks(basketball_scorebug(summary, event, league) or
+                             hockey_scorebug(summary, event, league, hockey), blink)
     bug_line = hockey_bug_line if sport_of(league) == "hockey" else scorebug_line
     for side, x0, align in (("away", 0, "left"), ("home", width - third, "right")):
         team = event[side]
@@ -69397,6 +70034,8 @@ class CenterParts:
         self.event, self.summary, self.league = event, summary, league
         self.face, self.blink, self.positions = face, blink, positions
         self.pictures = pictures
+        self.bands = False      # 8.25.0: hockey's goals and goalies on team bands
+        self.cards = False      # 8.25.0: Square cards' players' photos on a narrower card
         self.sport = sport_of(league)
         self.live = event["state"] == "in"
         self.pre = event["state"] == "pre"
@@ -69472,7 +70111,7 @@ class CenterParts:
                 cols -= 2
             if cols < 40:
                 return None
-            return "SHOTS ON GOAL", hockey_rink_lines(shots, ev, lg, cols)
+            return "SHOTS ON GOAL", hockey_rink_lines(shots, ev, lg, cols, self.blink)
         if s == "baseball":
             lines = baseball_scoring_lines(sm, ev, lg, w, h)
             return ("SCORING PLAYS", lines) if lines else None
@@ -69558,15 +70197,18 @@ class CenterParts:
         if not sm:
             return None
         if s == "basketball":
+            least = PERF_CARDS if self.cards else PERF_FULL
             for count in (4, 3, 2, 1):
-                lines = bball_center_performers(sm, ev, lg, w, count, self.face, self.blink)
+                lines = bball_center_performers(sm, ev, lg, w, count, self.face, self.blink,
+                                                least=least)
                 if len(lines) <= h:
                     return ([("TOP PERFORMERS", "title"), ("  by game score", "muted")],
                             lines) if lines else None
             return None
         if s == "football":
             lines = football_center_leaders(sm, ev, lg, w, self.face, rows=h,
-                                            positions=self.positions, blink=self.blink)
+                                            positions=self.positions, blink=self.blink,
+                                            small=self.cards)
             return ("LEADERS", lines) if lines else None
         if s == "hockey":
             if lg == "chky":
@@ -69575,7 +70217,8 @@ class CenterParts:
                     if len(lines) <= h:
                         return ([("TOP PERFORMERS", "title"), ("  by game score", "muted")],
                                 lines) if lines else None
-            goals = hockey_goals(sm, ev, lg, limit=max(3, h - 1), width=w)[1:]
+            goals = hockey_goals(sm, ev, lg, limit=max(3, h - 1), width=w,
+                                 bands=self.bands)[1:]
             return ("GOALS", goals) if goals else None
         if s == "baseball":
             lines = baseball_center_pitching(sm, ev, lg, w)
@@ -69595,7 +70238,7 @@ class CenterParts:
         if not sm or self.pre:
             return []
         if s == "hockey":
-            keepers = hockey_goalies(sm, ev, lg)
+            keepers = hockey_goalies(sm, ev, lg, bands=self.bands)
             return [("GOALIES", keepers)] if keepers else []
         if s == "soccer":
             _, _, goals, cards = soccer_center_parts(sm, ev, lg, w)
@@ -69854,10 +70497,14 @@ def gc_tone_style(style, ink, tone):
     app's background: a lit word keeps its bulb's colour, a label or a lamp
     that is off goes muted, a warning its orange, the rest the chip's ink
     (a team's own colour too, which would vanish on its darker tone)."""
-    bold = "~b" in style or style in ("bold", "title", "live", "header")
+    bold = "~b" in style or style in ("bold", "title", "live", "header", "blinknum")
     lit = re.match(r"@([0-9A-Fa-f]{6})", style)
     if lit:
         fg = lit.group(1).upper()
+        if pulsing_style(style):
+            return f"={fg}:{tone}~" + ("b" if bold else "") + "q"   # 8.25.0: the P's pulse
+    elif style == "blinknum":
+        fg = "FFE14D"                   # 8.25.0: shots on goal blinking
     elif style in ("muted", "dim", "subtle", "blinkoff"):
         fg = gc_mix(ink, tone, 0.45 if style == "muted" else 0.6)
     elif style == "warn":
@@ -70361,6 +71008,14 @@ def gc_cards(canvas, width, height, event, parts, league, art, bulb_art, favorit
         mid_w = max(36, min(44, natural + 4))
     pic_w = 66
     ply_w = width - pic_w - mid_w
+    if parts.sport == "basketball" and parts.pictures and not parts.pre:
+        # 8.25.0: room for each team's best player's photo in TOP PERFORMERS,
+        # as the Standard layout has it: the shot chart's card gives up to
+        # CARDS_PICTURE_GIVE columns (its courts a little smaller) where
+        # that is enough
+        short = PERF_CARDS + 4 - ply_w
+        if 0 < short <= CARDS_PICTURE_GIVE:
+            pic_w, ply_w = pic_w - short, ply_w + short
     pic = parts.picture(pic_w - 4, top_h - 2)
     # a map that needs a few more rows takes them from the team stats and plays
     grow = 0
@@ -70943,8 +71598,15 @@ def compose_center_style(style, event, summary, league, width, height, now, flas
         if face is not None:
             face = glow_face(face, blink)
     parts = CenterParts(event, summary, league, face, blink, positions, pictures)
+    # 8.25.0: the goals' and the goalies' lines on their teams' bands in
+    # Broadcast and Square cards (and the Standard layout), not Focus
+    parts.bands = style in ("broadcast", "cards")
+    # 8.25.0: Square cards' TOP PERFORMERS and LEADERS with the players'
+    # photos, as the Standard layout has them, on its narrower card too
+    parts.cards = style == "cards"
     gc_header(canvas, width, event, league, context, style, summary, zones)
     bits = gc_live_bits(event, summary, league, hockey)
+    gc_bug_blinks(bits.get("bug"), blink)       # 8.25.0: the shots on goal blink
     if style == "broadcast":
         gc_broadcast(canvas, width, height, event, parts, league, art, bulb_art, favorites,
                      flash, now, bits, halo_art, ball_art)
@@ -71076,6 +71738,41 @@ def today_band_picture(width, rows):
             out.append(bytes(row) * ch)
         return png_encode(width * cw, len(rows) * ch, b"".join(out))
     return underlay_number(("todaybands", width, rows), maker, width, len(rows))
+
+
+def team_band(league, team):
+    """8.25.0: a team's faint band in the Game Center (hockey's goals, its
+    goalies) as RRGGBB: the team's colour (raised to read on the dark)
+    TODAY_BAND_PART of the way from the background, as faint as the
+    Overview's Today bands - on a one-colour tube its phosphor's brighter
+    Today band level. None where the screen shows no colour."""
+    back = UNDER.get("band_bg")
+    if back is None:
+        return None
+    phosphor = UNDER.get("phosphor")
+    spec = CRT_PHOSPHORS.get(phosphor) if phosphor else None
+    if spec and spec[2] is not None:
+        rgb = crt_tint((round(TODAY_BAND_SHADES[1] * 255),) * 3, phosphor)
+    else:
+        own = lift(hex_to_rgb("#" + team_hex(league, team)) or (156, 150, 145), 0.62)
+        rgb = tuple(round(b + (c - b) * TODAY_BAND_PART) for b, c in zip(back, own))
+    return "%02X%02X%02X" % tuple(rgb)
+
+
+def band_rows_png(spec, cw, ch):
+    """8.25.0: the Game Center's team bands as a picture under their lines
+    (Canvas.bands): spec {'cols', 'rows', 'bands': ((row, 'RRGGBB'), ...)},
+    each band its row's whole height, the other rows clear. Its colours are
+    the screen's own (under_own_colours)."""
+    cw, ch = max(4, int(cw)), max(8, int(ch))
+    W = spec["cols"] * cw
+    clear = bytes(W * 4)
+    colours = dict(spec["bands"])
+    out = []
+    for row in range(spec["rows"]):
+        rgb = hex_to_rgb("#" + colours[row]) if row in colours else None
+        out.append((bytes((rgb[0], rgb[1], rgb[2], 255)) * W if rgb else clear) * ch)
+    return png_encode(W, spec["rows"] * ch, b"".join(out))
 
 
 def today_band_mark(line, mark):
@@ -72349,19 +73046,18 @@ INFO_GAME_CENTER = [
     _p("Z opens the highlighted game full screen, refreshed every ten seconds during "
        "play. j / k (or h / l, the arrows, the wheel) step through that day's games; "
        "enter opens the box score (the scouting report before the start); R refreshes; "
-       "esc, Q or Z closes; ? and I work as everywhere. In the Standard style each part "
-       "sits on its own card under the score, with what matters most in the sport under "
-       "the home team's logo; Y picks another style."),
-    ("the styles", "four layouts, picked with Y (or a click on the style's name at the "
-                   "top, or in Settings, Game day) and kept for every league. The picker "
-                   "tries each as the cursor moves; enter keeps it, esc puts the old one "
-                   "back. STANDARD: the score band, the sport's picture, cards below. "
+       "esc, Q or Z closes. In Standard each part sits on its own card under the score, "
+       "what matters most under the home team's logo; Y picks another style."),
+    ("the styles", "four layouts, picked with Y (or a click on its name at the top, or "
+                   "Settings, Game day), kept for every league. The picker "
+                   "tries each as the cursor moves; enter keeps it, esc goes back. "
+                   "STANDARD: the score band, the sport's picture, cards below. "
                    "BROADCAST: TV graphics. A scorebug strip crosses the top over a thin "
-                   "rule, each part straight on its own colour: each logo on its team's "
+                   "rule: each logo on its team's "
                    "colour, its outline glowing in the team's alternate colour; the title "
                    "bar beside it, shots on goal, fouls or timeouts under the name on "
                    "chips of the slab's shade; the score in bulbs on a slab of the team's "
-                   "colour darkened almost to scoreboard black; the clock between, on "
+                   "colour darkened almost black; the clock between, on "
                    "black. The last play runs on a gold lower third; the sport's picture "
                    "is the main shot, the line score and game numbers on gold-plated "
                    "panels beside it; players, team stats, win probability and plays run "
@@ -72380,7 +73076,7 @@ INFO_GAME_CENTER = [
                    "where there is none the TIMELINE. 1 to 5, Tab or a click on a tab "
                    "picks one. Every style keeps the title bars, logos, bulbs, the "
                    "Standard clock (in bulbs during play, a countdown before), a score's "
-                   "flash, the live scorebugs (football's timeouts among them) and "
+                   "flash, the live scorebugs and "
                    "basketball's and the NHL's timeouts left: Broadcast on a chip under "
                    "the name, Square cards under the logo, Focus under the live line. "
                    "Broadcast and Square cards "
@@ -72399,7 +73095,7 @@ INFO_GAME_CENTER = [
                        "narrow screen the name shortens first, then the conference "
                        "becomes CONF, then the records go. Once play starts the record "
                        "is not repeated under the score"),
-    ("the bulbs", "in every sport the scores and clock in the middle are light bulbs, "
+    ("the bulbs", "the scores and clock in the middle are light bulbs, "
                   "like an old stadium scoreboard: each digit an 8 of bulbs, lit ones warm "
                   "white, the rest dark in their sockets, a single-figure score's tens "
                   "unlit. Kitty, Ghostty and WezTerm show real glowing bulbs; elsewhere ● "
@@ -72412,11 +73108,13 @@ INFO_GAME_CENTER = [
                   "for a college hockey tie"),
     ("the scorebug", "basketball (NBA, college) during play, like a broadcast scorebug, "
                      "from the play-by-play: P under the score of the team with the "
-                     "ball, its team fouls this quarter (half in college), BONUS when "
+                     "ball (fading in and out), its team fouls this quarter (half in "
+                     "college), BONUS when "
                      "the opponent's fouls send it to the line (2X BONUS from the tenth "
                      "in college), and its timeouts left under its logo"),
     ("the hockey bug", "hockey (NHL, AHL) during play: under each score its shots on "
-                       "goal, POWER PLAY and its time left while it has one (a dim "
+                       "goal (blinking five times as they change), POWER PLAY and its "
+                       "time left while it has one (a dim "
                        "SHORT-HANDED for the side killing it), and EMPTY NET while its "
                        "goalie is out late in a close game (from the NHL's live "
                        "situation, the AHL's penalties at the clock); under its logo its "
@@ -72453,8 +73151,8 @@ INFO_GAME_CENTER = [
                         "at the bottom). In Kitty, Ghostty and WezTerm the line is "
                         "smooth, the leader's share shaded in its colours from the "
                         "dashed 50% line. MLS and college hockey, where ESPN has none, "
-                        "get sportst's own minute-by-minute model, as the title says, "
-                        "with the chance of a draw (a tie) now. MLS's uses the betting "
+                        "get sportst's own minute-by-minute model, with the chance of a "
+                        "draw (a tie) now. MLS's uses the betting "
                         "line before kickoff (each side's goals to come as the "
                         "moneylines and total price them), the score, the minutes left "
                         "with added time, and red cards; college hockey's the two "
@@ -72471,7 +73169,7 @@ INFO_GAME_CENTER = [
                     "TD, SAFETY) takes a chip in the defense's colours with its name; "
                     "when both teams wear the same colours every chip names its team. "
                     "The drive under way runs to the ball (●), the line to gain (┃) "
-                    "ahead, marked NOW, and moves with each refresh. As many recent "
+                    "ahead, marked NOW. As many recent "
                     "drives as fit. In Kitty, Ghostty and WezTerm a picture draws it "
                     "under the text: grass in ten-yard stripes with yard lines, each "
                     "drive a bar outlined in a light shade of the offense's colours, "
@@ -72487,7 +73185,8 @@ INFO_GAME_CENTER = [
                 "points, number, position and team (#12 Quarterback · Alabama Crimson "
                 "Tide; QB when narrow), his line in every table he is in (PASS 27/37, 304 "
                 "YDS, 2 TD; RUSH 15 CAR, 52 YDS; DEF 9 TKL, 1 SACK) and his photo in "
-                "Kitty, Ghostty or WezTerm. Changed numbers blink five times before they "
+                "Kitty, Ghostty or WezTerm (Square cards too). Changed numbers blink "
+                "five times before they "
                 "stay, a square yellow outline blinking round the photo (the name lit "
                 "yellow without one); Broadcast instead pulses the photo's outline three "
                 "times in a white glow, like a scoring team's logo (the name lit white "
@@ -72514,7 +73213,8 @@ INFO_GAME_CENTER = [
                        "fouls from fouling out, red one foul away, and a player who "
                        "fouled out says so. A narrow card keeps points, rebounds and "
                        "assists; in Kitty, Ghostty or WezTerm each team's best is in his "
-                       "photo. With no room for the card, THE GAME names each side's top "
+                       "photo (Square cards too). With no room for the card, "
+                       "THE GAME names each side's top "
                        "scorer. Changed numbers blink five times with the photo's square "
                        "yellow outline (Broadcast: the outline pulses three times in a "
                        "white glow)"),
@@ -72526,12 +73226,15 @@ INFO_GAME_CENTER = [
                        "Boxscore's measure) with his line, as many as keep the cards no "
                        "taller than the rink, the best in his College Hockey News photo "
                        "in Kitty, Ghostty or WezTerm; its goalies go under THE GAME, "
-                       "which adds xG, each team's expected goals"),
+                       "which adds xG, each team's expected goals. Each goal's and "
+                       "goalie's line lies on a faint band of its team's colour (not "
+                       "in Focus)"),
     ("the rink", "hockey: SHOTS ON GOAL, every shot on goal (•) and goal (●) on a real "
                  "rink (a picture in Kitty and Ghostty, white ice in text), each team "
                  "shooting at its own net (◀ away, ▶ home); beside it shots, strength (who "
                  "is on the power play), power plays, faceoffs, hits, the goalies' saves "
-                 "and the goals (the AHL's from its own play by play). College hockey's "
+                 "and the goals (the AHL's from its own play by play). A new shot blinks "
+                 "five times, a goal ten. College hockey's "
                  "comes from College Hockey News's shot chart after the game (none during "
                  "play), its spots fitted onto sportst's rink by the goal and blue lines. "
                  "Without shot locations (the Olympics, a college game in progress) the "
@@ -82997,44 +83700,49 @@ SETTING_GROUPS = [
                  "DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada."},
         {"key": "betting_min_edge", "label": "Value-pick edge", "kind": "float",
          "min": 1.0, "max": 10.0, "step": 0.5, "unit": " %",
-         "help": "How far sportst's probability must beat the price for a bet to be a "
-                 "value pick: one star (of five) at this edge, two and three a third and "
-                 "two thirds of the way to Edge warning, and up to two more for a record "
-                 "of beating the closing line in the league."},
+         "help": "How far sportst's probability must beat the price for a value pick: "
+                 "one star (of five) at this edge, two and three a third and two thirds "
+                 "of the way to Edge warning, up to two more for beating the closing "
+                 "line in the league."},
+        {"key": "betting_aggression", "label": "Aggressiveness", "kind": "choice",
+         "choices": [(key, BET_LEVELS[key]["name"]) for key in BET_LEVEL_ORDER],
+         "help": "Baseline is sportst's own engine. More aggressive picks from two thirds "
+                 "of Value-pick edge at a sixth of Kelly (3 units at most); Most aggressive "
+                 "from half of it at a quarter of Kelly (4 units at most), betting an "
+                 "unexplained edge past Edge warning at two stars, prices to +399."},
         {"key": "betting_edge_warn", "label": "Edge warning", "kind": "float",
          "min": 2.0, "max": 25.0, "step": 0.5, "unit": " %",
          "help": "A bigger edge is checked against the news (Check the news) and flagged, "
                  "not rated, where nothing explains it: one that big almost always means "
-                 "news the market has and sportst lacks (a player ruled out), not a "
-                 "bargain. In college basketball a spread or total 12 hours or more out is "
-                 "an early read instead, rated at this edge (two stars at most). A price "
-                 "of +300 or longer is never rated or flagged."},
+                 "news sportst lacks (a player ruled out). In college basketball a spread "
+                 "or total 12 hours or more out is an early read instead, rated at this edge "
+                 "(two stars at most). A price of +300 or longer (+400 at Most aggressive) is "
+                 "never rated or flagged."},
         {"key": "betting_news", "label": "Check the news", "kind": "bool",
-         "help": "Before an edge past the Edge warning is flagged, it is checked against "
-                 "ESPN's injury report, the probable starting pitchers and goalies, the "
-                 "game's headlines and how far the market has moved since the open. News "
-                 "against the bet's side drops the bet; a stale line (a book still where "
-                 "the market opened), or an edge made only by moves still to come (rest, "
-                 "the wind, news), is rated on the market and those moves, and an early "
-                 "read in college basketball at the Edge warning (two stars at most each); "
-                 "a price further off, or no news found, stays flagged, the reason shown "
-                 "either way. News since sportst first read a game also moves its line. "
-                 "Off: such an edge is only flagged."},
+         "help": "Before an edge past Edge warning is flagged, it is checked against "
+                 "ESPN's injury report, probable starting pitchers and goalies, the game's "
+                 "headlines and the market's move since the open. News against the bet's "
+                 "side drops the bet; a stale line (a book still at the open), or an edge made "
+                 "only by moves still to come (rest, the wind, news), is rated on the "
+                 "market and those moves, an early read in college basketball at Edge "
+                 "warning (two stars at most each); a price further off, or no news found, "
+                 "stays flagged, with the reason. News since sportst first read a game "
+                 "also moves its line. Off: such an edge is only flagged."},
         {"key": "betting_weather", "label": "Weather at the start", "kind": "bool",
          "help": "The wind at the start of outdoor football and baseball games within "
                  "three days, from Open-Meteo's free forecast at the venue (non-commercial "
-                 "use), and at a ballpark from MLB's own report once it posts it: the wind "
-                 "moves a total between the open and the close. Off: ESPN's forecast only, "
+                 "use), and at a ballpark MLB's own report once posted: the wind moves a "
+                 "total between the open and the close. Off: ESPN's forecast only, "
                  "football's."},
         {"key": "betting_exchanges", "label": "Exchanges in best price", "kind": "bool",
          "help": "Best price looks at Kalshi's and Polymarket US's prices too, as "
-                 "bets cost there with their fees in. Their prices always count "
-                 "toward the fair line sportst reads from."},
+                 "bets cost there with their fees in. Their prices always count in "
+                 "the fair line."},
         {"key": "betting_reads", "label": "Read every game", "kind": "bool",
          "help": "While sportst runs, read every game starting in the next 36 hours (a "
                  "week in football) in each league in season with lines, as its Betting "
-                 "tab would, and keep the read, so the Betting results can grade sportst's "
-                 "picks even if you never opened Betting. Off: only the games a Betting "
+                 "tab would, so the Betting results can grade sportst's picks even if you "
+                 "never opened Betting. Off: only the games a Betting "
                  "tab shows are read. sportst --read does it from a cron job."},
         {"key": "betting_style", "label": "Betting style", "kind": "choice",
          "choices": lambda: [(key, name) for key, name, _ in BET_STYLES],
@@ -83223,11 +83931,12 @@ DATA_SOURCES = [
      "the Scoreboard, each a PNG (a WebP's too, which Wikimedia turns into one)",
      {"cbase", "cfb", "f1", "nascar", "pga", "tennis"}),
     (SPORTSLOGOS_HOST, "SportsLogos.Net",
-     "college basketball's retro logos (8.23.0): a school's mark from its past - "
-     "Michigan's wolverine in a sailor's cap, UCLA's Joe Bruin, Florida's gator in his F "
-     "sweater - in men's and women's college basketball, from Chris Creamer's "
-     "SportsLogos.Net; each a PNG, fetched once and kept",
-     {"cbb", "wcbb"}),
+     "college basketball's and college hockey's retro logos (8.23.0, 8.25.0): a "
+     "school's mark from its past - Michigan's wolverine in a sailor's cap, UCLA's Joe "
+     "Bruin, Minnesota's Goldy skating with his stick - in men's and women's college "
+     "basketball and in college hockey, from Chris Creamer's SportsLogos.Net; each a "
+     "PNG, fetched once and kept",
+     {"cbb", "wcbb", "chky"}),
     ("statsapi.mlb.com", "MLB Stats API",
      "Statcast pitch data, MLB team stats, the MLB bracket, every game's highlight "
      "clips, its recap and condensed game; and everything Minor League Baseball "
@@ -83478,8 +84187,8 @@ CREDITS = (
                             "venues, race logos and some portraits",
        "each picture's licence and author are on its own file page (on Commons or "
        "Wikipedia); some logos are not free and belong to their owners", (WIKIMEDIA_HOST, WIKIMEDIA_THUMBS)),
-      ("SportsLogos.Net", "college basketball's retro logos, the schools' marks from "
-                          "their past (8.23.0)",
+      ("SportsLogos.Net", "college basketball's and college hockey's retro logos, the "
+                          "schools' marks from their past (8.23.0, 8.25.0)",
        "Credit: Chris Creamer's SportsLogos.Net, www.sportslogos.net - shown for "
        "personal, non-commercial reference, as the site allows; the logos are the "
        "schools' trademarks", (SPORTSLOGOS_HOST,)),
@@ -84568,6 +85277,11 @@ class App:
         # (CRT mode types none of it in again)
         self.anim_next = None
         self.anim_frame = False
+        # 8.25.0: the possession P's cells as the last frame drew them (y, x,
+        # text, style, margin) and when its shade next changes: between
+        # frames they alone are drawn again (draw_pulse_only)
+        self.pulse_cells = []
+        self.pulse_next = None
         # 8.12.0: the wordmark's turn into a league's name (start_logo_turn),
         # the turn played last (the next is another), and when its next frame
         # is due (time.monotonic)
@@ -84691,12 +85405,121 @@ class App:
         return max(30, self.interval)
 
     def load_scoreboard(self):
+        if self.week_span():
+            return self.load_week_span()
         url, fallbacks = self.scoreboard_url()
         result = self.fetcher.get(self.scoreboard_key(), url,
                                   ttl=self.scoreboard_ttl(), fallbacks=fallbacks)
         if result.data:
             self.sync_season(result.data)
         return result
+
+    # -- the week's games (8.25.0) ---------------------------------------
+
+    def week_span(self):
+        """Whether the board shows a day-by-day league's whole week (8.25.0,
+        t or w on the Scoreboard). week_mode, which a week-based league
+        keeps for ESPN's weeks, means in the others the calendar week round
+        self.day, Sunday to Saturday as the calendar (C) draws it. The
+        Betting tab reads one day at a time whatever the board shows, so on
+        it the week is not shown."""
+        if not self.week_mode or LEAGUES[self.league]["week_based"]:
+            return False
+        if is_olympic(self.league) or is_solo(self.league):
+            return False
+        return self.tab_name != "Betting"
+
+    def week_view(self):
+        """Whether the games are a week's: ESPN's week of a week-based league,
+        or the calendar week of a day-by-day one (week_span)."""
+        return bool(self.week_mode and LEAGUES[self.league]["week_based"]) or \
+            self.week_span()
+
+    def step_name(self):
+        """What h / l step by on the game tabs: a week or a day."""
+        return "week" if self.week_view() else "day"
+
+    def week_days(self):
+        """The seven days of the week round self.day (week_of)."""
+        start = week_of(self.day)
+        return [start + timedelta(days=n) for n in range(7)]
+
+    def load_week_span(self):
+        """The calendar week's games in one answer (8.25.0). Each day is
+        asked for under the key a day's own view uses, so the two share what
+        they fetch: today as often as the day view asks for it, a day with a
+        game on twice a minute or so, any other every half hour. Their games
+        go into one answer the shape of ESPN's (merge_scoreboards), made
+        again only when a day's answer changes, so the board does no more
+        between answers than for one day. Waiting for any day is loading; an
+        error shows only while no day has an answer."""
+        league = self.league
+        groups = LEAGUES[league].get("groups")
+        today = Date.today()
+        parts, anchor, loading, error, stamp = [], None, False, None, None
+        for day in self.week_days():
+            key = ("sb", league, "d", day.isoformat(), "")
+            if day == today:
+                ttl = self.scoreboard_ttl()
+            elif raw_games_live(self.fetcher.peek(key)):
+                ttl = clamp(self.interval // 2, 10, 60)
+            else:
+                ttl = 1800
+            url, fallbacks = self.api.scoreboard(league, day=day, groups=groups)
+            result = self.fetcher.get(key, url, ttl=ttl, fallbacks=fallbacks)
+            loading = loading or result.loading
+            if result.data is not None:
+                parts.append(result.data)
+                if day == self.day or anchor is None:
+                    anchor = result.data
+                stamp = result.stamp if stamp is None else min(stamp, result.stamp)
+            elif result.error and error is None:
+                error = result.error
+        if not parts:
+            return Result(None, error, loading, 0.0)
+        self.sync_season(anchor)
+        ident = (league, tuple(id(part) for part in parts))
+        kept = getattr(self, "_week_span_kept", None)
+        if kept is None or kept[0] != ident:
+            # the answers are kept beside their ids, so none is reused
+            kept = (ident, merge_scoreboards(parts), parts)
+            self._week_span_kept = kept
+        return Result(kept[1], None, loading, stamp or 0.0)
+
+    def today_hint(self):
+        """What t does next on the game tabs (8.25.0): from today's games the
+        week's, from this week's today's, from another day today's and from
+        another week this week's."""
+        today = Date.today()
+        if self.week_mode and not is_olympic(self.league):
+            if LEAGUES[self.league]["week_based"]:
+                return "this week" if self.week_pinned else "today"
+            return "today" if week_of(self.day) == week_of(today) else "this week"
+        return "week" if self.day == today else "today"
+
+    def toggle_today(self):
+        """t on the game tabs (8.25.0): today's games and the whole week's in
+        turn - ESPN's week in football, the calendar week round today in the
+        other leagues (week_span). From another day it comes back to today's
+        and from another week to this week's, as t did before. On Betting,
+        which reads a day at a time, it goes to today."""
+        if self.tab_name == "Betting" and not LEAGUES[self.league]["week_based"]:
+            self.goto_today()
+            return
+        hint = self.today_hint()
+        if hint == "week":
+            self.week_mode = True
+        elif hint == "today":
+            self.week_mode = False
+        picked = self.selected_id
+        self.goto_today()
+        # the picked game stays picked where it is in the other list
+        self.selected_id = picked
+        if hint == "week":
+            caption = self.period_caption().replace(" (current)", "")
+            self.status_message = f"The week's games: {caption}. t again: today's."
+        elif hint == "today":
+            self.status_message = "Today's games. t again: the whole week's."
 
     def sync_season(self, data):
         # 8.21.1: the week and its season type from one place (scoreboard_week)
@@ -84854,10 +85677,9 @@ class App:
                              self.config.get("betting_sources", True))
 
     def min_edge(self):
-        try:
-            return max(0.5, float(self.config.get("betting_min_edge", 3.0)))
-        except (TypeError, ValueError):
-            return 3.0
+        """The edge a bet's first star takes: Value-pick edge, at the
+        aggressiveness level's share (8.25.0, value_edge)."""
+        return value_edge(self.config)
 
     def load_ratings(self, league=None, background=False):
         """The league's adjusted ratings (8.16.0: ratings_table), fetched in
@@ -85314,9 +86136,15 @@ class App:
         self._bet_has = (bool(rows), bool(graded))
         dim, muted, key = bst(ink["dim"]), bst(ink["muted"]), bst(ink["accent"], None, True)
         title = (f"{meta['name'].upper()} BETTING", bst(ink["title"], None, True))
-        mode = (f"   {self.bet_mode_label()}", dim)
-        filt = [(f" · {short_group(self.group_filter[fam], self.league)}", dim)] \
-            if self.group_filter.get(fam) else []
+        where = bet_mode_where(self.league, self.bet_book, self.top_books(),
+                               self.config.get("betting_sources", True))
+        mode = (f"   {where}", dim)
+        # 8.25.0: an aggressiveness level but Baseline named after the books, and
+        # kept where their names give way to the room (bet_caption_alts)
+        level = [(f" · {BET_LEVELS[BETTING.level]['name']}", dim)] \
+            if BETTING.level != "baseline" else []
+        filt = level + ([(f" · {short_group(self.group_filter[fam], self.league)}", dim)]
+                        if self.group_filter.get(fam) else [])
         counts, counts_short, hint, hint_short = [], [], [], []
         if view == "games" and rows:
             picks = sum(1 for r in rows if r["pick"])
@@ -86344,8 +87172,30 @@ class App:
             return None
         return parse_core_odds(result.data, event["away"], event["home"])
 
+    def parse_board(self, data):
+        """The board's games from a scoreboard's answer (8.25.0). A week's
+        say their day in their status ("Sun 12:00 PM", "Sat Final"); a
+        calendar week's (week_span), up to seven times a day's, are parsed
+        once for each answer, and each call gets its own copy of every game,
+        so nothing one frame writes on a game is there the next."""
+        if not data:
+            return []
+        span = self.week_span()
+        kept = getattr(self, "_week_parsed", None)
+        if span and kept is not None and kept[0] is data:
+            return [dict(event) for event in kept[1]]
+        events = parse_scoreboard(data)
+        if self.week_view():
+            for event in events:
+                label = week_status(event)
+                if label:
+                    event["label"] = label
+        if span:
+            self._week_parsed = (data, [dict(event) for event in events])
+        return events
+
     def prepare_events(self, data):
-        events = parse_scoreboard(data) if data else []
+        events = self.parse_board(data)
         if is_olympic(self.league):
             # a whole tournament in one list: the day goes in front of the status
             for event in events:
@@ -86505,6 +87355,8 @@ class App:
             if label in ("Pre", "Post"):
                 return f"{label} Wk {self.week}{suffix}"
             return f"Week {self.week}{suffix}"
+        if self.week_span():
+            return week_caption(self.day)               # 8.25.0
         return strf(self.day, "%A, %B %-d, %Y")
 
     # -- drawing ---------------------------------------------------------
@@ -87220,6 +88072,34 @@ class App:
                      self.kim or self.article or self.crt_card or self.settings_card or
                      self.banner or self.roster or self.course_card)
 
+    def pulse_style(self, style):
+        """8.25.0: the possession P's style in its shade now (ball_pulse_style),
+        on the screen's background where the style names none."""
+        palette = self.palette
+        back = palette.crt_bg if palette.crt else palette.bg_rgb
+        back = "%02X%02X%02X" % tuple(back) if back else None
+        return ball_pulse_style(style, ball_pulse_level(time.monotonic()), back)
+
+    def draw_pulse_only(self):
+        """8.25.0: the possession P's next shade without drawing the rest of
+        the screen, as the crawl steps: its cells alone, then the frame out."""
+        self.pulse_next = None
+        cells = self.pulse_cells
+        if not cells:
+            return
+        margin = self.stdscr.margin
+        try:
+            for y, x, text, style, where in cells:
+                self.stdscr.margin = where
+                self.put(y, x, cell_text(text, style), self.palette(self.pulse_style(style)))
+        finally:
+            self.stdscr.margin = margin
+        try:
+            self.present(full=False)
+        finally:
+            self.end_sync()
+        self.pulse_next = ball_pulse_due(time.monotonic())
+
     def draw_logo_only(self):
         """One frame of the turn without drawing the rest of the screen, as
         the crawl steps: the wordmark's rows of the rail."""
@@ -87544,6 +88424,7 @@ class App:
         self.logo_next = None          # the wordmark's turn says again when it moves
         self.card_flip_due = None      # the Overview's cards say again when they turn
         self.calm = {}
+        self.pulse_cells = []
         self.graphics.moving = set()
         self.frames_drawn += 1
         self.blinks.advance(time.monotonic())
@@ -87557,6 +88438,8 @@ class App:
                     getattr(self, "popup", None) or getattr(self, "calendar", None) or \
                     getattr(self, "course_card", None):
                 self.graphics.drop_under()    # a pop-up is over them
+                self.pulse_cells = []         # and maybe over the P
+            self.pulse_next = ball_pulse_due(time.monotonic()) if self.pulse_cells else None
             # laid pictures (WezTerm) wait while CRT mode powers on or types
             # the screen in, as placeholder cells would be blank then
             self.graphics.hold = self.crt.on and (self.crt.boot is not None or
@@ -87596,6 +88479,11 @@ class App:
             style = style.partition("|")[2]
         if style and self.crt.on and self.moving_style(style):
             self.calm.setdefault(y, set()).update(range(x, x + len(text)))
+        if pulsing_style(style):
+            # 8.25.0: basketball's possession P in its shade now, noted so
+            # its next shades can be drawn on their own
+            self.pulse_cells.append((y, x, text, style, tuple(self.stdscr.margin)))
+            style = self.pulse_style(style)
         if style and style.startswith("!img:") and self.graphics.placing:
             self.put(y, x, " ", self.palette(style))
             self.note_picture(y, x, style)
@@ -87649,6 +88537,8 @@ class App:
         and update flash leave them be (CrtScreen.calm)."""
         if style in ("blinknum", "blinkbox", "blinkoff"):
             return True
+        if pulsing_style(style):
+            return True                         # 8.25.0: the possession P
         if style[0] == "@":
             return "g" in style.partition("~")[2]   # '~g', '~pg' (8.21.2)
         if style.startswith("!img:"):
@@ -88558,16 +89448,17 @@ class App:
         its channels. It follows the picked game; a click on a row picks it."""
         inner = width - 4
         live = any(e.get("state") == "in" for e in self.events)
-        nhl = self.nhl_day(self.day, live) if self.league == "nhl" else None
-        channels = {e["id"]: event_channels(e, self.league, nhl) for e in self.events}
         picked = self.current_event()
         view = height - 4
         day, only = self.day, None
-        if self.week_mode and LEAGUES[self.league]["week_based"]:
-            # a week of games: the guide shows the picked game's day
+        if self.week_view() and (picked or self.events):
+            # a week of games: the guide shows the picked game's day (8.25.0:
+            # the calendar week's too)
             when = _local((picked or self.events[0]).get("date"))
             if when:
                 day = only = when.date()
+        nhl = self.nhl_day(day, live) if self.league == "nhl" else None
+        channels = {e["id"]: event_channels(e, self.league, nhl) for e in self.events}
         guide = tv_schedule_lines(self.events, self.league, inner, view, channels=channels,
                                   selected=picked["id"] if picked else None, day=only)
         self.draw_box(top, 0, height, width,
@@ -88722,6 +89613,8 @@ class App:
         meta = LEAGUES[self.league]
         if self.week_mode and meta["week_based"]:
             title = self.period_caption().replace(" (current)", "")
+        elif self.week_span():
+            title = week_caption(self.day, short=True)      # 8.25.0
         else:
             title = strf(self.day, "%a %b %-d")
         return events, title
@@ -89410,6 +90303,8 @@ class App:
             self.week = clamp(week, 1, meta["weeks"].get(seasontype, 18))
             self.seasontype = seasontype
             self.week_pinned = True
+        elif self.week_span():
+            self.day = self.day + timedelta(days=7 * delta)     # 8.25.0
         else:
             self.day = self.day + timedelta(days=delta)
         self.selected_id = None
@@ -95017,6 +95912,15 @@ class App:
         if not self.palette.image_pair_base:
             self.graphics.clear()
             self.graphics.enabled = False    # no colour pair to name a picture by
+        # 8.25.0: the background the Game Center's team bands are worked out
+        # over (team_band), and whether text can show them
+        palette = self.palette
+        back = (palette.crt_bg if palette.crt else palette.bg_rgb) if palette.enabled else None
+        if palette.enabled and back is None:
+            back = hex_to_rgb(scheme_background(CURRENT_SCHEME["name"]))
+        UNDER["band_bg"] = tuple(back) if back else None
+        UNDER["band_text"] = bool(palette.enabled and palette.depth >= 256)
+        UNDER["phosphor"] = palette.crt
         self.crt.bind(self.palette)
         try:
             self.stdscr.bkgd(" ", 0)
@@ -95042,7 +95946,7 @@ class App:
         elif key in ("team_colors", "team_color_overrides") or key.startswith("upset_") \
                 or key in ("betting_lines", "odds_provider", "line_history_days",
                            "betting_edge_warn", "betting_exchanges", "betting_news",
-                           "betting_weather"):
+                           "betting_weather", "betting_aggression"):
             THEME.configure(config)
             if key == "upset_color":
                 self.rebuild_palette()
@@ -96555,10 +97459,14 @@ class App:
     def team_standing(self, team, data):
         """The team page's "2nd in AFC West" (8.0.0: standing_from_table)."""
         standing = data.get("standing") or ""
-        standings = self.load_standings() if standing else None
+        standings = self.load_standings()
         if not standings or not standings.data:
             return standing
         row = standings_index(standings.data).get(str(team.get("id")))
+        if not standing:
+            # 8.25.0: the table's own words where ESPN's name no group (college
+            # hockey's "1st in null"), as the Media guide and Focus have them
+            return standings_place(row, self.league)
         return standing_from_table(standing, row, self.league)
 
     def team_page_lines(self, team, data, width, height):
@@ -96935,9 +97843,9 @@ class App:
                 return [("j/k", "scroll"), ("e", "sport"), ("h/l", "Games"),
                         ("tab", "next tab")] + tail
         if tab == "Scoreboard":
-            step = "week" if self.week_mode and LEAGUES[league]["week_based"] else "day"
             hints = [("j/k", "game"), ("enter", "open"), ("z", "game center"),
-                     ("h/l", step), ("C", "calendar"), ("t", "today")]
+                     ("h/l", self.step_name()), ("C", "calendar"),
+                     ("t", self.today_hint())]
             if is_olympic(league):
                 hints = [("j/k", "game"), ("enter", "open"), ("z", "game center"),
                          ("e", "sport"), ("h/l", "Games")]
@@ -96956,7 +97864,7 @@ class App:
             if is_olympic(league):
                 step = "Games"
             else:
-                step = "week" if self.week_mode and LEAGUES[league]["week_based"] else "day"
+                step = self.step_name()
             event = self.current_event()
             news = []
             if self._news_refs and event and self._news_event == event["id"]:
@@ -97926,7 +98834,7 @@ class App:
                 self.switch_league(olympic_default(family(self.league),
                                                    LEAGUES[self.league]["slug"]))
             else:
-                self.goto_today()
+                self.toggle_today()                         # 8.25.0
         elif key == ord("d"):
             if olympic:
                 self.status_message = "An Olympic sport shows its whole schedule at once."
@@ -97950,8 +98858,15 @@ class App:
             elif olympic:
                 self.status_message = "An Olympic sport shows its whole schedule at once."
             else:
-                self.status_message = f"The {LEAGUE_SHORT.get(family(self.league))} " \
-                                      "scoreboard is day by day."
+                # 8.25.0: the calendar week round the day shown, or the day again
+                self.week_mode = not self.week_mode
+                self.selected_id = None
+                self.selected_index = 0
+                self.scroll["Scoreboard"] = 0
+                self.detail_scroll = 0
+                if self.tab_name == "Betting":
+                    self.status_message = "Betting reads one day at a time; the " \
+                        "Scoreboard shows " + ("the week." if self.week_mode else "the day.")
         elif key == ord("L"):
             self.cycle_league(1)
         elif key == ord("/"):
@@ -98143,6 +99058,12 @@ class App:
                     self.draw_logo_only()
                 except curses.error:
                     pass
+            elif not live and self.pulse_next is not None and \
+                    time.monotonic() >= self.pulse_next:
+                try:
+                    self.draw_pulse_only()      # 8.25.0: the possession P's next shade
+                except curses.error:
+                    pass
             elif crawl and time.monotonic() >= self.wire["beat"]:
                 try:
                     self.draw_wire_only()      # the crawl steps between full frames
@@ -98186,6 +99107,7 @@ class App:
                             wait = 1
             for due in (self.font_size_due, self.recolour_at[0] if self.recolour_at else None,
                         None if live or anim_held else self.anim_next,
+                        None if live else self.pulse_next,
                         self.font_family_due,
                         None if live else self.card_flip_due,
                         None if live or anim_held else self.logo_next):
