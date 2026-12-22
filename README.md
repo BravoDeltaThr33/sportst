@@ -51,9 +51,13 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The Tale of the Tape for an NFL game: the score in light bulbs between the logos, a lamp for each number a team won, every number down the middle with a bar on each side, each team's four best with their photos, and the win probability along the foot](screenshots/game-stats-football.png) | ![The Tale of the Tape for an NBA game: shooting, where the points came from, rebounds, passing, defense and who was in charge, between each team's four best](screenshots/game-stats-basketball.png) | ![The Tale of the Tape for an NHL game: shots, goaltending, special teams and the puck, each team's three best skaters and goalie, and who was in front goal by goal](screenshots/game-stats-hockey.png) |
 
-| Scouting report | Plays: shot chart | Plays: pitch by pitch |
+| Scouting: The Chalkboard | Scouting: The Pregame Show | Scouting: The Scout's Report |
 | --- | --- | --- |
-| ![A scouting report: the matchup's stat edges beside each team's leaders, injuries and news](screenshots/07-scouting-report.png) | ![The Plays tab: scoring plays with clips beside the basketball shot chart](screenshots/08-plays-shot-chart.png) | ![The Plays tab: an MLB at-bat pitch by pitch with the strike zone](screenshots/09-plays-pitch-by-pitch.png) |
+| ![The Scouting tab in The Chalkboard style, an NFL game: the field in chalk with a plate for each matchup where it is played, in the colour of the team with the edge, over each team's key players, who is out and sportst's call](screenshots/07-scouting-report.png) | ![The Scouting tab in The Pregame Show style, an NBA game: the start in light bulbs, one bar for who is favoured, three keys a team, star against star, each team's last five games and who is out](screenshots/scouting-pregame-show.png) | ![The Scouting tab in The Scout's Report style, an NHL game: a page a team with its letter grades, its numbers on sliders, what it does well, where to hurt it and its season as bars, and the verdict between them](screenshots/scouting-scouts-report.png) |
+
+| Scouting: every number (PgDn) | Plays: shot chart | Plays: pitch by pitch |
+| --- | --- | --- |
+| ![The second page of the Scouting styles, a college basketball game: each attack against the defence it meets, every number side by side with its rank, the headlines, how the teams come in and their last games](screenshots/scouting-every-number.png) | ![The Plays tab: scoring plays with clips beside the basketball shot chart](screenshots/08-plays-shot-chart.png) | ![The Plays tab: an MLB at-bat pitch by pitch with the strike zone](screenshots/09-plays-pitch-by-pitch.png) |
 
 | Team stats | Playoffs and championship odds | Betting |
 | --- | --- | --- |
@@ -236,7 +240,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.26.0
+sportst --version               # sportst 8.27.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -289,7 +293,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.26.0
+py sportst --version            # sportst 8.27.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -304,7 +308,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.25.0 to 8.26.0)
+### Upgrading from an earlier version (for example 8.26.0 to 8.27.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -328,10 +332,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.26.0
+sportst --version               # sportst 8.27.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.26.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.27.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -490,7 +494,7 @@ Under them, the **Television Schedule** lays the evening out like a cable box's 
 
 ### Scouting (2)
 
-The scouting report for the picked game (section 7). n / N pick a team news headline and enter opens the whole story.
+The scouting report for the picked game (section 7), in one of three styles: The Chalkboard, The Pregame Show or The Scout's Report (Y picks). n / N pick a team news headline and enter opens the whole story.
 
 ### Boxscore (3)
 
@@ -728,7 +732,15 @@ A pop-up that explains the screen in front of you (the league, game, player view
 
 ## 7. Scouting reports
 
-Press enter on a game that has not started, or 2 at any time; every league has one, the Olympic tournaments included. Its two panes scroll on their own (one stacked pane on a narrow terminal).
+Press enter on a game that has not started, or 2 at any time; every league has one, the Olympic tournaments included. It comes in three styles. Y lists them, each drawn behind the list as the cursor comes to it, and the one you keep is used for every sport and league (Settings → Game day → Scouting style too).
+
+- **The Chalkboard**, the one it starts with: where the game is won. The sport's field, court, rink, pitch or diamond in chalk, and on it a plate for each matchup where it is played: the attack's number, the defence's it meets and where both stand in the league, in the colour of the team with the edge (EVEN when they are within a tenth of the league of each other). A play is drawn for each team, brighter the bigger its edge. Under the board are the key players with their photos, who is out and sportst's call.
+- **The Pregame Show**: who is favoured, and why. One bar split between the two teams' chances, with who else says so (the books, ESPN's predictor); three keys a team, each with two lamps on a ladder from the league's last to its first; star against star; the last five games; who is out; and how the teams come in.
+- **The Scout's Report**: how good each team is, a page each. Letter grades for its units, its numbers on sliders between the league's last and first, what it does well and where to hurt it, who to watch, its season as a bar a game, and one verdict between the two.
+
+PgDn opens the second page the three share: every attack against the defence it meets, every number side by side with its rank, the whole injury report, the headlines, how the teams come in and their last games. A game that is on or over shows its score in light bulbs over the clock, and keeps the projection from before it started.
+
+The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. Anywhere else the tab is two panes that scroll on their own (one stacked pane on a narrow terminal):
 
 **Left, the matchup:** the start time, venue and TV; the betting line; ESPN's matchup predictor; the forecast for outdoor games; the season series. *Stat edges* counts the season stats each team ranks better in, and how many are big gaps. *Matchup advantages to watch* lists where one team's strength meets the other's weakness (a top-five rushing attack against a bottom-ten run defence), strongest first. Then every season stat side by side in groups: each team's number and league rank (#1 of 32 in the NFL, #1 of 365 in college basketball), the better one in its team's colour, an orange arrow on a big gap (a third of the league or more).
 
@@ -1386,9 +1398,12 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 
 | Key | Does |
 | --- | --- |
+| `Y` | the tab's style: The Chalkboard, The Pregame Show or The Scout's Report (a click on its name over the tab too) |
+| PgDn, `j` | in a style: the second page, then down it |
+| PgUp, `k` | up the second page, and from its top back to the style (Home goes to the top) |
 | `n` `N` | pick the next / previous headline (▶ is a video) |
 | enter | read the picked headline in the article card (with none picked, the first) |
-| esc | let go of the picked headline |
+| esc | let go of the picked headline; then back to the style |
 
 In the article card:
 
@@ -1665,6 +1680,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `mlb_statcast` | `true` | use MLB's own feed for spin, exit velocity and the per-batter zone |
 | `extra_stat_sources` | `true` | fill the Stats and Scouting tabs from the NHL, MLB, AHL and NCAA stats services as well as ESPN; false uses ESPN alone (no college baseball stats then) |
 | `scouting_news` | `4` | headlines per team on Scouting; 0 hides the news |
+| `scouting_style` | `chalkboard` | how Scouting lays out a game, in every league (section 7): `chalkboard`, `pregame` or `report`; Y on the tab sets it |
 | `betting_book` | `avg` | avg (top-3 average), best, or one book: FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada; B sets it in the app |
 | `betting_top_books` | FanDuel, DraftKings, BetMGM | the three books averaged |
 | `betting_min_edge` | `3.0` | the edge (%) a bet needs to be a value pick (one star of five); two a third of the way to `betting_edge_warn`, three two thirds, then up to two more for a record of beating the closing line |
@@ -1830,7 +1846,7 @@ Every source is free and public: no key, no account.
 | HockeyTech | lscluster.hockeytech.com | everything for the AHL: scores, the clock, box scores, play by play with every shot's spot, standings, stats, rosters, player profiles and photos, game previews, schedules and the Calder Cup bracket; the league's own open stats service, with the public key theahl.com uses (section 21) |
 | LeagueStat | assets.leaguestat.com | AHL team logos |
 | NCAA.com, via ncaa-api | ncaa-api.henrygd.me | college baseball's team stats for all of Division I and the D1Baseball.com Top 25, college softball's team stats, and men's college hockey's box scores, play by play and team stats; a free, open-source service that reads NCAA.com's public stats pages and asks clients to stay under five requests a second, which sportst does |
-| College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field; a finished game's box score - its shot chart (every attempt's spot, for the rink), each team's expected goals and each skater's time on ice - found through the day's schedule page; and the teams' rosters (with each player's photo) and players' career pages behind the college hockey player cards, three stars and goal cards |
+| College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field; a finished game's box score - its shot chart (every attempt's spot, for the rink), each team's expected goals and each skater's time on ice - found through the day's schedule page; and the teams' rosters (with each player's photo) and players' career pages behind the college hockey player cards, three stars and goal cards; the teams' stats pages, for the players on the Scouting tab |
 | MLS's content API | dapi.mlssoccer.com | MLS's own list of each club's players, the one its site shows, for each player's photo on the cards, the top performers and the Game Center (ESPN has a headshot of fewer than half of them) |
 | MLS's images | images.mlssoccer.com | those photos, sized and sent as PNGs by MLS's image server, and cached with the other photos |
 | The NWSL's sports data | api-sdp.nwslsoccer.com | the NWSL's own register of players, looked up by name for each player's photo on the cards, the top performers and the Game Center (ESPN has a headshot of few of them) |
