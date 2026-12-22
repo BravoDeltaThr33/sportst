@@ -757,7 +757,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.25.0"
+VERSION = "8.26.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -5636,6 +5636,17 @@ def milb_team_numbers(team_box, seen=None, lob=None):
     era = f"{9 * _int(pit.get('earnedRuns')) / innings:.2f}" if innings else "0.00"
     whip = f"{(_int(pit.get('baseOnBalls')) + _int(pit.get('hits'))) / innings:.2f}" \
         if innings else "0.00"
+    # 8.26.0: this game's batting rates, as its ERA and WHIP are (the feed's own
+    # are the season's to date)
+    at_bats = _int(bat.get("atBats"))
+    free = _int(bat.get("baseOnBalls")) + _int(bat.get("hitByPitch"))
+    up = at_bats + free + _int(bat.get("sacFlies"))
+    average = _int(bat.get("hits")) / at_bats if at_bats else 0.0
+    on_base = (_int(bat.get("hits")) + free) / up if up else 0.0
+    slugging = _int(bat.get("totalBases")) / at_bats if at_bats else 0.0
+
+    def rate(value):
+        return f"{value:.3f}".lstrip("0") if value < 1 else f"{value:.3f}"
     return [
         {"name": "batting", "stats": [
             _stat("runs", "R", bat.get("runs")), _stat("hits", "H", bat.get("hits")),
@@ -5646,8 +5657,9 @@ def milb_team_numbers(team_box, seen=None, lob=None):
             _stat("runnersLeftOnBase", "LOB", bat.get("leftOnBase")),
             _stat("atBats", "AB", bat.get("atBats")), _stat("doubles", "2B", bat.get("doubles")),
             _stat("triples", "3B", bat.get("triples")), _stat("RBIs", "RBI", bat.get("rbi")),
-            _stat("avg", "AVG", bat.get("avg")), _stat("onBasePct", "OBP", bat.get("obp")),
-            _stat("slugAvg", "SLG", bat.get("slg")), _stat("OPS", "OPS", bat.get("ops")),
+            _stat("avg", "AVG", rate(average)), _stat("onBasePct", "OBP", rate(on_base)),
+            _stat("slugAvg", "SLG", rate(slugging)),
+            _stat("OPS", "OPS", rate(on_base + slugging)),
             _stat("totalBases", "TB", bat.get("totalBases")),
             _stat("pitches", "P", bat.get("numberOfPitches") or 0),
             _stat("GIDPs", "GIDP", bat.get("groundIntoDoublePlay")),
@@ -7339,6 +7351,7 @@ class Theme:
     def __init__(self):
         self.overrides = {}
         self.enabled = True
+        self.dressed = threading.local()    # its .teams: see dress
 
     def configure(self, config):
         BETTING.configure(config)
@@ -7347,9 +7360,21 @@ class Theme:
         raw = config.get("team_color_overrides") or {}
         self.overrides = raw if isinstance(raw, dict) else {}
 
+    def dress(self, league=None, teams=()):
+        """8.26.0: a game's two teams in the colours its head is painted in,
+        [(team, '#RRGGBB')], for the tables made under it - in this thread,
+        until the next call with none."""
+        self.dressed.teams = {(league, str(team.get(key))): color for team, color in teams
+                              for key in ("id", "abbr") if team.get(key)}
+
     def color(self, league, side):
         if not self.enabled:
             return ""
+        teams = getattr(self.dressed, "teams", None)
+        if teams and isinstance(side, dict):
+            found = teams.get((league, str(side.get("id") or side.get("abbr"))))
+            if found:
+                return found
         return team_color(league, side, self.overrides)
 
     def style(self, league, side, selected=False, bold=False, dim=False,
@@ -11603,8 +11628,19 @@ def under_own_colours(key):
     `key`: (its key, the cell's width, its height), as Graphics.underlay
     has it."""
     inner = key[0] if isinstance(key, tuple) and key else None
-    # 8.25.0: the Game Center's team bands too (band_rows_png)
-    return isinstance(inner, tuple) and inner[:1] in (("todaybands",), ("bandrows",))
+    # 8.25.0: the Game Center's team bands too (band_rows_png); 8.26.0: and
+    # the Tale of the Tape's shapes (TapePaint)
+    return isinstance(inner, tuple) and inner[:1] in (("todaybands",), ("bandrows",),
+                                                      ("tape",))
+
+
+def under_pictures(key):
+    """8.26.0: whether a picture under the text has logos and photos on it (the
+    Tale of the Tape's): it lies a step deeper than theirs, whose placeholder
+    cells Kitty and Ghostty draw at the depth of the others. `key` as in
+    under_own_colours."""
+    inner = key[0] if isinstance(key, tuple) and key else None
+    return isinstance(inner, tuple) and inner[:1] == ("tape",)
 
 
 def image_cells(image_id, cols, rows, first=0):
@@ -11689,6 +11725,7 @@ class Graphics:
         self.under_now = {}      # (number, its row) -> (row, col, cols, cw, ch) this frame
         self.under_shown = set()  # the (number, its row) laid in the frame before
         self.under_png = {}      # its number -> the PNG, to send again after a gap
+        self.under_deep = set()  # the numbers of the ones under pictures too (8.26.0)
         self.pending_under = []  # the pictures under the text to send this frame
         self.placing = bool(placements)
         self.sizes = {}          # (placements) number -> (width, height in pixels, cols, rows)
@@ -11867,6 +11904,7 @@ class Graphics:
                 self.under = {k: v for k, v in self.under.items() if v != number}
             self.under[key] = number
             self.under_png[number] = png
+            (self.under_deep.add if under_pictures(key) else self.under_deep.discard)(number)
             self.pending_under.append((number, png))
         elif number not in {n for n, _ in self.under_shown} and \
                 all(n != number for n, _ in self.pending_under) and number in self.under_png:
@@ -11906,8 +11944,9 @@ class Graphics:
         if self.under_now or self.under_shown:
             parts = ["\x1b7"]
             for (number, band), (row, col, cols, cw, ch) in self.under_now.items():
+                depth = -2 if number in self.under_deep else -1
                 parts.append(f"\x1b[{row + 1};{col + 1}H\x1b_Ga=p,i={number},p={band + 1},"
-                             f"x=0,y={band * ch},w={cols * cw},h={ch},c={cols},r=1,z=-1,"
+                             f"x=0,y={band * ch},w={cols * cw},h={ch},c={cols},r=1,z={depth},"
                              f"C=1,q=2\x1b\\")
             for number, band in sorted(self.under_shown - laid):
                 parts.append(f"\x1b_Ga=d,d=i,i={number},p={band + 1},q=2\x1b\\")
@@ -11947,7 +11986,7 @@ class Graphics:
                                 for n in sorted(set(self.under.values()))))
         self.slots, self.last, self.pending = {}, {}, []
         self.under, self.under_last, self.under_now, self.under_shown = {}, {}, {}, set()
-        self.under_png, self.pending_under = {}, []
+        self.under_png, self.under_deep, self.pending_under = {}, set(), []
         self.sizes, self.cells, self.laid = {}, {}, set()
         self.covered, self.under_laid = set(), set()
         if self.glass is not None:
@@ -19597,6 +19636,13 @@ def soccer_rate(index, key):
     return f"{100 * hits / tries:.0f}"
 
 
+def team_stat_value(sport, index, key):
+    """A team's number from its team_stat_index as the tab lists it: '-' without
+    one, soccer's rates worked out (ESPN rounds them to a tenth)."""
+    rate = soccer_rate(index, key) if sport == "soccer" and key in SOCCER_RATES else None
+    return rate or index.get(key, ("", "-"))[1] or "-"
+
+
 def team_stat_extras(summary, league):
     """The team numbers the bars leave out: (away, home, [(label, away value,
     home value)]), as team_stat_sections picks them."""
@@ -19613,22 +19659,18 @@ def team_stat_extras(summary, league):
     if MORE_STATS.get(sport):
         rest = [key for key in MORE_STATS[sport] if (key in left or key in right)
                 and key not in wanted]
-    def value(index, key):
-        if sport == "soccer" and key in SOCCER_RATES:
-            rate = soccer_rate(index, key)
-            if rate:
-                return rate
-        return index.get(key, ("", "-"))[1] or "-"
-    rows = [((left.get(key) or right.get(key))[0], value(left, key), value(right, key))
-            for key in rest]
+    rows = [((left.get(key) or right.get(key))[0], team_stat_value(sport, left, key),
+             team_stat_value(sport, right, key)) for key in rest]
     return block_team(away_block), block_team(home_block), rows
 
 
-def more_stats_lines(summary, league, width):
+def more_stats_lines(summary, league, width, rows=None):
     """MORE TEAM STATS: the away team's number, what it is, the home team's -
     in as many columns side by side as the width holds (up to four, three
-    rows a column at least; a long name shortened to fit), else one."""
-    away, home, rows = team_stat_extras(summary, league)
+    rows a column at least; a long name shortened to fit), else one. `rows`
+    (label, away's, home's): these instead (8.26.0, tape_leftovers)."""
+    away, home, listed = team_stat_extras(summary, league)
+    rows = listed if rows is None else rows
     if not rows:
         return []
     away, home = away or {}, home or {}
@@ -19683,15 +19725,18 @@ def block_parts(lines):
     return None, lines
 
 
-def stat_block(render, title=None, wide=False, flex=False, move=True, optional=False):
+def stat_block(render, title=None, wide=False, flex=False, move=True, optional=False,
+               taped=False):
     """A part of the Game Stats tab: render(width) gives its lines (its
     heading first, unless `title` names it); `wide` keeps it on a row of its
     own, `flex` lets it narrow to sit beside another (text that wraps), `move`
     lets it cross to the other section to even them out, `optional` leaves it
     out when the screen would scroll with it and not without (6.22.0) - a
-    number says which goes first, the highest (7.0.0)."""
+    number says which goes first, the highest (7.0.0). `taped` (8.26.0): the
+    Tale of the Tape has its numbers - all of them (True) or "most"
+    (tape_blocks)."""
     return {"render": render, "title": title, "wide": wide, "flex": flex, "move": move,
-            "optional": optional}
+            "optional": optional, "taped": taped}
 
 
 def block_body(block, width):
@@ -20416,11 +20461,12 @@ def baseball_trail(summary):
     pitch by pitch, or the count college's text carries, as '(3-2 BKFBS)'),
     path (G, F, L or P where known), mph and types (the pitches', MLB).
     Plays that are not a batter's - a steal, a wild pitch - come as kind None
-    with their runs, so the runs add up."""
+    with their runs, so the runs add up (8.26.0: by the score after each
+    play, as college's text has two runners share one "scored")."""
     plays = dig(summary, "plays", default=[]) or []
     after = any(p.get("outs") == 3 for p in plays if isinstance(p, dict))
     out = []
-    bases, outs_now, half_key = set(), 0, None
+    bases, outs_now, half_key, total = set(), 0, None, 0
     pitches, speeds, types = [], [], []
     last_text = None
     for play in plays:
@@ -20457,9 +20503,13 @@ def baseball_trail(summary):
             runs += 1
         elif kind is None and re.search(r"\bstole home\b", text) and not runs:
             runs = 1
+        now = _int(play.get("awayScore")) + _int(play.get("homeScore"))
+        if now > total:
+            runs, total = now - total, now
         before = outs_now if after else _int(play.get("outs"))
-        entry = {"side": "away" if top else "home", "inning": key[0], "top": top,
-                 "outs": before, "risp": bool(bases & {2, 3}), "kind": kind, "runs": runs,
+        entry = {"id": str(play.get("id") or ""), "side": "away" if top else "home",
+                 "inning": key[0], "top": top, "outs": before, "risp": bool(bases & {2, 3}),
+                 "kind": kind, "runs": runs,
                  "text": text, "pitches": [], "path": None, "mph": [], "types": []}
         if kind:
             counted = re.search(r"\((\d)-(\d)\s*([A-Z]*)\)", text)
@@ -20510,15 +20560,15 @@ def _hit_direction(text):
     return None
 
 
-def baseball_situational(summary, event, league, width, trail=None):
-    """SITUATIONAL HITTING (7.0.0), a team a row: hits in at-bats with runners
-    in scoring position, runs scored with two out, how many innings its
-    leadoff man reached, its scoring innings and biggest, and the innings it
-    went down in order."""
-    trail = trail if trail is not None else baseball_trail(summary)
+def baseball_situations(summary, event, trail):
+    """Each side's hitting with the game on, {'away': {...}, 'home': {...}}:
+    risp (hits, at-bats) with a runner on second or third (ESPN's own count
+    where it keeps one), two (runs with two out), lead (innings its leadoff
+    man reached, innings), order (innings down in order) and innings ({inning:
+    runs}); None early in a game."""
     batters = [t for t in trail if t["kind"]]
     if len(batters) < 12:
-        return []
+        return None
     details = {}
     for team in dig(summary, "boxscore", "teams", default=[]) or []:
         side = team.get("homeAway") or side_of(event, dig(team, "team", "id"))
@@ -20558,6 +20608,18 @@ def baseball_situational(summary, event, league, width, trail=None):
             data[side]["innings"] = {n + 1: int(v) for n, v in enumerate(scores)}
         else:
             data[side]["innings"] = {k[0]: v for k, v in data[side]["halves"].items()}
+    return data
+
+
+def baseball_situational(summary, event, league, width, trail=None):
+    """SITUATIONAL HITTING (7.0.0), a team a row: hits in at-bats with runners
+    in scoring position, runs scored with two out, how many innings its
+    leadoff man reached, its scoring innings and biggest, and the innings it
+    went down in order."""
+    trail = trail if trail is not None else baseball_trail(summary)
+    data = baseball_situations(summary, event, trail)
+    if not data:
+        return []
     a, h = data["away"], data["home"]
 
     def big(side):
@@ -20737,16 +20799,17 @@ def game_stats_blocks(summary, event, league, extras=None):
     the team's other numbers and the sport's own extras; right: the game
     leaders and the sport's others."""
     left = [stat_block(lambda w: team_stat_sections(summary, league, w)[0],
-                       [("TEAM STATS", "title")], wide=True, move=False),
+                       [("TEAM STATS", "title")], wide=True, move=False, taped=True),
             stat_block(lambda w: more_stats_lines(summary, league, w),
-                       [("MORE TEAM STATS", "title")], move=False)]
+                       [("MORE TEAM STATS", "title")], move=False, taped=True)]
     right = [stat_block(lambda w: leader_table(summary, league, w) or [Line().add(
         "ESPN has not published game leaders for this game yet.", "dim")],
         [("GAME LEADERS", "title")], move=False)]
     if league in ("nhl", "ahl", "chky") and event:
         skaters = hockey_box_players(summary)
         left += [stat_block(lambda w: hockey_period_table(summary, event, league, w)),
-                 stat_block(lambda w: hockey_attempt_lines(summary, event, league, w)),
+                 stat_block(lambda w: hockey_attempt_lines(summary, event, league, w),
+                            taped=True),
                  stat_block(lambda w: hockey_goal_strengths(summary, event, league, w)),
                  # 7.0.0: what the box score and the play by play add
                  stat_block(lambda w: hockey_more_leaders(summary, event, league, w,
@@ -20763,7 +20826,8 @@ def game_stats_blocks(summary, event, league, extras=None):
                                     star_lines(stars, league, w)))
         if league == "chky":                    # 8.1.0
             right += [stat_block(lambda w: hockey_top_lines(summary, event, league, w)),
-                      stat_block(lambda w: bball_win_prob_lines(summary, event, league, w))]
+                      stat_block(lambda w: bball_win_prob_lines(summary, event, league, w),
+                                 taped=True)]
         right += [stat_block(lambda w: hockey_goalie_table(summary, event, league, w)),
                   stat_block(lambda w: hockey_bench_lines(summary, event, league, w, extras),
                              flex=True),
@@ -20772,15 +20836,19 @@ def game_stats_blocks(summary, event, league, extras=None):
         players = bball_box_players(summary)
         # 6.22.0: who else played (beside the periods' table, where it fits),
         # and the leaders GAME LEADERS leaves out
-        left += [stat_block(lambda w: bball_period_table(summary, event, league, w)),
+        left += [stat_block(lambda w: bball_period_table(summary, event, league, w),
+                            taped=True),
                  stat_block(lambda w: bball_depth_lines(summary, event, league, w, players)),
                  stat_block(lambda w: bball_four_factors(summary, event, league, w)),
                  stat_block(lambda w: bball_more_leaders(summary, event, league, w,
                                                          players), wide=True),
-                 stat_block(lambda w: bball_points_from(summary, event, league, w))]
+                 stat_block(lambda w: bball_points_from(summary, event, league, w),
+                            taped="most")]
         right += [stat_block(lambda w: bball_top_lines(summary, event, league, w)),
-                  stat_block(lambda w: bball_lead_lines(summary, event, league, w)),
-                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w)),
+                  stat_block(lambda w: bball_lead_lines(summary, event, league, w),
+                             taped="most"),
+                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w),
+                             taped=True),
                   stat_block(lambda w: bball_officials(summary, w), flex=True),
                   stat_block(lambda w: hockey_series_lines(summary, league, w))]
     elif sport_of(league) == "football" and event:
@@ -20788,8 +20856,10 @@ def game_stats_blocks(summary, event, league, extras=None):
         totals = football_box_totals(summary)
         # 6.22.0: under By quarter and Efficiency, the defenses and the kicking
         # game; Longest last, so it is the first to cross to the other side
-        left += [stat_block(lambda w: football_period_table(summary, event, league, w)),
-                 stat_block(lambda w: football_efficiency(summary, event, league, w, facts)),
+        left += [stat_block(lambda w: football_period_table(summary, event, league, w),
+                            taped=True),
+                 stat_block(lambda w: football_efficiency(summary, event, league, w, facts),
+                            taped=True),
                  stat_block(lambda w: football_defense(summary, event, league, w, totals)),
                  stat_block(lambda w: football_special_teams(summary, event, league, w,
                                                              totals)),
@@ -20798,7 +20868,8 @@ def game_stats_blocks(summary, event, league, extras=None):
                  stat_block(lambda w: football_longest(summary, event, league, w, totals),
                             wide=True, optional=True)]
         right += [stat_block(lambda w: football_top_lines(summary, event, league, w)),
-                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w)),
+                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w),
+                             taped=True),
                   stat_block(lambda w: bball_officials(summary, w), flex=True)]
     elif sport_of(league) == "soccer" and event and not is_olympic(league):
         # 8.1.0: what the play by play adds - the top performers, the
@@ -20811,20 +20882,22 @@ def game_stats_blocks(summary, event, league, extras=None):
                              bball_win_prob_lines(summary, event, league, w))]
     elif is_baseball(league) and event:
         trail = baseball_trail(summary)
+        innings = max(len(event[side].get("linescores") or []) for side in ("away", "home"))
         left += [stat_block(lambda w: baseball_inning_table(summary, event, league, w),
-                            move=False),
+                            move=False, taped=innings <= TAPE_PERIODS),
                  stat_block(lambda w: baseball_batting_compare(summary, event, league, w),
-                            move=False),
+                            move=False, taped=True),
                  stat_block(lambda w: baseball_mound_lines(summary, event, league, w),
                             move=False),
                  # 7.0.0: what the play by play adds
                  stat_block(lambda w: baseball_situational(summary, event, league, w, trail),
-                            wide=True),
+                            wide=True, taped=True),
                  stat_block(lambda w: baseball_pitch_counts(summary, event, league, w, trail),
                             wide=True, optional=2)]
         right += [stat_block(lambda w: baseball_top_lines(summary, event, league, w)),
                   stat_block(lambda w: baseball_run_sources(summary, event, league, w, trail)),
-                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w)),
+                  stat_block(lambda w: bball_win_prob_lines(summary, event, league, w),
+                             taped=True),
                   stat_block(lambda w: bball_officials(summary, w), flex=True),
                   stat_block(lambda w: hockey_series_lines(summary, league, w)),
                   stat_block(lambda w: baseball_balls_in_play(summary, event, league, w,
@@ -21026,8 +21099,9 @@ def football_drive_facts(summary, event):
                 big += 1
         side = football_side(drive, event)
         spot = drive_spot(drive.get("start"), event["away"], event["home"])
-        own = None if spot is None or side is None else (spot if side == "away"
-                                                         else 100 - spot)
+        # 8.26.0: not a kickoff that ended a half (no snap, at yard line 0)
+        own = None if side is None or spot is None or not 0 < spot < 100 else \
+            spot if side == "away" else 100 - spot
         plays, yards = drive.get("offensivePlays"), drive.get("yards")
         out.append({"side": side, "own": own, "points": points,
                     "kind": football_result_kind(drive), "live": bool(drive.get("live")),
@@ -21120,6 +21194,22 @@ def football_period_table(summary, event, league, width):
     return [heading("By quarter")] + [fit_line(line, width) for line in table]
 
 
+def football_off_turnovers(facts):
+    """{'away', 'home'}: the points each side made off the other's turnovers, on
+    the turnover itself (a return) and on the drive it gave them, from
+    football_drive_facts; None in a game without a turnover."""
+    points = {"away": 0, "home": 0}
+    for index, fact in enumerate(facts):
+        if fact["kind"] != "Turnover" or fact["side"] not in ("away", "home"):
+            continue
+        other = "home" if fact["side"] == "away" else "away"
+        at = 0 if other == "away" else 1
+        after = facts[index + 1] if index + 1 < len(facts) else None
+        points[other] += fact["points"][at] + (after["points"][at] if after and
+                                               after["side"] == other else 0)
+    return points if any(fact["kind"] == "Turnover" for fact in facts) else None
+
+
 def football_efficiency(summary, event, league, width, facts=None):
     """Who won the game's efficiency battles: third and fourth downs, the red
     zone, turnovers and the points off them, 20-yard plays, yards a play and
@@ -21159,18 +21249,8 @@ def football_efficiency(summary, event, league, width, facts=None):
     if all(t not in (None, "") for t in turnovers):
         rows.append(("Turnovers", turnovers[0], turnovers[1],
                      _better(_int(turnovers[0]), _int(turnovers[1]), higher=False)))
-    points = {"away": 0, "home": 0}
-    for index, fact in enumerate(facts):
-        if fact["kind"] != "Turnover" or fact["side"] not in ("away", "home"):
-            continue
-        # the other side's points on the turnover itself (a return) and on
-        # the drive it gave them
-        other = "home" if fact["side"] == "away" else "away"
-        at = 0 if other == "away" else 1
-        after = facts[index + 1] if index + 1 < len(facts) else None
-        points[other] += fact["points"][at] + (after["points"][at] if after and
-                                               after["side"] == other else 0)
-    if any(f["kind"] == "Turnover" for f in facts):
+    points = football_off_turnovers(facts)
+    if points:
         rows.append(("Points off TOs", str(points["away"]), str(points["home"]),
                      _better(points["away"], points["home"])))
     big = {side: sum(f["big"] for f in facts if f["side"] == side) for side in ("away", "home")}
@@ -44226,7 +44306,96 @@ BOX_GLOSSARY = {"MIN": "minutes played", "+/-": "point difference while on the f
                 "FO%": "faceoff percentage"}
 
 
-def info_game_stats(league):
+def info_tape(league):
+    """The pop-up over the Tale of the Tape (8.26.0)."""
+    sport = sport_of(league)
+    best, fewer, terms = {
+        "football": (
+            "the leading passer, runner, receiver and defender",
+            "sacks taken, turnovers, penalty yards and three-and-outs", [
+                ("Drives that scored", "touchdowns and field goals, of all its drives"),
+                ("Plays of 20+ yards", "runs and catches"),
+                ("Red zone touchdowns", "of its trips inside the opponent's 20"),
+                ("Average drive start", "own 28 is its own 28-yard line, opp 45 the "
+                                        "opponent's 45"),
+                ("Three-and-outs", "punts after three plays or fewer")]),
+        "basketball": (
+            "the four best game scores (the player card's I explains them)",
+            "turnovers and fouls", [
+                ("Effective shooting %", "a three counts one and a half"),
+                ("Points per 100 trips", "points for every 100 possessions, worked out "
+                                         "from the box score"),
+                ("Off turnovers", "points after the other team's turnovers"),
+                ("Longest run", "points without an answer"),
+                ("Time in front", "the share of the game it led")]),
+        "hockey": (
+            "three skaters by game score and the goalie with the most saves",
+            "shots off the net, penalties, penalty minutes and giveaways", [
+                ("Shot attempts", "on goal, off the net and blocked"),
+                ("Shots from the slot", "from in front of the net, out to the tops of "
+                                        "the circles"),
+                ("Power play", "goals, of its chances"),
+                ("Time in front", "how long it led")]),
+        "baseball": (
+            "three hitters and a pitcher, by fantasy points",
+            "strikeouts, runners left on base, pitches thrown, pitchers used and errors", [
+                ("OPS", "on-base plus slugging"),
+                ("In scoring position", "hits, of the at bats with a runner on second or "
+                                        "third"),
+                ("Leadoff batter on", "innings its first batter reached, of all it batted"),
+                ("Bullpen innings", "neither team wins this one")]),
+        "soccer": (
+            "three players by fantasy points and the goalkeeper",
+            "fouls, offsides and cards", [
+                ("Expected goals", "what its shots were worth, by where and how each was "
+                                   "taken"),
+                ("Shots blocked", "the other team's, by its players"),
+                ("defensive plays", "a player's clearances, blocks, interceptions and "
+                                    "tackles")]),
+    }.get(sport, ("", "", []))
+    if league in CARD_LEAGUES:
+        best += "; a click on one opens the player's card in the Boxscore"
+    line = ("over the middle line the home team, under it the away team, with "
+            + (f"the score after each {'quarter' if quarters(league) else 'half'}"
+               if sport == "basketball" else "each score where it came"))
+    whose = {"chky": "sportst's own chance for each team (from the two records, the score "
+                     "and the time left)"}.get(league, "ESPN's chance for each team")
+    if sport == "soccer":
+        whose = ("sportst's own chance for each team, a draw counted half (from the betting "
+                 "line, the score, the minutes left and red cards)")
+    chart = [("WIN PROBABILITY", f"{whose}: {line}" + (
+        "" if whose.startswith("sportst") else "; biggest swing: the play that moved it "
+                                               "most")),
+             ("WHO WAS IN FRONT", "the lead drawn the same way, where there is no win "
+                                  "probability")]
+    if is_olympic(league) or league in ("nhl", "ahl", "milb", "cbase", "csoft"):
+        chart = [("WHO WAS IN FRONT", f"the lead: {line}")]
+    return [("This screen", [_p("The Tale of the Tape: the away team on the left, the home "
+                                "team on the right. PgDn has the numbers and tables with no "
+                                "row here.")]),
+            ("Reading it", [
+                ("lamps", "one for each number, in the colour of the team that won it; grey "
+                          "(○ in text) when neither did"),
+                ("bars", "each number's size, growing outward; the winner's is bright, its "
+                         f"number bold. The lower number wins in {fewer}"),
+                ("each team's best", best)] + chart),
+            ("The numbers", terms)]
+
+
+# What the pop-up over the tape's second page leaves out: the parts and the
+# numbers the tape itself has
+INFO_TAPED = frozenset((
+    "bars", "grey bar", "3rd / 4th Down", "Possession", "Red Zone", "Sacks-Yards Lost",
+    "Comp/Att", "FG / 3PT / FT", "Fast Break / Points in Paint", "Largest Lead", "Power Play",
+    "Faceoffs Won", "Blocked / Hits / Takeaways / Giveaways", "LOB", "XBH", "E",
+    "Possession %", "Shots on Target", "Effective Tackles / Clearances", "By quarter",
+    "By half", "By inning", "Efficiency", "Shot attempts", "At the plate",
+    "Situational hitting"))
+
+
+def info_game_stats(league, more=False):
+    """The pop-up over Game Stats' tables: its two panes, or the Tale of the
+    Tape's second page (`more`, 8.26.0)."""
     sport = sport_of(league)
     rows = [
         ("bars", "each stat split between the teams, away's share in its colour on the "
@@ -44241,18 +44410,7 @@ def info_game_stats(league):
     ]
     terms = []
     if sport == "football":
-        terms = [("3rd / 4th Down", "conversions-attempts"), ("Penalties", "a team a row: "
-                                                                           "minors, "
-                                                                           "majors, "
-                                                                           "misconducts "
-                                                                           "and fights, "
-                                                                           "who took and "
-                                                                           "drew the most "
-                                                                           "(when someone "
-                                                                           "had two), and "
-                                                                           "what was "
-                                                                           "called (×2: "
-                                                                           "twice)"),
+        terms = [("3rd / 4th Down", "conversions-attempts"), ("Penalties", "penalties-yards"),
                  ("Possession", "time of possession, minutes:seconds"),
                  ("Red Zone", "touchdowns-trips inside the opponent's 20"),
                  ("Sacks-Yards Lost", "times the quarterback was sacked - yards lost"),
@@ -44299,14 +44457,15 @@ def info_game_stats(league):
                    ("xGC", "expected goals conceded: the xG of the shots the goalkeeper "
                            "faced")],
     }.get(sport, [])
-    sections = [("This screen", [_p("Team stats on the left, leaders on the right, each "
-                                    "part boxed with its name in the border (outlined in "
-                                    "the scheme's second colour; the sections round them "
-                                    "keep the first). Boxes sit side by side where they "
-                                    "fit, and a part moves across when that evens the "
-                                    "sides, so most games fit without scrolling; j / k and "
-                                    "PgDn scroll the rest.")]),
-                ("Reading it", rows)]
+    here = ("Team stats on the left, leaders on the right, each part boxed with its name in "
+            "the border. Boxes sit side by side where they fit and move across to even the "
+            "sides; j / k and PgDn scroll the rest. Once a game has started, a window of "
+            "155 x 40 or more shows the Tale of the Tape instead.")
+    if more:
+        here = ("What has no row on the Tale of the Tape: the teams' other numbers on the "
+                "left, leaders on the right, each part boxed with its name in the border. "
+                "PgUp goes back to the tape.")
+    sections = [("This screen", [_p(here)]), ("Reading it", rows)]
     if terms:
         sections.append(("Terms", terms))
     if leaders:
@@ -44527,6 +44686,12 @@ def info_game_stats(league):
                                "counted from its games; in the season, the two teams' "
                                "season series"),
         ]))
+    if more:
+        taped = INFO_TAPED | ({"Win probability"} if sport != "soccer" else set()) | \
+            ({"◀ ▶"} if sport == "baseball" else set())
+        sections = [(title, [row for row in entries if row[0] not in taped])
+                    for title, entries in sections]
+        sections = [section for section in sections if section[1]]
     return sections
 
 
@@ -46263,7 +46428,9 @@ def screen_info_sections(app):
         if tab == "Boxscore":
             return info_boxscore(summary, league)
         if tab == "Game Stats":
-            return info_game_stats(league)
+            tape = getattr(app, "_tape_drawn", None)       # 8.26.0
+            more = bool(tape) and getattr(app, "tape_more", None) == tape
+            return info_tape(league) if tape and not more else info_game_stats(league, more)
         return info_plays(league)
     if tab == "Standings":
         if app.standings_team and app.standings_team[0] == league:
@@ -48100,6 +48267,12 @@ HELP_TEXT = [
     ("[ ]  < >", "the previous / next month (, and . too)"),
     ("n / N, F", "the next / previous game day · your teams' next game"),
     ("enter, T, esc", "go to that day · today · close (C or Q too)"),
+    ("", ""),
+    ("Game Stats tab: the Tale of the Tape", ""),
+    ("PgDn, j", "from the tape to its second page: the numbers and tables with no row on it "
+                "(8.26.0)"),
+    ("PgUp, k", "from the top of a pane there back to the tape (home from anywhere in it)"),
+    ("a click on a player", "the player's card in the Boxscore"),
     ("", ""),
     ("Boxscore tab: NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS, NWSL and "
      "Premier League players", ""),
@@ -55607,21 +55780,17 @@ def bulb_patch(char, tone, width, height, box_x, box_w, pitch):
     return rows
 
 
-def bulb_picture(text, mode, tone, width, height):
-    """The band's number as a picture of an old scoreboard's light bulbs, a
-    PNG of width x height pixels laid out cell for cell as bulb_layout has
-    it (each character from a kept patch); b'' when it is too small for
-    bulbs."""
-    key = (str(text), mode, tone, width, height)
-    if key in _BULB_PICTURES:
-        return _BULB_PICTURES[key]
+def bulb_patches(text, mode, tone, width, height):
+    """The band's number as light bulbs, width x height pixels laid out cell for
+    cell as bulb_layout has it: a patch a character (bulb_patch's rows), to
+    set side by side; [] when it is too small for bulbs."""
     layout, cols = bulb_layout(text, mode)
     if not layout or not cols or width < cols or height < 6:
-        return b""
+        return []
     scale = width / cols                       # pixels a cell
     pitch = min((6 if mode == "big" else 3) * scale / 4.5, height / 7.3)
     if pitch < 3:
-        return b""
+        return []
     gap = 2 if mode == "big" else 1
     patches = []
     for index, (char, x0, w) in enumerate(layout):
@@ -55631,6 +55800,19 @@ def bulb_picture(text, mode, tone, width, height):
         patches.append(bulb_patch(char, tone, right_px - left_px, height,
                                   round(x0 * scale) - left_px,
                                   round((x0 + w) * scale) - round(x0 * scale), pitch))
+    return patches
+
+
+def bulb_picture(text, mode, tone, width, height):
+    """The band's number as a picture of an old scoreboard's light bulbs, a
+    PNG of width x height pixels (bulb_patches side by side); b'' when it is
+    too small for bulbs."""
+    key = (str(text), mode, tone, width, height)
+    if key in _BULB_PICTURES:
+        return _BULB_PICTURES[key]
+    patches = bulb_patches(text, mode, tone, width, height)
+    if not patches:
+        return b""
     rgba = b"".join(b"".join(patch[y] for patch in patches) for y in range(height))
     png = png_encode(width, height, rgba)
     if len(_BULB_PICTURES) > 24:
@@ -63617,8 +63799,8 @@ def hockey_goalie_table(summary, event, league, width):
         line[0] = (line[0][0], THEME.style(league, event[side], bold=True, fallback="accent"))
     lines = [heading("Goaltending")] + [fit_line(line, width) for line in table]
     if split:
-        lines.append(Line().add("ES PK PP: saves at even strength, killing a penalty, "
-                                "on the power play"[:width], "muted"))
+        lines.append(fit_line(Line().add("ES PK PP: saves at even strength, short-handed, "
+                                         "on a power play", "muted"), width))
     return lines
 
 
@@ -67230,6 +67412,21 @@ def bball_team_stats(summary):
     return out
 
 
+def bball_off_turnovers(summary):
+    """{'away'/'home': the points a side made off the other's turnovers}: ESPN
+    gives college's so, and the NBA's and the WNBA's as the points each side
+    conceded off its own (its label says which; 8.26.0)."""
+    out = {}
+    for team in dig(summary, "boxscore", "teams", default=[]) or []:
+        for stat in team.get("statistics") or []:
+            side = team.get("homeAway")
+            if stat.get("name") == "turnoverPoints" and side in ("away", "home"):
+                if "conceded" in clean(stat.get("label") or "").lower():
+                    side = "home" if side == "away" else "away"
+                out[side] = clean(stat.get("displayValue") or "")
+    return out
+
+
 def bball_period_length(league, number):
     """Seconds in a period: NBA quarters of twelve minutes, college halves of
     twenty, five-minute overtimes; football's quarters of fifteen, the NFL's
@@ -67681,6 +67878,7 @@ def bball_points_from(summary, event, league, width):
     a, h = stats.get("away"), stats.get("home")
     if not a or not h:
         return []
+    gained = bball_off_turnovers(summary)
 
     def threes(s):
         made, _ = made_attempted(s.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted"))
@@ -67692,7 +67890,7 @@ def bball_points_from(summary, event, league, width):
 
     rows = [("In the paint", _num(a.get("pointsInPaint")), _num(h.get("pointsInPaint"))),
             ("Fast break", _num(a.get("fastBreakPoints")), _num(h.get("fastBreakPoints"))),
-            ("Off turnovers", _num(a.get("turnoverPoints")), _num(h.get("turnoverPoints"))),
+            ("Off turnovers", _num(gained.get("away")), _num(gained.get("home"))),
             ("From three", threes(a), threes(h)),
             ("At the line", free(a), free(h)),
             ("Bench", _num(a.get("benchPoints")), _num(h.get("benchPoints")))]
@@ -67772,10 +67970,29 @@ def bball_win_prob_lines(summary, event, league, width, rows=6):
                                  lambda cw, ch, s=spec: winprob_png(s, cw, ch),
                                  label_w + cols, rows)
         lines = lines[:1] + underlay_lines(lines[1:], number)
+    swing = winprob_swing(summary, event, league)
+    if swing:
+        side = event[swing["side"]]
+        line = Line().add("  biggest swing  ", "muted").add(
+            side["abbr"], THEME.style(league, side, bold=True, fallback="accent")).add(
+            f" +{swing['gain'] * 100:.0f}%", "bold")
+        when = f"{swing['clock']} {swing['period']}".strip()
+        line.add(f"  {when}  {swing['text']}", "dim")
+        lines.append(fit_line(line, width))
+    return lines
+
+
+def winprob_swing(summary, event, league):
+    """The play that swung ESPN's win probability most: {'side': 'away' |
+    'home', 'gain': 0..1, 'clock', 'period', 'text'}; None without one of 8
+    per cent or more (sportst's own chart, 8.1.0's, names no plays)."""
+    probs = [p for p in dig(summary, "winprobability", default=[]) or []
+             if isinstance(p.get("homeWinPercentage"), (int, float))]
+    if len(probs) < 10:
+        return None
     plays = {str(p.get("id")): p for p in game_plays(summary)}
     swing, turn, base = 0.0, None, probs[0]["homeWinPercentage"]
     for entry in probs[1:]:
-        # 8.1.0: sportst's own chart (MLS, college hockey) names no plays
         play = plays.get(str(entry["playId"])) if entry.get("playId") is not None else None
         if play is None or BBALL_QUIET.search(clean(play.get("text") or "")):
             continue        # a substitution or a timeout swings nothing itself
@@ -67783,22 +68000,17 @@ def bball_win_prob_lines(summary, event, league, width, rows=6):
         base = entry["homeWinPercentage"]
         if abs(change) > abs(swing):
             swing, turn = change, play
-    if turn and abs(swing) >= 0.08:
-        side = home if swing > 0 else away
-        text = football_play_text(turn.get("text")) if sport_of(league) == "football" \
-            else clean(turn.get("text") or "")
-        number = _int(dig(turn, "period", "number", default=0))
-        clock = bball_play_clock(turn) if sport_of(league) != "baseball" else ""
-        quarter = (bball_period_name(league, number) if sport_of(league) == "basketball"
-                   else inning_half(turn) if sport_of(league) == "baseball"
-                   else period_tag(league, number)) if number else ""
-        line = Line().add("  biggest swing  ", "muted").add(
-            side["abbr"], THEME.style(league, side, bold=True, fallback="accent")).add(
-            f" +{abs(swing) * 100:.0f}%", "bold")
-        line.add(f"  {clock} {quarter}  {text}".replace("   ", "  ", 1) if not clock
-                 else f"  {clock} {quarter}  {text}", "dim")
-        lines.append(fit_line(line, width))
-    return lines
+    if not turn or abs(swing) < 0.08:
+        return None
+    sport = sport_of(league)
+    number = _int(dig(turn, "period", "number", default=0))
+    period = (bball_period_name(league, number) if sport == "basketball"
+              else inning_half(turn) if sport == "baseball"
+              else period_tag(league, number)) if number else ""
+    return {"side": "home" if swing > 0 else "away", "gain": abs(swing),
+            "clock": bball_play_clock(turn) if sport != "baseball" else "", "period": period,
+            "text": football_play_text(turn.get("text")) if sport == "football"
+            else clean(turn.get("text") or "")}
 
 
 BBALL_QUIET = re.compile(r"enters the game|timeout|^end of|^start of|official|"
@@ -73435,6 +73647,1789 @@ def info_overview_club():
         ("TEAM STATS", "both teams' numbers, away's left, the better one in its colour "
                        "(SEASON NUMBERS before the game)"),
     ]), ("Game day", INFO_GAME_DAY)]
+
+
+# --------------------------------------------------------------------------
+# Game Stats: the Tale of the Tape (8.26.0)
+# --------------------------------------------------------------------------
+#
+# The Game Stats tab as a fight poster. Across the top the two teams in their
+# colours, the score in light bulbs and the score by period; under it a lamp
+# for every number, in the colour of whoever won it; down the middle the
+# tape itself, each number either side of its name with a bar of LEDs growing
+# outward, the better side's bright; in the corners each side's four best;
+# along the foot how the game swung. TapeFacts works a game's numbers out
+# once from the summary the tab has already (no new source), TapePage lays
+# them out, and TapePicture and tape_png draw the shapes under the text - one
+# picture for the head and one for the rest, made off the main thread. A
+# terminal without pictures gets the same page in text. The tables with no
+# row on the tape are its second page (PgDn: tape_blocks), and a game to
+# come, a small window or a game with few numbers keeps the two panes the
+# tab had before.
+
+TAPE_MIN = (124, 30)            # the columns and rows the tape needs...
+TAPE_LEAST = 8                  # ...and the numbers
+TAPE_HEAD = 7                   # the head's rows
+TAPE_FOOT = (5, 7)              # the foot's: its fewest and its most
+TAPE_SIDE = 33                  # a corner's columns
+TAPE_FACE = 13                  # a photo's columns in it
+TAPE_LOGO = 15                  # a team's logo's columns at the head's edge
+TAPE_LABEL, TAPE_VALUE = 24, 8  # the tape's columns for a row's name and its numbers
+TAPE_BEST = 4                   # the players in a corner
+TAPE_PERIODS = 12               # the periods in the head's line score, the last ones
+OTHER_SIDE = {"away": "home", "home": "away"}
+
+# The tape's rows by sport: (heading, [(key, label, kind, lower is better)]).
+# A key is ESPN's own, or one worked out: hockey_center_numbers's (hk:),
+# team_stat_more's (sportst:), TapeFacts.made's (tape:) or two of ESPN's put
+# together ("accuratePasses/totalPasses"). A kind: n a number, r made and
+# tried (judged by the rate), p a share of a hundred, s a spot on a football
+# field, z a run ("10-0").
+TAPE_SHEET = {
+    "football": [
+        ("Moving the ball", [
+            ("totalYards", "Total yards", "n", 0), ("yardsPerPlay", "Yards per play", "n", 0),
+            ("firstDowns", "First downs", "n", 0),
+            ("sportst:scoring", "Drives that scored", "r", 0),
+            ("sportst:explosive", "Plays of 20+ yards", "n", 0),
+            ("possessionTime", "Time with the ball", "n", 0)]),
+        ("Through the air", [
+            ("netPassingYards", "Passing yards", "n", 0),
+            ("completionAttempts", "Passes completed", "r", 0),
+            ("yardsPerPass", "Yards per pass", "n", 0),
+            ("sportst:longPass", "Longest pass", "n", 0),
+            ("tape:sacks", "Sacks taken", "n", 1)]),
+        ("On the ground", [
+            ("rushingYards", "Rushing yards", "n", 0),
+            ("yardsPerRushAttempt", "Yards per carry", "n", 0),
+            ("sportst:longRush", "Longest run", "n", 0)]),
+        ("When it mattered", [
+            ("thirdDownEff", "Third downs", "r", 0), ("fourthDownEff", "Fourth downs", "r", 0),
+            ("redZoneAttempts", "Red zone touchdowns", "r", 0),
+            ("sportst:fieldGoals", "Field goals", "r", 0),
+            ("sportst:start", "Average drive start", "s", 0)]),
+        ("Mistakes and pressure", [
+            ("turnovers", "Turnovers", "n", 1),
+            ("tape:penaltyYards", "Penalty yards", "n", 1),
+            ("sportst:threeOut", "Three-and-outs", "n", 1),
+            ("sportst:tfl", "Tackles for loss", "n", 0),
+            ("sportst:qbHits", "Hits on the QB", "n", 0)]),
+    ],
+    "basketball": [
+        ("Shooting", [
+            ("fieldGoalsMade-fieldGoalsAttempted", "Field goals", "r", 0),
+            ("threePointFieldGoalsMade-threePointFieldGoalsAttempted", "Three-pointers",
+             "r", 0),
+            ("freeThrowsMade-freeThrowsAttempted", "Free throws", "r", 0),
+            ("sportst:efg", "Effective shooting %", "p", 0),
+            ("sportst:ortg", "Points per 100 trips", "n", 0)]),
+        ("Where the points came", [
+            ("pointsInPaint", "In the paint", "n", 0),
+            ("fastBreakPoints", "Fast break", "n", 0),
+            ("tape:offTurnovers", "Off turnovers", "n", 0),
+            ("sportst:bench", "From the bench", "n", 0)]),
+        ("On the glass", [
+            ("totalRebounds", "Rebounds", "n", 0),
+            ("offensiveRebounds", "Offensive rebounds", "n", 0),
+            ("defensiveRebounds", "Defensive rebounds", "n", 0)]),
+        ("Looking after the ball", [
+            ("assists", "Assists", "n", 0), ("tape:turnovers", "Turnovers", "n", 1),
+            ("sportst:astTo", "Assists per turnover", "n", 0)]),
+        ("Defense", [
+            ("steals", "Steals", "n", 0), ("blocks", "Blocks", "n", 0),
+            ("fouls", "Fouls", "n", 1)]),
+        ("Who was in charge", [
+            ("tape:lead", "Biggest lead", "n", 0), ("sportst:run", "Longest run", "z", 0),
+            ("tape:led", "Time in front", "p", 0)]),
+    ],
+    "hockey": [
+        ("Shooting", [
+            ("hk:shots", "Shots on goal", "n", 0), ("hk:attempts", "Shot attempts", "n", 0),
+            ("hk:slot", "Shots from the slot", "n", 0),
+            ("hk:missed", "Shots off the net", "n", 1),
+            ("hk:shooting", "Shooting %", "n", 0)]),
+        ("In goal", [
+            ("hk:saves", "Saves", "n", 0), ("hk:savepct", "Save %", "p", 0)]),
+        ("Special teams", [
+            ("hk:pp", "Power play", "r", 0), ("hk:pk", "Penalties killed", "p", 0),
+            ("hk:shg", "Short-handed goals", "n", 0), ("hk:penalties", "Penalties", "n", 1),
+            ("hk:pim", "Penalty minutes", "n", 1)]),
+        ("Winning the puck", [
+            ("hk:fow", "Faceoffs won", "n", 0), ("hk:takeaways", "Takeaways", "n", 0),
+            ("hk:giveaways", "Giveaways", "n", 1), ("hk:hits", "Hits", "n", 0),
+            ("hk:blocks", "Shots blocked", "n", 0)]),
+        ("Who was in charge", [
+            ("hk:led", "Time in front", "n", 0), ("hk:biglead", "Biggest lead", "n", 0)]),
+    ],
+    "baseball": [
+        ("At the plate", [
+            ("batting.hits", "Hits", "n", 0), ("batting.homeRuns", "Home runs", "n", 0),
+            ("batting.extraBaseHits", "Extra-base hits", "n", 0),
+            ("batting.walks", "Walks", "n", 0), ("batting.strikeouts", "Struck out", "n", 1),
+            ("batting.stolenBases", "Stolen bases", "n", 0),
+            ("batting.avg", "Batting average", "n", 0), ("sportst:ops", "OPS", "n", 0)]),
+        ("With the game on", [
+            ("tape:risp", "In scoring position", "r", 0),
+            ("tape:twoOut", "Runs with two out", "n", 0),
+            ("tape:leadoff", "Leadoff batter on", "r", 0),
+            ("tape:scoring", "Scoring innings", "n", 0),
+            ("sportst:bigInning", "Biggest inning", "n", 0),
+            ("batting.runnersLeftOnBase", "Left on base", "n", 1)]),
+        ("On the mound", [
+            ("tape:pitches", "Pitches thrown", "n", 1),
+            ("sportst:strikePct", "Strikes thrown", "p", 0),
+            ("sportst:starterIP", "Starter's innings", "i", 0),
+            ("sportst:bullpenIP", "Bullpen innings", "i", None),
+            ("sportst:pitchers", "Pitchers used", "n", 1)]),
+        ("In the field", [
+            ("fielding.errors", "Errors", "n", 1),
+            ("fielding.doublePlays", "Double plays", "n", 0)]),
+    ],
+    "soccer": [
+        ("The chances", [
+            ("totalShots", "Shots", "n", 0), ("shotsOnTarget", "Shots on target", "n", 0),
+            ("sportst:xg", "Expected goals", "n", 0),
+            ("sportst:inBox", "Shots in the box", "n", 0), ("wonCorners", "Corners", "n", 0)]),
+        ("The ball", [
+            ("possessionPct", "Possession %", "p", 0),
+            ("accuratePasses/totalPasses", "Passes completed", "r", 0),
+            ("accurateCrosses/totalCrosses", "Crosses completed", "r", 0),
+            ("accurateLongBalls/totalLongBalls", "Long balls completed", "r", 0)]),
+        ("Defending", [
+            ("effectiveTackles/totalTackles", "Tackles won", "r", 0),
+            ("interceptions", "Interceptions", "n", 0),
+            ("totalClearance", "Clearances", "n", 0),
+            ("tape:blocked", "Shots blocked", "n", 0), ("saves", "Saves", "n", 0)]),
+        ("The referee", [
+            ("foulsCommitted", "Fouls", "n", 1), ("offsides", "Offsides", "n", 1),
+            ("yellowCards", "Yellow cards", "n", 1), ("redCards", "Red cards", "n", 1)]),
+    ],
+}
+# Rows left out where both sides have none: a 0-0 that says nothing, or a
+# number the source does not keep
+TAPE_QUIET = {"hk:shg", "redCards", "yellowCards", "offsides", "fielding.doublePlays",
+              "batting.stolenBases", "batting.runnersLeftOnBase", "hk:fow", "hk:hits",
+              "hk:blocks", "hk:takeaways", "hk:giveaways", "sportst:explosive",
+              "fastBreakPoints", "tape:pitches", "sportst:threeOut", "hk:missed",
+              "hk:attempts"}
+# ESPN's team stats a row says under another name, so the second page's MORE
+# NUMBERS leaves them out too
+TAPE_COVERS = {
+    "tape:turnovers": ("turnovers", "totalTurnovers"), "tape:offTurnovers": ("turnoverPoints",),
+    "tape:lead": ("largestLead",), "tape:led": ("leadPercentage",),
+    "tape:blocked": ("blockedShots",), "tape:pitches": ("pitching.pitchCount",
+                                                        "batting.pitches"),
+    "totalClearance": ("effectiveClearance",),
+    "hk:shots": ("shotsTotal",), "hk:pp": ("powerPlayGoals", "powerPlayOpportunities"),
+    "hk:shg": ("shortHandedGoals",), "hk:penalties": ("penalties",),
+    "hk:pim": ("penaltyMinutes",), "hk:fow": ("faceoffsWon",),
+    "hk:takeaways": ("takeaways",), "hk:giveaways": ("giveaways",), "hk:hits": ("hits",),
+    "hk:blocks": ("blockedShots",),
+    # what a side's pitchers gave up is what the other side's batters did
+    "batting.hits": ("pitching.hits",), "batting.homeRuns": ("pitching.homeRuns",),
+    "batting.walks": ("pitching.walks",), "batting.strikeouts": ("pitching.strikeouts",),
+    "sportst:strikePct": ("pitching.strikes",),
+}
+# ...and the score itself, at the head of the page
+TAPE_SCORE_STATS = ("batting.runs", "pitching.runs")
+
+# A player's position in words, for his corner
+TAPE_POSITIONS = {
+    "basketball": {"G": "Guard", "F": "Forward", "C": "Center", "PG": "Point guard",
+                   "SG": "Shooting guard", "SF": "Small forward", "PF": "Power forward"},
+    "hockey": {"C": "Center", "LW": "Left wing", "RW": "Right wing", "L": "Left wing",
+               "R": "Right wing", "D": "Defense", "G": "Goalie", "F": "Forward", "W": "Wing",
+               "LD": "Left defense", "RD": "Right defense"},
+    "baseball": {"SS": "Shortstop", "1B": "First base", "2B": "Second base", "3B": "Third base",
+                 "LF": "Left field", "CF": "Center field", "RF": "Right field", "C": "Catcher",
+                 "P": "Pitcher", "SP": "Pitcher", "RP": "Pitcher", "PH": "Pinch hitter",
+                 "PR": "Pinch runner", "OF": "Outfield", "IF": "Infield", "UT": "Utility",
+                 "UTL": "Utility", "DH": "Hitter", "DP": "Hitter", "UN": "Hitter",
+                 "": "Hitter"},
+    "soccer": {"GK": "Goalkeeper", "G": "Goalkeeper", "CB": "Center back", "CD": "Center back",
+               "LB": "Left back", "RB": "Right back", "LWB": "Left back", "RWB": "Right back",
+               "DM": "Midfield", "CM": "Midfield", "AM": "Attack midfield",
+               "LM": "Left midfield", "RM": "Right midfield", "M": "Midfield",
+               "MF": "Midfield", "D": "Defender", "DF": "Defender", "F": "Forward",
+               "FW": "Forward", "CF": "Forward", "LF": "Forward", "RF": "Forward",
+               "ST": "Striker", "LW": "Left wing", "RW": "Right wing", "SUB": "Substitute"},
+}
+
+
+def tape_number(text):
+    """The number in a stat's text ('9-17' 9, '31:15' 31.25, '55%' 55, 'Own 29'
+    29), None without one."""
+    text = str(text if text is not None else "").replace(",", "").strip()
+    found = re.fullmatch(r"(\d+):(\d{2})", text)
+    if found:
+        return int(found.group(1)) + int(found.group(2)) / 60.0
+    found = re.search(r"-?\d*\.?\d+", text)
+    return float(found.group(0)) if found else None
+
+
+def tape_pair(text):
+    """(made, tried) of '9-17' or '9/17', else None."""
+    found = re.fullmatch(r"\s*(\d+)\s*[-/]\s*(\d+)\s*", str(text or ""))
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def tape_count(number, word, many=None):
+    """'1 goal', '3 goals', '2 catches'."""
+    return f"{number:g} {word if number == 1 else many or word + 's'}"
+
+
+def tape_reads(color, back, want):
+    """A team's colour as words on `back`: whitened a step at a time until its
+    contrast is `want`."""
+    for step in range(20):
+        found = _bet_mix(color, "#FFFFFF", step * 0.05)
+        if contrast_ratio(found, back) >= want:
+            return found
+    return "#FFFFFF"
+
+
+def tape_names(league, team):
+    """(what a team goes by, the rest of its name): ('Patriots', 'New
+    England'), a college by its school ('Michigan State', 'Spartans'),
+    ('Arsenal', '')."""
+    full = clean(team.get("name") or team.get("full") or "")
+    short = clean(team.get("short") or "")
+    place = clean(team.get("location") or "")
+    if league in COLLEGE_LEAGUES:
+        if place and full.startswith(place) and len(full) > len(place):
+            return place, full[len(place):].strip()
+        return place or short or full or team.get("abbr") or "", ""
+    if short and full.endswith(short) and len(full) > len(short):
+        return short, full[:-len(short)].strip()
+    if short and full.startswith(short) and len(full) > len(short):
+        return full[len(short):].strip(), short
+    return full or short or team.get("abbr") or "", ""
+
+
+class TapeRow:
+    """A row of the tape: its key and label, each side's text and share of a
+    whole bar (0 to 1), and the side that had the better of it (None for
+    neither)."""
+    __slots__ = ("key", "label", "text", "share", "better")
+
+    def __init__(self, key, label, text, share, better):
+        self.key, self.label, self.text = key, label, text
+        self.share, self.better = share, better
+
+
+def tape_row(key, label, kind, low, texts):
+    """The TapeRow of a sheet's line from its two texts, None where one is no
+    number (or neither side tried once)."""
+    values, judged, shown = {}, {}, {side: str(text) for side, text in texts.items()}
+    for side, text in shown.items():
+        if kind == "r":
+            pair = tape_pair(text)
+            if not pair:
+                return None
+            values[side] = pair[0] / pair[1] if pair[1] else 0.0
+            judged[side] = values[side] if pair[1] else -1.0
+            shown[side] = f"{pair[0]}/{pair[1]}"
+            continue
+        value = tape_number(text.split("-")[0] if kind == "z" else text)
+        if value is None:
+            return None
+        if kind == "s" and text.startswith("Opp"):
+            value = 100.0 - value
+        elif kind == "i":
+            value = (baseball_outs(text) or 0) / 3.0
+        values[side] = judged[side] = value
+    a, h = values["away"], values["home"]
+    if kind == "r" and judged["away"] == judged["home"] == -1.0:
+        return None
+    if key in TAPE_QUIET and not any(tape_number(text) for text in shown.values()):
+        return None
+    # a rate and a share of a hundred (or of one: '.913') fill the bar by
+    # themselves, the rest against the bigger of the two
+    whole = max(a, h)
+    if kind == "r":
+        whole = 1.0
+    elif kind == "p" and ":" not in shown["away"]:
+        whole = 100.0 if whole > 1 or "%" in shown["away"] else 1.0
+    better = None if low is None else _better(judged["away"], judged["home"], not low)
+    return TapeRow(key, label, shown, {side: clamp(value / whole, 0.0, 1.0) if whole > 0
+                                       else 0.0 for side, value in values.items()}, better)
+
+
+class TapeFacts:
+    """What a game's Tale of the Tape says, worked out once from its summary:
+    the tape's rows in their groups and who won each, the teams' colours as
+    grounds, light and words, each side's best (`best`) and how the game swung
+    (`flow`). `back`: the screen's background, '#RRGGBB'."""
+
+    def __init__(self, event, summary, league, extras=None, back="#000000"):
+        self.event, self.summary, self.league = event, summary, league
+        self.extras, self.back = extras or {}, back
+        self.sport = sport_of(league)
+        self.live = event.get("state") == "in"
+        self.team = {side: event[side] for side in ("away", "home")}
+        self.score = {side: _int(self.team[side].get("score")) for side in self.team}
+        a, h = self.score["away"], self.score["home"]
+        self.leader = "home" if h > a else "away" if a > h else None
+        self.colours()
+        blocks = dig(summary, "boxscore", "teams", default=[]) or []
+        home_block, away_block = split_by_side(blocks, summary) if blocks else (None, None)
+        self.stats = {"away": team_stat_index(away_block)[0] if away_block else {},
+                      "home": team_stat_index(home_block)[0] if home_block else {}}
+        self.more = team_stat_more(summary, league)
+        self.hockey = hockey_center_numbers(summary, event, full=True) \
+            if self.sport == "hockey" else {}
+        self.trail = baseball_trail(summary) if self.sport == "baseball" else []
+        self.kept = {}              # what is worked out once and used more than once
+        self.groups = []
+        for title, sheet in TAPE_SHEET.get(self.sport, ()):
+            rows = []
+            for key, label, kind, low in sheet:
+                texts = {side: self.text(side, key) for side in ("away", "home")}
+                row = None if None in texts.values() else tape_row(key, label, kind, low, texts)
+                if row:
+                    rows.append(row)
+            if rows:
+                self.groups.append((title, rows))
+        self.rows = [row for _, rows in self.groups for row in rows]
+        self.wins = {side: sum(1 for row in self.rows if row.better == side)
+                     for side in ("away", "home")}
+        self.best = {side: self.leaders(side)[:TAPE_BEST] for side in ("away", "home")}
+        try:
+            self.flow = tape_flow(self)
+        except Exception:  # noqa: BLE001 - the page does without its chart
+            self.flow = None
+
+    def colours(self):
+        """Each side's colour (the away side's other one where the two clash,
+        else a pale shade), as light on the screen (`lit`), as words (`say`)
+        and as a ground (`wash`: a near-black one a shade lighter)."""
+        self.color = {side: "#" + gc_team(self.league, self.team[side], self.event)[0]
+                      for side in ("away", "home")}
+        if color_distance(hex_to_rgb(self.color["away"]), hex_to_rgb(self.color["home"])) < 9000:
+            self.color["away"] = _bet_mix(self.color["away"], "#FFFFFF", 0.62)
+        self.lit = {side: "#%02X%02X%02X" % lift(hex_to_rgb(color), 0.60)
+                    for side, color in self.color.items()}
+        self.say = {side: tape_reads(self.lit[side], self.back, 5.2) for side in self.lit}
+        self.wash = {side: color if contrast_ratio(color, self.back) > 1.35 else
+                     _bet_mix(color, self.lit[side], 0.55)
+                     for side, color in self.color.items()}
+
+    def ground(self, side, part):
+        """A side's colour as a dark ground, `part` of it in the background."""
+        return _bet_mix(self.back, self.wash[side], part)
+
+    def once(self, key, make):
+        if key not in self.kept:
+            self.kept[key] = make()
+        return self.kept[key]
+
+    # -- the tape's numbers ---------------------------------------------------
+
+    def text(self, side, key):
+        """What a row's key says for one side: ESPN's number, one worked out or
+        two put together; None without it."""
+        if key.startswith("hk:"):
+            return dig(self.hockey, side, key[3:], 0)
+        if key.startswith("tape:"):
+            return self.made(side, key[5:])
+        if "/" in key:
+            parts = [self.text(side, part) for part in key.split("/")]
+            return None if None in parts else "/".join(parts)
+        found = str((self.stats[side].get(key) or ("", ""))[1]).strip()
+        if found not in ("", "-", "--"):
+            return found
+        found = dig(self.more, side, key, 0)
+        return None if found is None else str(found)
+
+    def made(self, side, key):
+        """The tape's own numbers (its keys tape:)."""
+        if key == "sacks":                  # '4-36': the times, not the yards lost
+            return (self.text(side, "sacksYardsLost") or "").split("-")[0] or None
+        if key == "penaltyYards":           # '7-55': the yards, not the flags
+            pair = tape_pair(self.text(side, "totalPenaltiesYards"))
+            return str(pair[1]) if pair else None
+        if key == "turnovers":              # the team's own with its players'
+            return self.text(side, "totalTurnovers") or self.text(side, "turnovers")
+        if key == "offTurnovers":
+            return self.once("offTurnovers", lambda: bball_off_turnovers(self.summary)).get(side)
+        if key == "blocked":                # ESPN's are a side's own shots that were
+            return self.text(OTHER_SIDE[side], "blockedShots")
+        if key == "lead":
+            leads = self.once("leads", self.leads)
+            return self.text(side, "largestLead") or (str(leads[side]) if leads else None)
+        if key == "led":
+            share = self.text(side, "leadPercentage")
+            return share.rstrip("%") + "%" if share else self.text(side, "sportst:timeLed")
+        if key == "pitches":
+            return next((text for text in (self.text(side, "pitching.pitches"),
+                                           self.text(side, "pitching.pitchCount"))
+                         if _num(text)), None)
+        found = self.situations()
+        if not found:
+            return None
+        mine = found[side]
+        if key in ("risp", "leadoff"):
+            return "%d/%d" % mine["risp" if key == "risp" else "lead"]
+        if key == "twoOut":
+            return str(mine["two"])
+        return str(sum(1 for runs in mine["innings"].values() if runs > 0))     # scoring
+
+    def situations(self):
+        """Baseball's two sides at bat: baseball_situations, or None."""
+        return self.once("situations",
+                         lambda: baseball_situations(self.summary, self.event, self.trail))
+
+    def leads(self):
+        """Basketball's biggest leads from the plays, where ESPN has none."""
+        timeline = bball_timeline(self.summary, self.league)
+        return bball_lead_facts(timeline)[2] if len(timeline) > 2 else None
+
+    # -- the players --------------------------------------------------------
+
+    def players(self):
+        """Everyone in the box score who played: dicts of side, id, name, short,
+        jersey, pos, headshot, lines ([(section, {label: text})]) and rank (the
+        sport's measure of his night)."""
+        if self.sport == "soccer":
+            return [dict(one, rank=one["points"], goalie=one["role"] == "GK")
+                    for one in soccer_ranked(self.summary, self.event)]
+        found = {}
+        for block in dig(self.summary, "boxscore", "players", default=[]) or []:
+            side = side_of(self.event, dig(block, "team", "id")) or block.get("homeAway")
+            if side not in ("away", "home"):
+                continue
+            for section in block.get("statistics") or []:
+                labels = [clean(str(text)) for text in section.get("labels") or
+                          section.get("names") or []]
+                group = clean(str(section.get("name") or section.get("type") or ""))
+                for entry in section.get("athletes") or []:
+                    athlete = entry.get("athlete") or {}
+                    stats = [clean(str(text)) for text in entry.get("stats") or []]
+                    # ESPN's college baseball has a pitcher as 'Jackson - P Rose'
+                    name = re.sub(r"\s+-\s+P\s+", " ", clean(athlete.get("displayName") or ""))
+                    if not stats or not name:
+                        continue
+                    ident = str(athlete.get("id") or name)
+                    if (side, ident) not in found:
+                        photo = athlete.get("headshot")
+                        found[side, ident] = {
+                            "side": side, "id": ident, "name": name, "lines": [],
+                            "team": self.event[side],
+                            "short": clean(athlete.get("shortName") or "") or short_name(name),
+                            "jersey": clean(str(athlete.get("jersey") or "")),
+                            "pos": clean(dig(athlete, "position", "abbreviation", default="") or
+                                         dig(entry, "position", "abbreviation", default="") or
+                                         ""),
+                            "headshot": (photo.get("href") if isinstance(photo, dict)
+                                         else photo) or ""}
+                    found[side, ident]["lines"].append((group, dict(zip(labels, stats))))
+        nights = {(one["side"], one["name"]): one for one in
+                  hockey_ranked(self.summary, self.event)} if self.sport == "hockey" else {}
+        for person in found.values():
+            lines, first = person["lines"], person["lines"][0][1]
+            if self.sport == "football":
+                person["rank"] = football_points(lines)
+            elif self.sport == "baseball":
+                person["rank"] = baseball_points(lines)
+            elif self.sport == "basketball":
+                value = game_score(first) if _int(first.get("MIN")) else None
+                person["rank"] = -99 if value is None else value
+            else:
+                night = nights.get((person["side"], person["name"])) or {}
+                person["rank"] = night.get("score", -99)
+                person["pos"] = person["pos"] or night.get("pos") or ""
+                person["goalie"] = bool(night.get("goalie")) or person["pos"] == "G"
+        return sorted((one for one in found.values() if one["rank"] > -99),
+                      key=lambda one: -one["rank"])
+
+    def leaders(self, side):
+        """A side's best, each (what he was best at, the player, his number, its
+        unit, [what else he did])."""
+        people = [one for one in self.once("players", self.players) if one["side"] == side]
+        found = getattr(self, self.sport + "_best", lambda people: [])(people)
+        return [(tag, person, str(number), unit, [note for note in notes if note])
+                for tag, person, number, unit, notes in found]
+
+    @staticmethod
+    def line_of(person, group):
+        """A football player's line in one section of the box score."""
+        for name, stats in person["lines"]:
+            if football_group(name) == group:
+                return {label.upper(): text for label, text in stats.items()}
+        return {}
+
+    def football_best(self, people):
+        """The leading passer, runner, receiver and defender."""
+        out = []
+        for tag, group in (("Passing", "passing"), ("Rushing", "rushing"),
+                           ("Receiving", "receiving")):
+            ranked = [(tape_number(line.get("YDS")) or 0, person, line) for person, line in
+                      ((one, self.line_of(one, group)) for one in people) if line]
+            if not ranked:
+                continue
+            yards, person, line = max(ranked, key=lambda item: item[0])
+            scores, picked = _int(line.get("TD")), _int(line.get("INT"))
+            notes = [{"passing": f"{line.get('C/ATT', '')} passes",
+                      "rushing": tape_count(_int(line.get("CAR")), "carry", "carries"),
+                      "receiving": tape_count(_int(line.get("REC")), "catch", "catches")}[group],
+                     tape_count(scores, "touchdown") if scores else "",
+                     tape_count(picked, "interception") if picked and group == "passing" else ""]
+            if not any(notes[1:]):
+                notes.append("no interceptions" if group == "passing" else
+                             f"long of {line['LONG']}" if _int(line.get("LONG")) else "")
+            out.append((tag, person, f"{yards:g}", "yards" if yards != 1 else "yard", notes))
+        ranked = [(football_points([("defensive", line)]), person, line) for person, line in
+                  ((one, self.line_of(one, "defensive")) for one in people) if line]
+        if ranked:
+            _, person, line = max(ranked, key=lambda item: item[0])
+            sacks, tackles = tape_number(line.get("SACKS")) or 0, _int(line.get("TOT"))
+            loss, broken = _int(line.get("TFL")), _int(line.get("PD"))
+            notes = [tape_count(sacks, "sack") if sacks else "",
+                     f"{loss} for loss" if loss else "",
+                     tape_count(broken, "pass broken up", "passes broken up") if broken else ""]
+            out.append(("Defense", person, tackles, "tackle" if tackles == 1 else "tackles",
+                        [note for note in notes if note][:2]))
+        return out
+
+    def basketball_best(self, people):
+        out = []
+        for person in people[:TAPE_BEST]:
+            line = person["lines"][0][1]
+            points = _int(line.get("PTS"))
+            notes = [tape_count(_int(line.get(key)), word) for key, word, least in
+                     (("REB", "rebound", 1), ("AST", "assist", 1), ("STL", "steal", 2),
+                      ("BLK", "block", 2)) if _int(line.get(key)) >= least][:2]
+            out.append((person["pos"], person, points, "point" if points == 1 else "points",
+                        notes + [f"{line['FG'].replace('-', '/')} shooting"
+                                 if line.get("FG") else ""]))
+        return out
+
+    def hockey_best(self, people):
+        """Three skaters and the goalie with the most saves (four without)."""
+        def saves(person):
+            return next((line for _, line in person["lines"] if "SV" in line), {})
+        goalies = sorted((one for one in people if one["goalie"]),
+                         key=lambda one: -_int(saves(one).get("SV")))[:1]
+        out = []
+        for person in [one for one in people if not one["goalie"]][:TAPE_BEST - len(goalies)]:
+            line = person["lines"][0][1]
+            goals, assists = _int(line.get("G")), _int(line.get("A"))
+            shots = _int(line.get("S") or line.get("SOG"))
+            if not goals + assists and shots:       # no point: what he put on goal
+                out.append((person["pos"], person, shots,
+                            "shot on goal" if shots == 1 else "shots on goal",
+                            [tape_count(_int(line.get(key)), word) if _int(line.get(key)) else ""
+                             for key, word in (("BS", "blocked shot"), ("HT", "hit"))]))
+                continue
+            out.append((person["pos"], person, goals + assists,
+                        "point" if goals + assists == 1 else "points",
+                        [tape_count(goals, "goal") if goals else "",
+                         tape_count(assists, "assist") if assists else "",
+                         tape_count(shots, "shot on goal", "shots on goal") if shots else ""]))
+        for person in goalies:
+            line = saves(person)
+            stopped, let_in = _int(line.get("SV")), _int(line.get("GA"))
+            faced = stopped + let_in
+            out.append(("G", person, stopped, "save" if stopped == 1 else "saves",
+                        [f"on {tape_count(faced, 'shot')}",
+                         f"{stopped / faced:.3f}".lstrip("0") + " save rate" if faced else ""]))
+        return out
+
+    def baseball_best(self, people):
+        """Three hitters and the best arm."""
+        hitters, arms = [], []
+        for person in people:
+            bat = next((line for name, line in person["lines"] if not is_pitching(name) and
+                        (line.get("H-AB") or line.get("AB"))), None)
+            arm = next((line for name, line in person["lines"] if is_pitching(name)), None)
+            if bat:
+                hitters.append((baseball_points([("batting", bat)]), person, bat))
+            if arm:
+                arms.append((baseball_points([("pitching", arm)]), person, arm))
+        hitters.sort(key=lambda item: -item[0])
+        arms.sort(key=lambda item: -item[0])
+        out = []
+        for _, person, line in hitters[:TAPE_BEST - (1 if arms else 0)]:
+            hits, at_bats = tape_pair(line.get("H-AB")) or (_int(line.get("H")),
+                                                           _int(line.get("AB")))
+            notes = [tape_count(_int(line.get(key)), word, many) for key, word, many in
+                     (("HR", "home run", None), ("RBI", "RBI", "RBI"), ("R", "run", None),
+                      ("BB", "walk", None)) if _int(line.get(key))]
+            outs = _int(line.get("K") or line.get("SO"))
+            out.append((person["pos"], person, f"{hits}-{at_bats}", "at the plate",
+                        notes[:3] or [tape_count(outs, "strikeout") if outs else
+                                      "no strikeouts"]))
+        for _, person, line in arms[:1]:
+            struck = _int(line.get("K"))
+            out.append(("P", person, struck, "strikeout" if struck == 1 else "strikeouts",
+                        [f"{line['IP']} innings" if line.get("IP") else "",
+                         tape_count(_int(line.get("H")), "hit"),
+                         tape_count(_int(line.get("ER")), "earned run")]))
+        return out
+
+    def soccer_best(self, people):
+        """Three in the field and the keeper."""
+        keepers = [one for one in people if one["goalie"]][:1]
+        out = []
+        for person in [one for one in people if not one["goalie"]][:TAPE_BEST - len(keepers)]:
+            line = person["stats"]
+            told = [(line["G"], "goal", None), (line["A"], "assist", None),
+                    (line["SHOT"], "shot", None), (line["KP"], "key pass", "key passes"),
+                    (line["CBIT"], "defensive play", None)]
+            # his number: goals, else assists, else two shots or more, else what
+            # he won back
+            pick = 0 if line["G"] else 1 if line["A"] else 2 if line["SHOT"] >= 2 else 4
+            number, word, many = told.pop(pick)
+            notes = [tape_count(*one) for one in told if one[0]]
+            if line["xG"] >= 0.05:
+                notes.append(f"{line['xG']:.2f} expected goals")
+            out.append((person["pos"] or person["role"], person, number,
+                        word if number == 1 else many or word + "s", notes[:3]))
+        for person in keepers:
+            saved, let_in = person["stats"]["SV"], person["conceded"]
+            out.append(("GK", person, saved, "save" if saved == 1 else "saves",
+                        [tape_count(let_in, "goal") + " let in" if let_in else "clean sheet",
+                         f"{person['minutes']} minutes"]))
+        return out
+
+
+# -- how the game swung ----------------------------------------------------------
+
+def tape_period(league, number):
+    """A period's name under the chart: 'Q1', '2nd half', '3rd period', 'OT'."""
+    word = {"H": "half", "P": "period"}.get(LEAGUES[league]["period"])
+    if word and number <= LEAGUES[league]["regulation"]:
+        return f"{ordinal(number)} {word}"
+    return period_tag(league, number)
+
+
+class TapeClock:
+    """A game's time along the chart, 0 to 1 for the whole of regulation and
+    overtime as far as it went: where each play is (`when`, by its id), where
+    the periods start (`ticks`: [(where, name)]) and how far a game under way
+    has come (`now`)."""
+
+    def __init__(self, facts):
+        self.facts, self.when, self.ticks, self.now = facts, {}, [], 1.0
+        self.plays = []             # [(where, play)] in order, a clock's or an inning's
+        {"baseball": self.innings, "soccer": self.minutes}.get(facts.sport, self.seconds)()
+
+    def seconds(self):
+        """Football, basketball and hockey, by the clock (hockey's runs up)."""
+        facts, event = self.facts, self.facts.event
+        league, up = facts.league, facts.sport == "hockey"
+        regulation = LEAGUES[league]["regulation"]
+        found = []
+        for play in hockey_shot_plays(facts.summary) if up else game_plays(facts.summary):
+            number = _int(dig(play, "period", "number", default=0))
+            clock = wire_seconds(dig(play, "clock", "displayValue", default=""))
+            if number > 0 and "shootout" not in clean(dig(
+                    play, "period", "displayValue", default="") or "").lower():
+                found.append((number, clock or 0, play))
+        last = max([regulation] + [number for number, _, _ in found] +
+                   ([_int(event.get("period"))] if facts.live else []))
+        untimed = league == "cfb"           # its overtimes: every play as long as the next
+        if untimed:
+            last = min(last, regulation + 1)
+        # an overtime can be longer than usual (the NFL's in the playoffs)
+        lengths = {number: 1200 if up else max(
+            [600 if untimed and number > regulation else bball_period_length(league, number)] +
+            [clock for period, clock, _ in found if period == number])
+            for number in range(1, last + 1)}
+        starts = {number: sum(lengths[n] for n in range(1, number)) for number in lengths}
+        extra = [play for number, _, play in found if untimed and number > regulation]
+        places, spot = [], 0
+        for number, clock, play in found:
+            if untimed and number > regulation:
+                spot += 1
+                places.append((starts[last] + lengths[last] * spot / len(extra), play))
+            else:
+                places.append((starts[number] + (clock if up else lengths[number] - clock), play))
+        end = sum(lengths.values())
+        if last > regulation and facts.sport != "basketball" and not facts.live and places:
+            end = max(starts[regulation + 1] + 1, max(at for at, _ in places))
+        if facts.live:
+            number, left = _int(event.get("period")), wire_seconds(event.get("clock"))
+            at = starts[number] + lengths[number] - (left or 0) if number in starts else 0
+            self.now = min(1.0, max([at] + [at for at, _ in places]) / end)
+        self.end = end
+        self.place([(at / end, play) for at, play in places])
+        self.ticks = [(at / end, tape_period(league, number)) for number, at in starts.items()
+                      if at < end]
+
+    def innings(self):
+        """Baseball: each half inning as long as the next, its plays spread
+        over it."""
+        facts, halves = self.facts, {}
+        for play in dig(facts.summary, "plays", default=[]) or []:
+            half = str(dig(play, "period", "type", default="") or "").lower()[:3]
+            number = _int(dig(play, "period", "number", default=0))
+            if number and half in ("top", "bot"):
+                halves.setdefault((number, half == "bot"), []).append(play)
+        last = max([number for number, _ in halves] + [_int(facts.event.get("period")), 1])
+        if facts.live or not halves:
+            last = max(last, facts.event.get("regulation") or
+                       LEAGUES[facts.league]["regulation"])
+        self.place([((number - 1 + (0.5 if bottom else 0.0) + 0.5 * (index + 1) /
+                      (len(plays) + 1)) / last, play)
+                    for (number, bottom), plays in sorted(halves.items())
+                    for index, play in enumerate(plays)])
+        if facts.live:
+            self.now = self.plays[-1][0] if self.plays else 0.0
+        self.ticks = [(number / last, str(number + 1)) for number in range(last)]
+
+    def minutes(self):
+        """Soccer: each half with the added time played."""
+        facts, event = self.facts, self.facts.event
+        axis = soccer_axis(soccer_facts(facts.summary) or {}, event) or \
+            {"starts": {}, "lengths": {}}
+        goals, _, added = soccer_key_moments(facts.summary, event)
+        last = max([2] + list(axis["starts"]) + [goal[0] for goal in goals if goal[0] <= 4])
+        last = 4 if last > 2 else 2
+        self.starts, self.lengths, at = {}, {}, 0.0
+        for period in range(1, last + 1):
+            self.starts[period] = at
+            self.lengths[period] = max(axis["lengths"].get(period, 0.0),
+                                       SOCCER_PERIOD_MINUTES[period] + added.get(period, 0))
+            at += self.lengths[period]
+        self.end = at
+        if facts.live:
+            top = max(axis["starts"], default=0)
+            self.now = (self.starts[top] + axis["lengths"][top]) / at if top else 0.0
+        names = {1: "1st half", 2: "2nd half", 3: "extra time"}
+        self.ticks = [(self.starts[period] / at, names[period]) for period in self.starts
+                      if period in names]
+
+    def minute(self, period, minute):
+        """Where the match's `minute` into a period is."""
+        if period not in self.starts:
+            return 1.0
+        return (self.starts[period] + clamp(minute, 0.0, self.lengths[period])) / self.end
+
+    def place(self, plays):
+        at = 0.0
+        for where, play in plays:
+            at = clamp(where, at, 1.0) if self.facts.sport != "hockey" else clamp(where, 0, 1)
+            self.plays.append((at, play))
+            self.when[str(play.get("id"))] = at
+        self.plays.sort(key=lambda item: item[0])
+
+
+def tape_scores(facts, clock):
+    """Every score but basketball's, [(where, side, 'away-home' after it)]; in
+    basketball the score as each period ended, by who was in front."""
+    sport, out = facts.sport, []
+    if sport == "basketball":
+        timeline = bball_timeline(facts.summary, facts.league)
+        ends = [at for at, _ in clock.ticks[1:]] + [1.0]
+        for end in ends:
+            if facts.live and end > clock.now:
+                break
+            # a score with no time on the clock is that period's own
+            before = [(a, h) for _, a, h, play in timeline
+                      if play and clock.when.get(str(play.get("id")), 0.0) <= end + 1e-6]
+            a, h = before[-1] if before else (0, 0)
+            out.append((end, "home" if h > a else "away" if a > h else None, f"{a}-{h}"))
+        return out
+    a = h = 0
+    if sport == "football":
+        for play in dig(facts.summary, "scoringPlays", default=[]) or []:
+            now = _int(play.get("awayScore")), _int(play.get("homeScore"))
+            at = clock.when.get(str(play.get("id")))
+            if at is None:
+                number = _int(dig(play, "period", "number", default=0))
+                left = wire_seconds(dig(play, "clock", "displayValue", default="")) or 0
+                at = min(1.0, (900 * min(number, 4) - left) / 3600) if number else 0.0
+            out.append((at, "home" if now[1] > h else "away", "%d-%d" % now))
+            a, h = now
+    elif sport == "hockey":
+        for at, play in clock.plays:
+            side = side_of(facts.event, dig(play, "team", "id")) \
+                if play.get("scoringPlay") else None
+            if side:
+                a, h = a + (side == "away"), h + (side == "home")
+                out.append((at, side, f"{a}-{h}"))
+    elif sport == "baseball":
+        for item in facts.trail:
+            if item["runs"]:
+                if item["side"] == "away":
+                    a += item["runs"]
+                else:
+                    h += item["runs"]
+                out.append((clock.when.get(item["id"], 0.0), item["side"], f"{a}-{h}"))
+    elif sport == "soccer":
+        marks = dig(facts.summary, "sportst", "winbands", "goals", default=None) or []
+        goals, _, _ = soccer_key_moments(facts.summary, facts.event)
+        for index, (period, minute, added, side) in enumerate(goals):
+            into = minute - SOCCER_PERIOD_FIRST.get(period, 0) + added
+            # with sportst's chart the goal on the minute its line jumps
+            at = tape_soccer_at(facts, clock, marks[index][0]) if index < len(marks) else \
+                clock.minute(period, into - 0.5)
+            a, h = a + (side == "away"), h + (side == "home")
+            out.append((at, side, f"{a}-{h}"))
+    return out
+
+
+def tape_soccer_at(facts, clock, index):
+    """Where a point of sportst's soccer chart (a minute each) is."""
+    starts = {_int(period): _int(first) for period, first in
+              (dig(facts.summary, "sportst", "winbands", "starts", default=None) or {}).items()}
+    period = max((p for p, first in starts.items() if first <= index), default=None)
+    if period is None:
+        return 0.0
+    return clock.minute(period, index - starts[period])
+
+
+def tape_chances(facts, clock):
+    """The home side's chance through the game, [(where, 0 to 1)]: ESPN's play
+    by play (a timeout's or a kneel-down's, the feed's guess, left out, and a
+    slip far from the plays either side of it), or sportst's own a minute at
+    a time (soccer, college hockey); [] without."""
+    entries = [entry for entry in dig(facts.summary, "winprobability", default=[]) or []
+               if isinstance(entry.get("homeWinPercentage"), (int, float))]
+    if len(entries) < 10:
+        return []
+    if entries[0].get("playId") is None:
+        last = len(entries) - 1
+        points = []
+        for index, entry in enumerate(entries):
+            if index == last and not facts.live:
+                at = 1.0
+            elif facts.sport == "soccer":
+                at = tape_soccer_at(facts, clock, index)
+            elif facts.sport == "hockey":
+                at = min(1.0, index * 60.0 / clock.end)
+            else:
+                at = index / last
+            points.append((at, float(entry["homeWinPercentage"])))
+        return points
+    quiet = set()
+    if facts.sport != "baseball":
+        quiet = {str(play.get("id")) for play in game_plays(facts.summary)
+                 if BBALL_QUIET.search(clean(play.get("text") or "")) or
+                 re.search(r"(?i)\bkneel", clean(play.get("text") or ""))}
+    points, at = [], 0.0
+    for entry in entries:
+        ident = str(entry["playId"])
+        if ident in quiet or ident not in clock.when:
+            continue
+        at = max(at, clock.when[ident])
+        points.append((at, float(entry["homeWinPercentage"])))
+    return [now for before, now, after in zip(points[:1] + points, points,
+                                              points[1:] + points[-1:])
+            if not (abs(before[1] - after[1]) < 0.15 and
+                    min(abs(now[1] - before[1]), abs(now[1] - after[1])) > 0.3)]
+
+
+def tape_flow(facts):
+    """How the game swung, for the foot of the page: {'kind': 'chance' (the
+    home side's chance to win) or 'lead' (who was in front, where nobody
+    works out a chance), 'points': [(where, 0 to 1)], 'scores': tape_scores,
+    'dots': whether each has one on the line, 'ticks', 'swing'}; None before
+    anything has happened."""
+    clock = TapeClock(facts)
+    scores = tape_scores(facts, clock)
+    points = tape_chances(facts, clock)
+    over = not facts.live
+    if len(points) > 1:
+        if over and points[-1][0] < 1.0 or over and facts.leader and \
+                0.02 < points[-1][1] < 0.98:
+            points.append((1.0, {"home": 1.0, "away": 0.0}.get(facts.leader, 0.5)))
+        kind = "chance"
+    else:
+        if facts.sport == "basketball":
+            steps = [(clock.when.get(str(play.get("id")), 0.0), h - a) for _, a, h, play in
+                     bball_timeline(facts.summary, facts.league) if play]
+        else:
+            steps = [(at, int(text.split("-")[1]) - int(text.split("-")[0]))
+                     for at, _, text in scores]
+        if not steps and not clock.plays:
+            return None
+        most = max([abs(margin) for _, margin in steps] +
+                   [{"football": 7, "basketball": 10}.get(facts.sport, 2)])
+        kind, points, level = "lead", [(0.0, 0.5)], 0.5
+        for at, margin in steps:
+            points += [(at, level), (at, 0.5 + 0.5 * margin / most)]
+            level = points[-1][1]
+        points.append((clock.now, level))
+    return {"kind": kind, "points": points, "scores": scores, "ticks": clock.ticks,
+            "dots": facts.sport != "basketball",
+            "swing": winprob_swing(facts.summary, facts.event, facts.league)
+            if kind == "chance" else None}
+
+
+def tape_level(points, at):
+    """The line's height at `at`, between two of its points."""
+    before = points[0]
+    for point in points:
+        if point[0] >= at:
+            if point[0] <= before[0]:
+                return point[1]
+            return before[1] + (point[1] - before[1]) * (at - before[0]) / \
+                (point[0] - before[0])
+        before = point
+    return before[1]
+
+
+# -- the picture under the text ----------------------------------------------------
+
+class TapePicture:
+    """Shapes to lay under some rows of the page as one picture, in cells and
+    their fractions, colours as '#RRGGBB'; tape_png draws them. `phosphor`: CRT
+    mode's, its colours put on as the shapes are drawn (off the main thread)."""
+
+    def __init__(self, cols, rows, phosphor=None):
+        self.cols, self.rows, self.phosphor, self.shapes = cols, rows, phosphor, []
+        self._key = None
+
+    def add(self, *shape):
+        self.shapes.append(shape)
+
+    def key(self):
+        """What it is known by, once it is all there: the same shapes, the same
+        picture."""
+        if self._key is None:
+            self._key = "tape", repr((self.cols, self.rows, self.phosphor, self.shapes))
+        return self._key
+
+    def png(self, cw, ch):
+        return tape_png(self.shapes, self.cols, self.rows, self.phosphor, cw, ch)
+
+
+def tape_png(shapes, cols, rows, phosphor, cw, ch):
+    """A TapePicture's shapes as a PNG for cells of cw x ch pixels. Each fills
+    whole runs of pixels at once where it can: the page is over a million of
+    them."""
+    paint = TapePaint(cols * int(cw), rows * int(ch), int(cw), int(ch), phosphor)
+    for shape in shapes:
+        getattr(paint, shape[0])(*shape[1:])
+    return png_encode(paint.width, paint.height, paint.pixels)
+
+
+class TapePaint:
+    """The brushes of tape_png: every one takes cells and draws pixels."""
+
+    def __init__(self, width, height, cw, ch, phosphor=None):
+        self.width, self.height, self.cw, self.ch = width, height, cw, ch
+        self.phosphor = phosphor
+        self.pixels = bytearray(width * height * 4)
+        self.kept = {}              # colours and patterns used over and over
+
+    def rgb(self, color, part=0.0, toward=(0, 0, 0)):
+        """A colour as the screen shows it, `part` of the way to another."""
+        key = (color, part, toward)
+        found = self.kept.get(key)
+        if found is None:
+            found = hex_to_rgb(color) or (128, 128, 128)
+            if part:
+                found = _mix(found, toward, part)
+            if self.phosphor:
+                found = crt_tint(found, self.phosphor)
+            found = self.kept[key] = tuple(int(value) for value in found)
+        return found
+
+    def rows(self, x, y, line, height=1):
+        """The same line of pixels (RGBA bytes) on `height` rows from y."""
+        stride, left = self.width * 4, x * 4
+        for row in range(max(0, y), min(self.height, y + height)):
+            self.pixels[row * stride + left:row * stride + left + len(line)] = line
+
+    def box(self, x, y, w, h):
+        """Cells as pixels, whole ones, inside the picture: (x, y, w, h)."""
+        x0 = clamp(int(round(x * self.cw)), 0, self.width)
+        y0 = clamp(int(round(y * self.ch)), 0, self.height)
+        return x0, y0, clamp(int(round((x + w) * self.cw)), 0, self.width) - x0, \
+            clamp(int(round((y + h) * self.ch)), 0, self.height) - y0
+
+    def fill(self, x, y, w, h, color):
+        x, y, w, h = self.box(x, y, w, h)
+        self.rows(x, y, bytes((*self.rgb(color), 255)) * w, h)
+
+    def clear(self, x, y, w, h):
+        """Nothing at all, for cells whose own colours are to show."""
+        x, y, w, h = self.box(x, y, w, h)
+        self.rows(x, y, bytes(4 * w), h)
+
+    def ramp(self, x, y, w, h, stops):
+        """Colours running into one another across: ((0 to 1, colour), ...)."""
+        x, y, w, h = self.box(x, y, w, h)
+        marks = [(at * w, self.rgb(color)) for at, color in stops]
+        line = bytearray()
+        for (x0, one), (x1, two) in zip(marks, marks[1:]):
+            step = [(b - a) / max(1e-6, x1 - x0) for a, b in zip(one, two)]
+            for px in range(len(line) // 4, min(w, int(round(x1)))):
+                part = px + 0.5 - x0
+                line += bytes((*(clamp(int(a + d * part + 0.5), 0, 255)
+                                 for a, d in zip(one, step)), 255))
+        self.rows(x, y, line, h)
+
+    def glow(self, x, y, across, down, color, strength):
+        """A soft light on what is there already, fading out `across` and `down`
+        cells from its middle; drawn two pixels by two."""
+        cx, cy, rx, ry = x * self.cw, y * self.ch, across * self.cw, down * self.ch
+        light, pixels, stride = self.rgb(color), self.pixels, self.width * 4
+        for py in range(max(0, int(cy - ry)) // 2 * 2, min(self.height - 1, int(cy + ry)), 2):
+            off = ((py + 1 - cy) / ry) ** 2
+            if off >= 1:
+                continue
+            reach = rx * math.sqrt(1 - off)
+            row = py * stride
+            for px in range(max(0, int(cx - reach)) // 2 * 2,
+                            min(self.width - 1, int(cx + reach)), 2):
+                near = 1 - off - ((px + 1 - cx) / rx) ** 2
+                if near <= 0:
+                    continue
+                part, at = strength * near * near, row + px * 4
+                spot = bytes((*(int(pixels[at + k] + (light[k] - pixels[at + k]) * part)
+                                for k in range(3)), 255)) * 2
+                pixels[at:at + 8] = pixels[at + stride:at + stride + 8] = spot
+
+    def bulbs(self, x, y, text):
+        """A score in the scoreboard's light bulbs, five rows tall, its glow on
+        what is there already."""
+        width = bulb_layout(text, "big")[1] * self.cw
+        patches = bulb_patches(text, "big", "lit", width, 5 * self.ch)
+        left, top, pixels, stride = int(x * self.cw), int(y * self.ch), self.pixels, \
+            self.width * 4
+        for patch in patches:
+            for index, line in enumerate(patch):
+                if self.phosphor and CRT_PHOSPHORS.get(self.phosphor, ("",) * 4)[2]:
+                    line = crt_rgba(line, self.phosphor)
+                at = (top + index) * stride + left * 4
+                for px in range(0, len(line), 4):
+                    part = line[px + 3]
+                    if not part:
+                        continue
+                    if part == 255:
+                        pixels[at + px:at + px + 4] = line[px:px + 4]
+                        continue
+                    for k in range(at + px, at + px + 3):
+                        pixels[k] += (line[k - at] - pixels[k]) * part // 255
+            left += len(patch[0]) // 4
+
+    def leds(self, x, y, w, share, color, off, lit, away):
+        """A bar of LEDs, two a cell, `share` of them on (the rest in `off`):
+        from the right end for the away side, bright for the better one."""
+        cw, ch = self.cw, self.ch
+        tall = max(3, int(round(ch * 0.62)))
+        count = 2 * w
+        on = 0 if share <= 0 else max(1, int(round(share * count)))
+        cut = int(round(on * cw / 2.0)) * 4
+        left, top = int(x * cw), int(y * ch) + (ch - tall) // 2
+        lamps, dark = self.lamps(color, tall, lit), self.lamps(off, tall, None)
+        for row in range(tall):
+            line, rest = lamps[row] * w, dark[row] * w
+            line = rest[:len(rest) - cut] + line[len(line) - cut:] if away else \
+                line[:cut] + rest[cut:]
+            self.rows(left, top + row, line)
+
+    def lamps(self, color, tall, lit):
+        """A cell of a LED bar, its two lamps, as `tall` rows of pixels: bright
+        (`lit`) or not and shaded from the top, a clear gap at either side of
+        each; `lit` None for the ones that are off."""
+        key = ("lamps", color, tall, lit)
+        if key in self.kept:
+            return self.kept[key]
+        cell = bytearray(self.cw * tall * 4)
+        white, black = (255, 255, 255), (0, 0, 0)
+        shades = (self.rgb(color),) * 2 if lit is None else \
+            (self.rgb(color, 0.30, white), self.rgb(color, 0.10, black)) if lit else \
+            (self.rgb(color, 0.38, black), self.rgb(color, 0.58, black))
+        pitch = self.cw / 2.0
+        gap = 0.8 if pitch >= 5 else 0.5
+        for lamp in range(2):
+            raster_shape(cell, self.cw, lamp * pitch + gap, 0, (lamp + 1) * pitch - gap, tall,
+                         shades, radius=0.8)
+        stride = self.cw * 4
+        self.kept[key] = rows = [bytes(cell[row * stride:(row + 1) * stride])
+                                 for row in range(tall)]
+        return rows
+
+    def lamp(self, x, y, color, size=2.7, ring=None):
+        """A round lamp, `size` tenths of a row from its middle to its edge,
+        in a ring of another colour where it lies on a line."""
+        cx, cy, r = x * self.cw, y * self.ch, size * self.ch / 10.0
+        if ring:
+            _aa_disc(self.pixels, self.width, self.height, cx, cy, r + 1.6, self.rgb(ring))
+        _aa_disc(self.pixels, self.width, self.height, cx, cy, r, self.rgb(color))
+
+    def badge(self, x, y, w, h, text, ground, edge, ink):
+        """A player's number (or his initials) on a plate in his team's colours,
+        in the badge font's dots."""
+        cw, ch = self.cw, self.ch
+        x0, y0, x1, y1 = x * cw, int(round(y * ch)), (x + w) * cw, int(round((y + h) * ch))
+        raster_shape(self.pixels, self.width, x0, y0, x1, y1, self.rgb(edge), radius=6)
+        raster_shape(self.pixels, self.width, x0 + 2, y0 + 2, x1 - 2, y1 - 2, self.rgb(ground),
+                     radius=4.5, replace=True)
+        glyphs = [BADGE_FONT[char].split() for char in text if char in BADGE_FONT]
+        if not glyphs:
+            return
+        wide = sum(len(glyph[0]) + 1 for glyph in glyphs) - 1
+        dot = int(min((x1 - x0) * 0.74 / wide, (y1 - y0) * 0.58 / 7))
+        if dot < 1:
+            return
+        left = int((x0 + x1 - wide * dot) / 2)
+        top = int((y0 + y1 - 7 * dot) / 2)
+        for glyph in glyphs:
+            for row, bits in enumerate(glyph[:7]):
+                shade = self.rgb(ink, 0.3 * row / 7, hex_to_rgb(ground) or (0, 0, 0))
+                for col, bit in enumerate(bits):
+                    if bit == "1":
+                        self.rows(left + col * dot, top + row * dot,
+                                  bytes((*shade, 255)) * dot, dot)
+            left += (len(glyph[0]) + 1) * dot
+
+    def chart(self, x, y, w, h, points, ticks, dots, colors):
+        """The game's swing: the ground between the line and the middle in the
+        colours of whoever is above it (the home side) or below, the periods'
+        starts, the line and the scores on it. colors: the chart's ground, the
+        two sides' ({'away', 'home'}), the line's."""
+        cw, ch, pixels, stride = self.cw, self.ch, self.pixels, self.width * 4
+        ground, sides, ink, back = colors
+        X, Y, W, H = self.box(x, y, w, h)
+        self.fill(x, y, w, h, ground)
+        edge = 0.45 * cw                        # room for a dot at either end
+        span = W - 2 * edge
+        places = [(edge + at * span, (1.0 - level) * (H - 1)) for at, level in points]
+        # the line's height and how far it moves in each column of pixels
+        heights, spans, index = [], [], 0
+        first, last = int(places[0][0]), min(W - 1, int(places[-1][0]))
+        for px in range(first, last + 1):
+            low = high = None
+            while index + 1 < len(places) and places[index + 1][0] <= px:
+                index += 1
+                low = min(low if low is not None else places[index][1], places[index][1])
+                high = max(high if high is not None else places[index][1], places[index][1])
+            (x0, y0), (x1, y1) = places[index], places[min(index + 1, len(places) - 1)]
+            level = y0 + (y1 - y0) * (px - x0) / (x1 - x0) if x1 > x0 else y0
+            low = level if low is None else min(low, level)
+            high = level if high is None else max(high, level)
+            heights.append(level)
+            spans.append((low, high))
+        middle = (H - 1) / 2.0
+        steps = bytes(clamp(int(level * 254 / max(1, H - 1) + 0.5), 0, 254) for level in heights)
+        base = self.rgb(ground)
+        tones = {side: self.rgb(color) for side, color in sides.items()}
+        each = 254.0 / max(1, H - 1)
+        for row in range(H):
+            # a level a byte looked up in a table: the side's colour in the
+            # columns whose line is past this row, the chart's ground elsewhere
+            home = row < middle
+            tone = tones["home" if home else "away"]
+            low, high = int(row * each) + 1, min(255, int(math.ceil((row + 1) * each)))
+            at = (Y + row) * stride + (X + first) * 4
+            for k in range(3):
+                edge_of = bytes(int(base[k] + (tone[k] - base[k]) * (
+                    row + 1 - level / each if home else level / each - row) + 0.5)
+                    for level in range(low, high))
+                one, two = bytes((tone[k],)), bytes((base[k],))
+                if not home:
+                    one, two = two, one
+                pixels[at + k:at + 4 * len(steps):4] = steps.translate(
+                    one * low + edge_of + two * (256 - low - len(edge_of)))
+        faint = self.rgb(ink)
+        for px in range(X + int(edge), X + int(W - edge)):
+            if px // 4 % 2 == 0:
+                _blend(pixels, (Y + int(middle)) * stride + px * 4, faint, 0.22)
+        for tick in ticks:
+            px = X + int(edge + tick * span)
+            for py in range(Y, Y + H):
+                if py // 4 % 2 == 0:
+                    _blend(pixels, py * stride + px * 4, faint, 0.13)
+        for offset, (low, high) in enumerate(spans):
+            # up or down to where the line is in the column before
+            if offset:
+                before = spans[offset - 1]
+                low, high = min(low, before[1]), max(high, before[0])
+            top, bottom = low - 0.5, high + 1.5
+            for py in range(max(0, int(top)), min(H, int(math.ceil(bottom)))):
+                part = min(py + 1, bottom) - max(py, top)
+                _blend(pixels, (Y + py) * stride + (X + first + offset) * 4, faint,
+                       min(1.0, part))
+        room = min(0.3 * ch + 1.6, H / 2.0)     # whole on the chart, off its edges
+        for at, level, color in dots:
+            self.lamp(x + (edge + at * span) / cw,
+                      y + clamp((1.0 - level) * (H - 1), room, H - room) / ch, color, 3.0, back)
+
+
+# -- the page --------------------------------------------------------------------
+
+def tape_status(event):
+    """How the game stands, in full words: 'FINAL, OVERTIME', 'AFTER EXTRA
+    TIME', '3RD 8:21'."""
+    text = clean(status_text(event) or "").upper() or "FINAL"
+    text = re.sub(r"^[A-Z]{3} \d+ (?=\S)", "", text)        # a tournament's 'AUG 9 AET'
+    found = re.fullmatch(r"(?:FINAL|F)\s*/\s*(\d*)\s*(OT|SO)?", text)
+    if found:
+        number, kind = found.groups()
+        if kind == "SO":
+            return "FINAL, SHOOTOUT"
+        if kind:
+            return "FINAL, OVERTIME" if number in ("", "1") else f"FINAL, {number} OVERTIMES"
+        return f"FINAL, {number} INNINGS"
+    text = text.replace("FT-PENS", "ON PENALTIES")
+    return {"FT": "FULL TIME", "AET": "AFTER EXTRA TIME", "HT": "HALFTIME"}.get(text, text)
+
+
+def tape_line_score(facts):
+    """The score by period, the last TAPE_PERIODS: (names, {side: [text]})."""
+    scores = {side: list(facts.team[side].get("linescores") or []) for side in ("away", "home")}
+    count = max(len(line) for line in scores.values())
+    regulation = LEAGUES[facts.league]["regulation"]
+    names = []
+    for number in range(1, count + 1):
+        if facts.sport == "baseball" or number <= regulation:
+            names.append(str(number))
+        elif facts.sport == "soccer":
+            names.append("ET" if number <= 4 else "PK")
+        else:
+            names.append(period_tag(facts.league, number))
+    first = max(0, count - TAPE_PERIODS)
+    return names[first:], {
+        side: ["" if value is None else f"{_num(value) or 0:g}"
+               for value in line + [None] * (count - len(line))][first:]
+        for side, line in scores.items()}
+
+
+def tape_plate(text, ground, ink):
+    """A player's number, or his initials, on a flat plate in text: the badge
+    font's dots two to a cell, five rows of TAPE_FACE columns."""
+    glyphs = [BADGE_FONT[char].split() for char in text if char in BADGE_FONT]
+    wide = sum(len(glyph[0]) + 1 for glyph in glyphs) - 1
+    if wide > TAPE_FACE:
+        glyphs = []
+    back, ink = hex_to_rgb(ground), hex_to_rgb(ink)
+    grid = [[back] * TAPE_FACE for _ in range(10)]
+    left = (TAPE_FACE - wide) // 2
+    for glyph in glyphs:
+        for y, bits in enumerate(glyph[:7]):
+            for x, bit in enumerate(bits):
+                if bit == "1":
+                    grid[2 + y][left + x] = ink
+        left += len(glyph[0]) + 1
+    return pixel_lines(grid)
+
+
+class TapePage:
+    """One page of the tape as it is laid out: its cells, and under them, where
+    the terminal shows pictures, the shapes of the head (`head`) and of the
+    rest (`body`), which tape_png makes into two pictures so a page or a score
+    that changes leaves the other be. Without pictures the same page in text:
+    flat grounds, bulbs, lamps and bars in characters, the chart in braille.
+    `art`: {'logos': {side: (lines, kind)}, 'photos': {player's id: lines}}
+    as App.tape_art gives them. `players` is where each player ended up, for
+    the mouse: (row, row after, column, column after, player)."""
+
+    def __init__(self, facts, width, height, art, pictures, phosphor=None):
+        self.facts, self.width, self.height, self.art = facts, width, height, art
+        self.ink = bet_ink()
+        self.cv = BetCanvas(width, height, self.ink)
+        self.head = TapePicture(width, TAPE_HEAD, phosphor) if pictures else None
+        self.body = TapePicture(width, max(1, height - TAPE_HEAD), phosphor) \
+            if pictures else None
+        # a green, amber or white tube: every colour told by its brightness,
+        # and no text darker than half of it (crt_tint)
+        self.tube = bool(phosphor and CRT_PHOSPHORS[crt_phosphor(phosphor)][2])
+        self.players = []
+
+    # -- words ------------------------------------------------------------------
+
+    def put(self, x, y, text, color, bold=False):
+        return self.cv.put(x, y, text, bst(color, None, bold))
+
+    def right(self, x, y, text, color, bold=False):
+        """Text that ends before column x."""
+        return self.put(x - len(text), y, text, color, bold)
+
+    def middle(self, x, y, w, text, color, bold=False):
+        return self.put(x + max(0, (w - len(text)) // 2), y, text[:w], color, bold)
+
+    def shade(self, side):
+        """How much of a side's colour white words can still be read on."""
+        under = 0.62
+        while under > 0.2 and contrast_ratio(self.facts.ground(side, under), "#FFFFFF") < 4.3:
+            under -= 0.03
+        return under
+
+    # -- the head -----------------------------------------------------------------
+
+    def grounds(self, plain):
+        """Each side's colour from its edge of the screen to nothing in the middle,
+        dark enough under its name for white words, a light behind its logo; in
+        text a flat ground `plain` columns wide by side."""
+        facts, half = self.facts, self.width / 2.0
+        for side in ("away", "home"):
+            under = self.shade(side)
+            if not self.head:
+                self.cv.fill(0 if side == "away" else self.width - plain[side], 0,
+                             plain[side], TAPE_HEAD - 1, facts.ground(side, under))
+                continue
+            stops = [(0.0, facts.ground(side, 0.92)), (0.21, facts.ground(side, under)),
+                     (0.6, facts.ground(side, under * 0.55)), (1.0, facts.back)]
+            if side == "home":
+                stops = [(1.0 - at, color) for at, color in reversed(stops)]
+            self.head.add("ramp", 0 if side == "away" else half, 0, half, TAPE_HEAD,
+                          tuple(stops))
+            if self.art["logos"][side][1] != "text":
+                self.head.add("glow", 8.5 if side == "away" else self.width - 8.5, 3.2, 12,
+                              4.4, _bet_mix(facts.color[side], "#FFFFFF", 0.75), 0.55)
+        if self.head:
+            self.head.add("fill", 0, TAPE_HEAD - 0.12, self.width, 0.12, self.ink["star"])
+        else:
+            self.put(0, TAPE_HEAD - 1, "▁" * self.width, self.ink["star"])
+
+    def logo(self, side, drawn):
+        """A team's logo on its ground, in the middle of TAPE_LOGO columns: how
+        far in from its edge of the screen its name starts. One drawn in text
+        (`drawn`: whether those are shown) stands at the edge, in a hole in the
+        picture, which would hide its colours."""
+        lines, kind = self.art["logos"][side]
+        wide = max((len(line.text) for line in lines), default=0)
+        if kind == "text" and not drawn:
+            return 2
+        edge = 1 + (TAPE_LOGO - wide) // 2 if kind == "picture" else 1
+        x = edge if side == "away" else self.width - edge - wide
+        if wide and not self.head:
+            under = self.cv.cells[1][x][2]
+            lines = gc_logo_on(lines, (under or self.facts.back).lstrip("#"))
+        elif kind == "text":
+            self.head.add("clear", x, 0, wide, len(lines))
+        tp_blit(self.cv, x, 0, lines)
+        return wide + 3 if kind == "text" else TAPE_LOGO + 3
+
+    def bulbs(self, x, text):
+        if self.head:
+            self.head.add("bulbs", x, 1, text)
+        else:
+            tp_blit(self.cv, x, 1, bulb_lines(text))
+
+    def draw_head(self, tag):
+        """The top of the poster: both teams in their corners, the score, how it
+        stands and the score by period."""
+        facts, ink, width = self.facts, self.ink, self.width
+        periods, cells = tape_line_score(facts)
+        soccer = facts.sport == "soccer"
+        each = 3 if facts.sport == "baseball" else 4
+        if soccer:
+            # who scored when says more than the score by half
+            goals = {"away": [], "home": []}
+            for _, minute, added, side in soccer_key_moments(facts.summary, facts.event)[0]:
+                goals[side].append(f"{minute}'" + (f"+{added}" if added else ""))
+            goals = {side: " ".join(times) for side, times in goals.items()}
+            table = 6 + min(30, max(len(times) for times in goals.values()))
+        else:
+            table = 5 + each * len(periods)
+        wide = max(26, table)
+        left = int(width / 2.0 - wide / 2.0)
+        size = {side: bulb_layout(str(facts.score[side]), "big")[1] for side in facts.score}
+        room = {"away": left - 3 - size["away"], "home": width - left - wide - 3 - size["home"]}
+        # the names, and the logos beside them: those drawn in text only where
+        # both teams' fit
+        names = {side: tape_names(facts.league, team) for side, team in facts.team.items()}
+        logos = {side: max((len(line.text) for line in lines), default=0)
+                 for side, (lines, _) in self.art["logos"].items()}
+        drawn = all(kind != "text" or
+                    logos[side] and logos[side] + 3 + min(12, len(names[side][0])) <= room[side]
+                    for side, (_, kind) in self.art["logos"].items())
+        self.grounds({side: min(room[side], max(38, 4 + len(names[side][0]) + drawn * logos[side]))
+                      for side in room})
+        self.bulbs(left - 2 - size["away"], str(facts.score["away"]))
+        self.bulbs(left + wide + 2, str(facts.score["home"]))
+        self.middle(left, 0, wide, tag, ink["star"], True)
+        self.middle(left, 1, wide, tape_status(facts.event), ink["text"], True)
+        at = left + (wide - table) // 2
+        if soccer and any(goals.values()):
+            self.middle(left, 3, wide, "GOALS", ink["muted"])
+        for index, name in enumerate([] if soccer else periods):
+            self.right(at + 5 + each * (index + 1), 3, name, ink["muted"])
+        for y, side in ((4, "away"), (5, "home")):
+            self.put(at, y, (facts.team[side].get("abbr") or "")[:4], facts.say[side], True)
+            if soccer:
+                self.put(at + 6, y, goals[side][:30], ink["dim"])
+                continue
+            for index, cell in enumerate(cells[side]):
+                self.right(at + 5 + each * (index + 1), y, cell, ink["dim"])
+        for side in ("away", "home"):
+            team, (main, rest) = facts.team[side], names[side]
+            start = self.logo(side, drawn)
+            space = max(0, room[side] - start)
+            if len(main) > space:
+                main, rest = team.get("abbr") or main, ""
+            rank = f"No. {team['rank']}" if team.get("rank") else ""
+            quiet = "#FFFFFF" if self.tube else "#D5DBE1"
+            words = [(rest.upper() if len(rest) <= space else "", quiet, False),
+                     (main.upper(), "#FFFFFF", True)]
+            if facts.league in COLLEGE_LEAGUES or not rest:
+                words.reverse()                 # a college's name, then its nickname
+            words.append(("  ".join(part for part in (
+                rank, clean(team.get("record") or "")) if part), quiet, False))
+            for y, (text, color, bold) in zip((1, 2, 4), words):
+                if side == "away":
+                    self.put(start, y, text[:space], color, bold)
+                else:
+                    self.right(width - start, y, text[:space], color, bold)
+
+    # -- the tape -----------------------------------------------------------------
+
+    def tally(self, y):
+        """A lamp for every number, in the colour of whoever won it."""
+        facts = self.facts
+        count = len(facts.rows)
+        pitch = 2.0 if count <= 20 or not self.body else 1.6
+        left = self.width / 2.0 - pitch * count / 2.0
+        word = "leads" if facts.live else "won"
+        self.right(int(left) - 1, y, f"{facts.team['away']['abbr']} {word} "
+                   f"{facts.wins['away']}", facts.say["away"], True)
+        self.put(int(math.ceil(left + pitch * count)) + 1, y,
+                 f"{facts.team['home']['abbr']} {word} {facts.wins['home']}",
+                 facts.say["home"], True)
+        for index in range(count):
+            side = "away" if index < facts.wins["away"] else \
+                "home" if index >= count - facts.wins["home"] else None
+            color = facts.lit[side] if side else self.ink["frame"]
+            if self.body:
+                self.body.add("lamp", left + pitch * (index + 0.5), y - TAPE_HEAD + 0.55, color)
+            else:
+                self.put(int(left + pitch * index), y, "●" if side else "○", color)
+
+    def bar(self, x, y, w, row, side):
+        """A number's LEDs, growing out from the middle of the page."""
+        facts, away = self.facts, side == "away"
+        lit, share = row.better in (side, None), row.share[side]
+        track = _bet_mix(facts.back, self.ink["dim"], 0.10)
+        if self.body:
+            self.body.add("leds", x, y - TAPE_HEAD, w, round(share, 4), facts.lit[side], track,
+                          lit, away)
+            return
+        on = 0 if share <= 0 else max(1, int(round(share * w)))
+        color = facts.lit[side] if lit else _bet_mix(facts.lit[side], facts.back, 0.45)
+        glyph = led_glyph()
+        if not self.tube:
+            self.put(x, y, glyph * w, track)
+        self.put(x + w - on if away else x, y, glyph * on, color)
+
+    def draw_tape(self, y, height):
+        """The numbers down the middle: a heading a group, a row a number, as far
+        apart as the height allows."""
+        facts, ink = self.facts, self.ink
+        x, w = TAPE_SIDE + 2, self.width - 2 * (TAPE_SIDE + 2)
+        bar = (w - TAPE_LABEL - 2 * TAPE_VALUE - 2) // 2
+        middle = x + bar + 1 + TAPE_VALUE
+        groups, rows = len(facts.groups), len(facts.rows)
+        step = 2 if rows * 2 + groups <= height + 1 else 1
+        used = rows * step + groups
+        gap = 0 if step > 1 else min(2, max(0, height - used - 1) // max(1, groups - 1))
+        used += gap * max(0, groups - 1)
+        y += clamp((height - used + 1) // 2, 0, 2)
+        for title, items in facts.groups:
+            if self.body:
+                self.body.add("ramp", x, y - TAPE_HEAD, w, 1, (
+                    (0.0, facts.back), (0.5, ink["plate"]), (1.0, facts.back)))
+            self.middle(x, y, w, title.upper(), ink["star"], True)
+            y += 1
+            for row in items:
+                self.middle(middle, y, TAPE_LABEL, row.label,
+                            ink["text"] if row.better else ink["dim"])
+                for side in ("away", "home"):
+                    won = row.better == side
+                    color = "#FFFFFF" if won else ink["muted"] if row.better else ink["dim"]
+                    if side == "away":
+                        self.right(middle - 1, y, row.text[side], color, won)
+                        self.bar(x, y, bar, row, side)
+                    else:
+                        self.put(middle + TAPE_LABEL + 1, y, row.text[side], color, won)
+                        self.bar(middle + TAPE_LABEL + TAPE_VALUE + 1, y, bar, row, side)
+                y += step
+            y += gap
+
+    # -- the corners ----------------------------------------------------------------
+
+    def face(self, x, y, rows, person, away):
+        """A player's photo, standing on the rows' foot; his number on a plate in
+        his team's colours where there is none, nothing yet while it loads."""
+        shown = self.art["photos"].get(person["id"])
+        if shown is None:
+            return
+        if shown:
+            wide = max(len(line.text) for line in shown)
+            edge = (TAPE_FACE - wide) // 2
+            tp_blit(self.cv, x + (edge if away else TAPE_FACE - wide - edge),
+                    y + rows - len(shown), shown)
+            return
+        facts, side = self.facts, person["side"]
+        parts = [part[0] for part in re.sub(r"[^\w\s]", " ", person["name"]).split()
+                 if part[0].isalpha()]
+        text = person.get("jersey") or "".join(parts[:1] + parts[1:][-1:]).upper()
+        ground = facts.ground(side, 0.80)
+        if self.body:
+            wide = min(TAPE_FACE - 1.0, rows * 1.9)
+            self.body.add("badge", x + (TAPE_FACE - wide) / 2.0, y - TAPE_HEAD + 0.45, wide,
+                          rows - 0.75, text, ground,
+                          _bet_mix(facts.wash[side], "#FFFFFF", 0.45), "#" + _ink_on(ground))
+            return
+        tp_blit(self.cv, x, y, tape_plate(text, ground, "#" + _ink_on(ground)))
+
+    def draw_corner(self, side, y, people, each):
+        """A side's best (tape_corners), `each` rows a player: a photo, what he
+        was best at, his name, his number and what else he did."""
+        facts, ink, away = self.facts, self.ink, side == "away"
+        if not people:
+            return
+        x = 0 if away else self.width - TAPE_SIDE
+        name = tape_names(facts.league, facts.team[side])[0].upper()
+        if len(name) > TAPE_SIDE - 8:
+            name = (facts.team[side].get("abbr") or name).upper()
+        title = name + ("' BEST" if name.endswith("S") else "'S BEST")
+        strong, faint = facts.ground(side, 0.95), facts.ground(side, 0.30)
+        color = "#" + _ink_on(facts.ground(side, 0.80))
+        if self.body and self.tube:
+            strong, color = facts.ground(side, self.shade(side)), "#FFFFFF"
+        if self.body:
+            self.body.add("ramp", x, y - TAPE_HEAD, TAPE_SIDE, 1, (
+                (0.0, strong if away else faint), (1.0, faint if away else strong)))
+        else:
+            self.cv.fill(x, y, TAPE_SIDE, 1, strong)
+        if away:
+            self.put(x + 1, y, title, color, True)
+        else:
+            self.right(x + TAPE_SIDE - 1, y, title, color, True)
+        words, room = x + TAPE_FACE + 1 if away else x, TAPE_SIDE - TAPE_FACE - 1
+        for index, (tag, person, number, unit, notes) in enumerate(people):
+            top = y + 1 + index * each
+            if index and self.body:
+                self.body.add("fill", x, top - TAPE_HEAD, TAPE_SIDE, 0.05, ink["rule"])
+            self.face(x if away else x + TAPE_SIDE - TAPE_FACE, top + 1, each - 1, person, away)
+            short = person["short"] or person["name"]
+            if len(short) > room:               # the surname, then without its 'Jr.'
+                short = short.split(" ", 1)[-1]
+            if len(short) > room:
+                short = re.sub(r" (?:Jr\.?|Sr\.?|II|III|IV)$", "", short)
+            place = TAPE_POSITIONS.get(facts.sport, {})
+            spot = clean(tag or "").upper()
+            tag = place.get(spot) or place.get(re.split(r"[-/]", spot)[0]) or tag
+            for line, (text, color, bold) in enumerate(
+                    [(tag.upper(), facts.say[side], True), (short, ink["text"], True),
+                     (f"{number} {unit}", ink["star"], True)] +
+                    [(note, ink["dim"], False) for note in notes[:3]], 1):
+                if line >= each:
+                    break
+                if away:
+                    self.put(words, top + line, text[:room], color, bold)
+                else:
+                    self.right(words + room, top + line, text[:room], color, bold)
+            self.players.append((top, top + each, x, x + TAPE_SIDE, person))
+
+    # -- the foot -----------------------------------------------------------------
+
+    def draw_foot(self, y, height):
+        """How the game swung: the home side's chance to win (or its lead) above
+        the middle line, the away side's under it, each score on the line with
+        the score it made over it, the periods below."""
+        facts, ink, flow = self.facts, self.ink, self.facts.flow
+        chance = flow["kind"] == "chance"
+        at = self.put(0, y, "WIN PROBABILITY" if chance else "WHO WAS IN FRONT", ink["star"],
+                      True)
+        for text, side in (("  above the line ", "home"), (", below it ", "away")):
+            at = self.put(at, y, text, ink["muted"])
+            at = self.put(at, y, tape_names(facts.league, facts.team[side])[0],
+                          facts.say[side], True)
+        self.swing(at + 4, y)
+        tall, rows = height - 3, y + 2
+        spots, room = [], self.width - 0.9
+        for where, side, text in flow["scores"]:
+            start = int(round(0.45 + where * room - (len(text) / 2.0 if flow["dots"] else
+                                                     len(text) + 0.5)))
+            spots.append((clamp(start, 0, self.width - len(text)), text, side))
+        # the last score has its place first, then as many as fit from the left
+        after, last = 0, spots[-1][0] if spots else 0
+        for index, (start, text, side) in enumerate(spots):
+            if index < len(spots) - 1 and (start < after or start + len(text) >= last):
+                continue
+            self.put(start, y + 1, text, facts.say[side] if side else ink["dim"], True)
+            after = start + len(text) + 1
+        colors = (_bet_mix(facts.back, ink["dim"], 0.07),
+                  {side: _bet_mix(facts.back, facts.lit[side], 0.34) for side in facts.lit},
+                  ink["text"], facts.back)
+        if self.body:
+            self.body.add("chart", 0, rows - TAPE_HEAD, self.width, tall,
+                          tuple((round(a, 4), round(b, 4)) for a, b in flow["points"]),
+                          tuple(round(where, 4) for where, _ in flow["ticks"] if where > 0.004),
+                          tuple((round(where, 4), round(tape_level(flow["points"], where), 4),
+                                 facts.lit[side]) for where, side, _ in
+                                (flow["scores"] if flow["dots"] else ())), colors)
+        else:
+            self.braille(rows, tall)
+        for index, (where, name) in enumerate(flow["ticks"]):
+            until = flow["ticks"][index + 1][0] if index + 1 < len(flow["ticks"]) else 1.0
+            start = int(0.45 + where * room) + (1 if where > 0.004 else 0)
+            self.put(start, y + height - 1, name[:max(0, int((until - where) * room) - 1)],
+                     ink["muted"])
+
+    def swing(self, x, y):
+        """At the right of the foot's heading: a live game's chance now, and the
+        play that swung the game most."""
+        facts, ink, swing = self.facts, self.ink, self.facts.flow["swing"]
+        parts = []
+        if facts.live and facts.flow["kind"] == "chance":
+            level = facts.flow["points"][-1][1]
+            side = "home" if level >= 0.5 else "away"
+            parts += [("now ", ink["muted"], False),
+                      (f"{facts.team[side]['abbr']} {100 * max(level, 1 - level):.0f}%",
+                       facts.say[side], True)]
+        if swing:
+            # (college football's overtime has no clock)
+            clock = "" if swing["clock"] == "0:00" else swing["clock"]
+            when = f"{clock} {swing['period']}".strip()
+            parts += [("   biggest swing " if parts else "biggest swing ", ink["muted"], False),
+                      (f"{facts.team[swing['side']]['abbr']} +{100 * swing['gain']:.0f}%",
+                       facts.say[swing["side"]], True), (f"  {when}  ", ink["muted"], False),
+                      (swing["text"], ink["dim"], False)]
+        room = self.width - x
+        if swing and sum(len(text) for text, _, _ in parts) > room:
+            text, color, bold = parts.pop()
+            left = room - sum(len(part[0]) for part in parts)
+            if left >= 12:
+                parts.append((cut_text(text, left), color, bold))
+        used = sum(len(text) for text, _, _ in parts)
+        if 0 < used <= room:
+            at = self.width - used
+            for text, color, bold in parts:
+                at = self.put(at, y, text, color, bold)
+
+    def braille(self, y, rows):
+        """The chart in text: the ground between the line and the middle in dots,
+        the scores ● on the line."""
+        facts, flow = self.facts, self.facts.flow
+        columns, tall = self.width * 2, rows * 4
+        cells, points = {}, flow["points"]
+        middle, before = (tall - 1) / 2.0, None
+        for px in range(int(points[0][0] * columns), columns):
+            where = px / (columns - 1)
+            if where > points[-1][0] + 1e-6:
+                break
+            level = int(round((1.0 - tape_level(points, where)) * (tall - 1)))
+            low, high = sorted((level, int(middle if level <= middle else middle + 1)))
+            if before is not None:
+                low, high = min(low, before), max(high, before) if level > middle else high
+            for py in range(low, high + 1):
+                cells[py // 4, px // 2] = cells.get((py // 4, px // 2), 0) | \
+                    BRAILLE_BITS[py % 4][px % 2]
+            before = level
+        for (row, col), bits in cells.items():
+            side = "home" if (row + 0.5) * 4 <= middle + 1 else "away"
+            self.put(col, y + row, chr(0x2800 + bits), facts.lit[side])
+        for where, side, _ in flow["scores"] if flow["dots"] else ():
+            row = int((1.0 - tape_level(points, where)) * (rows - 1) + 0.5)
+            self.put(clamp(int(where * self.width), 0, self.width - 1), y + row, "●",
+                     facts.say[side], True)
+
+
+def tape_foot(facts, height):
+    """The rows the chart gets under the tape in a tab `height` rows tall: all
+    it needs, or fewer where the numbers need them, or none."""
+    if not facts.flow:
+        return 0
+    spare = height - TAPE_HEAD - 1 - len(facts.rows) - len(facts.groups)
+    least, most = TAPE_FOOT
+    return 0 if spare < least else min(most, spare)
+
+
+def tape_fits(facts, width, height):
+    """Whether a game's tape has the numbers and the room for a page."""
+    return facts is not None and len(facts.rows) >= TAPE_LEAST and width >= TAPE_MIN[0] and \
+        height >= max(TAPE_MIN[1], TAPE_HEAD + 1 + len(facts.rows) + len(facts.groups))
+
+
+def tape_corners(facts, height):
+    """({side: his best players there is room for - a goalie, a pitcher or a
+    keeper, the last of them, always}, the rows each one gets) in a tab
+    `height` rows tall."""
+    room = height - TAPE_HEAD - 2 - tape_foot(facts, height)
+    fit, people = max(0, room // 6), {}
+    for side, best in facts.best.items():
+        if 0 < fit < len(best) and facts.sport in ("hockey", "soccer", "baseball"):
+            best = best[:fit - 1] + best[-1:]
+        people[side] = best[:fit]
+    return people, clamp(room // max(1, *(len(best) for best in people.values())), 6, 8)
+
+
+def compose_tape(facts, width, height, art, pictures, phosphor=None, more=False):
+    """The tape's page (`more`: the head of its second one) as a TapePage."""
+    page = TapePage(facts, width, TAPE_HEAD if more else height, art, pictures, phosphor)
+    page.draw_head("MORE NUMBERS" if more else "TALE OF THE TAPE")
+    if more:
+        return page
+    foot = tape_foot(facts, height)
+    page.tally(TAPE_HEAD)
+    page.draw_tape(TAPE_HEAD + 1, height - TAPE_HEAD - 1 - foot)
+    people, each = tape_corners(facts, height)
+    for side in ("away", "home"):
+        page.draw_corner(side, TAPE_HEAD + 1, people[side], each)
+    if foot:
+        page.draw_foot(height - foot, foot)
+    return page
+
+
+def tape_leftovers(facts):
+    """The team's numbers with no row on the tape, for its second page: ESPN's
+    the tab has always listed (the bars' and the table's), and the ones sportst
+    counts. [(label, away's, home's)]"""
+    sport = facts.sport
+    covered = set(TAPE_SCORE_STATS)
+    for _, sheet in TAPE_SHEET.get(sport, ()):
+        for key, _, _, _ in sheet:
+            covered.update(key.split("/"), TAPE_COVERS.get(key, ()))
+    away, home = facts.stats["away"], facts.stats["home"]
+    keys = [key for key in GRAPH_STATS.get(sport, []) if key in away or key in home]
+    keys += [key for key in MORE_STATS.get(sport) or list(away) + list(home)
+             if (key in away or key in home) and key not in keys]
+    rows = []
+    for key in dict.fromkeys(keys):
+        texts = [team_stat_value(sport, facts.stats[side], key) for side in ("away", "home")]
+        if key in covered or texts in (["-", "-"], ["0.0", "0.0"]) or \
+                (key == "shootoutGoals" and texts == ["0", "0"]):
+            continue                    # (a rate of nothing: the source keeps none)
+        rows.append((GRAPH_LABELS.get(f"{sport}:{key}") or GRAPH_LABELS.get(key) or
+                     (away.get(key) or home.get(key))[0], *texts))
+    if sport == "football":
+        gained = football_off_turnovers(football_drive_facts(facts.summary, facts.event))
+        if gained:
+            rows.append(("Points off Turnovers", str(gained["away"]), str(gained["home"])))
+    elif sport == "hockey" and "attpct" in facts.hockey["away"]:
+        numbers = [facts.hockey[side] for side in ("away", "home")]
+        rows.append(("Share of Attempts %",
+                     *(side["attpct"][0].rstrip("%") for side in numbers)))
+        if "blocks" not in numbers[0]:
+            rows.append(("Attempts Blocked", *(side["blockedby"][0] for side in numbers)))
+    elif sport == "baseball":
+        found = facts.situations()
+        if found:
+            rows.append(("Down in Order", *(str(found[side]["order"])
+                                            for side in ("away", "home"))))
+    return rows
+
+
+def tape_blocks(facts):
+    """The tape's second page: the tab's parts of before (game_stats_blocks)
+    but the ones it has every number of, the team's other numbers first. A
+    part it has most of is the first to go if the page would scroll."""
+    left, right = game_stats_blocks(facts.summary, facts.event, facts.league, facts.extras)
+    if not leader_table(facts.summary, facts.league, 60):
+        right = right[1:]               # GAME LEADERS, with none published
+    rest = stat_block(lambda width: more_stats_lines(
+        facts.summary, facts.league, width, tape_leftovers(facts)),
+        [("MORE TEAM STATS", "title")], move=False)
+    parts = []
+    for blocks in ([rest] + left, right):
+        blocks = [dict(block, optional=9) if block["taped"] == "most" else block
+                  for block in blocks if block["taped"] is not True]
+        parts.append(blocks)
+    return parts
+
+
+def tape_has_more(facts):
+    """Whether there is anything for a second page."""
+    return any(block_body(block, 60)[1] for blocks in tape_blocks(facts) for block in blocks)
 
 
 # --------------------------------------------------------------------------
@@ -85315,6 +87310,16 @@ class App:
         self._team_hello = None
         self._team_drawn = None
         self._team_failed = None
+        # 8.26.0: Game Stats, the Tale of the Tape: the game whose second page
+        # is open, the one drawn this frame and one that could not be drawn;
+        # its facts and its page as laid out, kept while they hold; its
+        # photos and the last picture made for each part of it; a player
+        # clicked there, for the Boxscore to open on
+        self.tape_more = None
+        self._tape_drawn = self._tape_failed = None
+        self._tape_facts = self._tape_kept = None
+        self._tape_held = {}
+        self._box_want = None
         self.pending_center = None         # (league, game id, day) to open once it loads
         self.last_book_save = time.time()
         self.alerted = set()
@@ -88434,9 +90439,7 @@ class App:
                 self._palette_fits = not self.palette.spent()
             self.animate(self.blinks.due(time.monotonic()))
         finally:
-            if self.show_help or self.show_info or getattr(self, "kim", None) or \
-                    getattr(self, "popup", None) or getattr(self, "calendar", None) or \
-                    getattr(self, "course_card", None):
+            if self.popup_over():
                 self.graphics.drop_under()    # a pop-up is over them
                 self.pulse_cells = []         # and maybe over the P
             self.pulse_next = ball_pulse_due(time.monotonic()) if self.pulse_cells else None
@@ -88448,6 +90451,13 @@ class App:
                 self.graphics.flush()      # the pictures this frame named, after curses
             finally:
                 self.end_sync()
+
+    def popup_over(self):
+        """Whether a pop-up is open over the screen: the pictures under the
+        text are taken away while it is (draw)."""
+        return bool(self.show_help or self.show_info or getattr(self, "kim", None) or
+                    getattr(self, "popup", None) or getattr(self, "calendar", None) or
+                    getattr(self, "course_card", None))
 
     def put_spans(self, y, x, line):
         """One Line at y, x as it is: no clipping beyond the screen's."""
@@ -89112,7 +91122,7 @@ class App:
             return
         self.erase(height, width)
         self.hotspots, self.wheel_zones = [], []
-        self._split_drawn = None
+        self._split_drawn = self._tape_drawn = None
         self.wire["row"] = None
         if height < 10 or width < 50:
             self.put(0, 0, "Terminal too small — 50x10 minimum.", self.palette("warn"))
@@ -90055,6 +92065,9 @@ class App:
                         "ESPN published no box score for this game - it keeps one for "
                         "the games it covers. The Scoreboard has its score.",
                         inner_width, "dim")
+                elif summary.data and title == "Game Stats" and \
+                        self.draw_tape(top, height, width, event, summary.data):
+                    return                  # 8.26.0: the Tale of the Tape
                 elif summary.data and title in ("Boxscore", "Game Stats"):
                     panes = (self.boxscore_panes(summary.data, width)
                              if title == "Boxscore"
@@ -90128,14 +92141,16 @@ class App:
             panes.append((title, body))
         return panes
 
-    def team_stats_panes(self, summary, width, rows=None):
+    def team_stats_panes(self, summary, width, rows=None, tape=None):
         """The Game Stats tab: its two sections, each a set of titled boxes
         packed to fit (game_stats_blocks, pack_blocks), the movable ones moved
         to even out the two sides (balance_blocks), an optional one left out
         when that spares a scroll (6.22.0); kept until the game's data, the
-        size or the corners change."""
+        size or the corners change. `tape` (8.26.0), a game's TapeFacts: its
+        second page's parts instead (tape_blocks), in the colours of its head
+        and without titles."""
         teams = dig(summary, "boxscore", "teams", default=[]) or []
-        if len(teams) < 2:
+        if len(teams) < 2 and not tape:
             return None
         inner = self.pane_width(width)
         event = self.current_event()
@@ -90143,36 +92158,24 @@ class App:
             if self.league in ("nhl", "ahl") and event else None
         key = (id(summary), self.league, inner, width >= self.SPLIT_MIN_WIDTH,
                self.corners(), event["id"] if event else None,
-               id(extras) if self.league == "nhl" and extras else None, rows)
+               id(extras) if self.league == "nhl" and extras else None, rows, tape)
         kept = getattr(self, "_stats_pack", None)
         if kept and kept[0] == key:
             left, right = kept[1], kept[2]
         else:
-            blocks_l, blocks_r = game_stats_blocks(summary, event, self.league, extras)
-            if width >= self.SPLIT_MIN_WIDTH:
-                left, right = balance_blocks(blocks_l, blocks_r, inner, self.corners())
-                tall = max(len(left), len(right))
-                if rows and tall > rows:
-                    # 6.22.0: without the optional parts, if that scrolls less;
-                    # 7.0.0: one at a time, the most optional first, only as
-                    # many as it takes
-                    spare = sorted((b for b in blocks_l + blocks_r if b.get("optional")),
-                                   key=lambda b: -int(b["optional"]))
-                    dropped = set()
-                    for block in spare:
-                        dropped.add(id(block))
-                        fewer = balance_blocks([b for b in blocks_l if id(b) not in dropped],
-                                               [b for b in blocks_r if id(b) not in dropped],
-                                               inner, self.corners())
-                        if max(len(fewer[0]), len(fewer[1])) < tall:
-                            left, right = fewer
-                            tall = max(len(left), len(right))
-                        if tall <= rows:
-                            break
-            else:
-                left = pack_blocks(blocks_l, inner, self.corners())
-                right = pack_blocks(blocks_r, inner, self.corners())
+            blocks_l, blocks_r = tape_blocks(tape) if tape else \
+                game_stats_blocks(summary, event, self.league, extras)
+            if tape:
+                THEME.dress(self.league, [(tape.team[side], tape.color[side])
+                                          for side in ("away", "home")])
+            try:
+                left, right = self.pack_stats(blocks_l, blocks_r, inner,
+                                              width >= self.SPLIT_MIN_WIDTH, rows)
+            finally:
+                THEME.dress()
             self._stats_pack = (key, left, right)
+        if tape:
+            return [(Line(), left), (Line(), right)]
 
         away, home = summary_teams(summary)
         status = clean(dig(summary, "header", "competitions", 0, "status", "type",
@@ -90191,6 +92194,245 @@ class App:
         # the right section has no title of its own: its first box (GAME
         # LEADERS in every sport) names it
         return [(title, left), (Line(), right)]
+
+    def pack_stats(self, blocks_l, blocks_r, inner, beside, rows):
+        """The Game Stats tab's two sections as lines, `inner` wide: `beside`
+        each other evened out, and without the optional parts that would make
+        them scroll past `rows`."""
+        if not beside:
+            return (pack_blocks(blocks_l, inner, self.corners()),
+                    pack_blocks(blocks_r, inner, self.corners()))
+        left, right = balance_blocks(blocks_l, blocks_r, inner, self.corners())
+        tall = max(len(left), len(right))
+        if rows and tall > rows:
+            # 6.22.0: without the optional parts, if that scrolls less;
+            # 7.0.0: one at a time, the most optional first, only as
+            # many as it takes
+            spare = sorted((b for b in blocks_l + blocks_r if b.get("optional")),
+                           key=lambda b: -int(b["optional"]))
+            dropped = set()
+            for block in spare:
+                dropped.add(id(block))
+                fewer = balance_blocks([b for b in blocks_l if id(b) not in dropped],
+                                       [b for b in blocks_r if id(b) not in dropped],
+                                       inner, self.corners())
+                if max(len(fewer[0]), len(fewer[1])) < tall:
+                    left, right = fewer
+                    tall = max(len(left), len(right))
+                if tall <= rows:
+                    break
+        return left, right
+
+    # -- Game Stats: the Tale of the Tape (8.26.0) -------------------------------
+
+    def draw_tape(self, top, height, width, event, summary):
+        """The Game Stats tab as the Tale of the Tape, or its second page (the
+        tables with no row on it): True once drawn. False where the tab's two
+        panes are drawn instead: a game to come, a window too small for the
+        tape, too few numbers - or if it cannot be drawn, which the bottom
+        line says once a game."""
+        across = width - 2
+        if event.get("state") == "pre" or across < TAPE_MIN[0] or height < TAPE_MIN[1]:
+            return False
+        try:
+            facts = self.tape_facts(event, summary)
+            if not tape_fits(facts, across, height):
+                return False
+            more = self.tape_more == event["id"] and self.tape_turns(facts)
+            self.palette.logo_begin(("tape", self.league, event["id"], more))
+            page, lines = self.tape_page(facts, across, height, more)
+            panes = self.team_stats_panes(summary, width, height - TAPE_HEAD - 2, facts) \
+                if more else None
+        except Exception as error:  # noqa: BLE001 - never crash the TUI: the two panes
+            if self._tape_failed != event["id"]:
+                self._tape_failed = event["id"]
+                self.status_message = ("The Tale of the Tape could not be drawn "
+                                       f"({type(error).__name__}): the tables instead.")
+            return False
+        self._tape_drawn = event["id"]
+        if more:
+            self.draw_two_panes(top + TAPE_HEAD, height - TAPE_HEAD, width, "Game Stats", panes)
+            for index, (left, right) in enumerate(((0, width // 2), (width // 2, width))):
+                self.wheel(top, top + height, left, right,
+                           lambda i=index: self.wheel_pane("Game Stats", i, 3),
+                           lambda i=index: self.tape_wheel_up(i), times=1)
+        else:
+            self.wheel(top, top + height, 0, width, lambda: self.tape_turn(True),
+                       lambda: None, times=1)
+        self.draw_lines(lines, top, 1, len(lines), across, 0)
+        if self.league in CARD_LEAGUES:
+            for first, last, left, right, person in page.players:
+                for row in range(first, last):
+                    self.hot(top + row, 1 + left, 1 + right,
+                             lambda ident=person["id"]: self.tape_player(ident))
+        return True
+
+    def tape_facts(self, event, summary):
+        """The game's TapeFacts, kept while nothing it says has changed: ESPN's
+        summary and what came to it since (soccer's plays, College Hockey
+        News's box), the NHL's own page, the score, the clock, the colours."""
+        extras = self.hockey_extras(event, summary) or None \
+            if self.league in ("nhl", "ahl") else None
+        added = summary.get("sportst") or {}
+        parts = [summary, summary.get("winprobability"), added.get("soccer"), added.get("chn"),
+                 extras if self.league == "nhl" else None]
+        back = self.palette.bg_rgb or hex_to_rgb(scheme_background(CURRENT_SCHEME["name"]))
+        key = (self.league, event["id"], event.get("state"), status_text(event),
+               CURRENT_SCHEME["name"], tuple(back),
+               [[event[side].get(name) for name in ("score", "linescores", "record", "rank")]
+                for side in ("away", "home")])
+        kept = self._tape_facts
+        if kept and kept[0] == key and all(a is b for a, b in zip(kept[1], parts)):
+            return kept[2]
+        facts = TapeFacts(event, summary, self.league, extras, "#%02X%02X%02X" % tuple(back))
+        self._tape_facts = (key, parts, facts)
+        return facts
+
+    def tape_page(self, facts, width, height, more):
+        """(a TapePage, its lines to draw), laid out again only when what it
+        says, its size, the logos and photos or the colours change. Its shapes
+        lie under the lines as pictures; while a pop-up is open, which takes
+        those away, and where they cannot be made, the page is in text."""
+        game = (facts.league, facts.event["id"])
+        if self._tape_held.get("game") != game:
+            self._tape_held = {"game": game}
+        art = self.tape_art(facts, None if more else height)
+        pictures = self.graphics.enabled and not self.popup_over()
+        while True:
+            sign = (width, height, more, pictures, self.palette.crt)
+            kept = self._tape_kept
+            if not kept or kept[0] != sign or kept[1] is not facts or kept[2] != art:
+                page = compose_tape(facts, width, height, art, pictures, self.palette.crt, more)
+                kept = self._tape_kept = (sign, facts, art, page, page.cv.lines())
+            page, lines = kept[3], kept[4]
+            if not pictures:
+                return page, lines
+            head = self.tape_under("head", page.head, facts)
+            body = None if more else self.tape_under("body", page.body, facts)
+            if False not in (head, body):
+                break
+            pictures = False
+        parts = [(lines[:TAPE_HEAD], head), (lines[TAPE_HEAD:], body)]
+        return page, [line for some, number in parts for line in
+                      (underlay_lines(some, number) if number else some)]
+
+    def tape_under(self, part, picture, facts):
+        """The number of one of the page's pictures to lay under its lines
+        (underlay_number). It is made off the main thread: until then the last
+        one made for this game goes on, or None, with none yet; False where it
+        cannot be made."""
+        cell = (max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1]))))
+        game = (facts.back, picture.cols, picture.rows, picture.phosphor, cell)
+        key, held = picture.key(), self._tape_held.get(part)
+        if not held or held[:2] != (game, key):
+            png = self.sheets.get(key + cell, lambda: picture.png(*cell))
+            if png:
+                held = self._tape_held[part] = (game, key, png)
+            elif self.sheets.ready(key + cell):
+                return False
+            elif not held or held[0] != game:
+                return None
+        _, key, png = held
+        return underlay_number(key, lambda cw, ch: png, picture.cols, picture.rows)
+
+    def tape_art(self, facts, height=None):
+        """The two logos and, on a page `height` rows tall, the players' photos
+        as the screen shows them now: {'logos': {side: (lines, 'picture',
+        'text' or, while it is on its way, 'wait')}, 'photos': {player's id:
+        lines, [] with none to show, None while it is on its way}}."""
+        logos, photos = {}, {}
+        people, each = tape_corners(facts, height) if height else ({}, 0)
+        wanted = self.graphics.enabled and "off" not in (self.team_logos, self.logo_style)
+        for side in ("away", "home"):
+            team, rows = facts.team[side], TAPE_HEAD - 1
+            lines, kind = self.team_art(self.league, team, TAPE_LOGO, rows), "text"
+            if lines and lines[0][0][1].startswith("!img:"):
+                kind = "picture"
+            elif wanted and not self.logos.missing(self.league, team, raw=True):
+                lines, kind = [], "wait"
+            else:
+                lines = self.team_art(self.league, team, TAPE_LOGO + 9, rows)
+            logos[side] = (lines, kind)
+            for _, person, *_ in people.get(side, ()):
+                photos[person["id"]] = self.tape_photo(person, min(6, each - 1))
+        return {"logos": logos, "photos": photos}
+
+    def tape_photo(self, person, rows):
+        """A player's photo for his side's corner, up to `rows` tall: its lines,
+        [] where he has none (or the terminal shows no pictures), None while it
+        is looked for - and, in CRT mode, turned to its phosphor's colour, off
+        the main thread."""
+        if not self.graphics.enabled:
+            return []
+        url, name = self.photo_for(self.league, person)
+        if not url:
+            # one the league's own site is still being asked for
+            own = getattr(self, f"{self.league}_photo", None)
+            return None if own and own(person) is None else []
+        ident = {"id": name, "logo": url}
+        png = self.logos.get("photo", ident, raw=True)
+        size = png_size(png) if png else None
+        if not size:
+            return [] if self.logos.missing("photo", ident, raw=True) else None
+        cols, rows = fit_cells(size, TAPE_FACE, rows, self.cell)
+        tint, part = self.graphics.tint, ("photo", name, self.crt_phosphor)
+        if tint:
+            made = self._tape_held.get(part) or self.sheets.get(part, lambda: tint(png))
+            if not made:
+                return [] if self.sheets.ready(part) else None
+            png = self._tape_held[part] = made
+        image_id = self.graphics.place(("photo", name), png, cols, rows, tinted=True) \
+            if cols and rows else None
+        return image_cells(image_id, cols, rows) if image_id else []
+
+    def tape_turns(self, facts=None):
+        """Whether the tape on the screen has a second page."""
+        facts = facts or (self._tape_facts[2] if self._tape_facts else None)
+        return facts is not None and facts.once("more", lambda: tape_has_more(facts))
+
+    def tape_turn(self, more):
+        """To the tape's second page (`more`), at its top, or back to the tape."""
+        if self._tape_drawn and (not more or self.tape_turns()):
+            self.tape_more = self._tape_drawn if more else None
+            for index in (0, 1):
+                dict.__setitem__(self.scroll, ("Game Stats", index), 0)
+            self.pane_focus.pop("Game Stats", None)
+            self.dirty = True
+        return False
+
+    def tape_wheel_up(self, index):
+        """The wheel turned up over one of the second page's two panes: up the
+        pane, and from its top back to the tape."""
+        if self.scroll[("Game Stats", index)]:
+            self.wheel_pane("Game Stats", index, -3)
+        else:
+            self.tape_turn(False)
+
+    def tape_player(self, ident):
+        """A click on a player of the tape: his card, in the Boxscore."""
+        if self._tape_drawn and "Boxscore" in self.tabs:
+            self._box_want = (self._tape_drawn, ident)
+            self.tab = self.tabs.index("Boxscore")
+        return True
+
+    def handle_tape_key(self, key):
+        """On the Tale of the Tape: down, J, PgDn and End go on to its second
+        page; there up, K and PgUp from the top of a pane, and Home, go back.
+        True when the key was one of those."""
+        if not self._tape_drawn:
+            return False
+        up = key in (ord("k"), curses.KEY_UP, ord("K"), curses.KEY_PPAGE)
+        if self.tape_more == self._tape_drawn:
+            pane = ("Game Stats", self.focused_pane("Game Stats"))
+            if key == curses.KEY_HOME or (up and not self.scroll[pane]):
+                self.tape_turn(False)
+                return True
+            return False
+        if key in (ord("j"), curses.KEY_DOWN, ord("J"), curses.KEY_NPAGE, curses.KEY_END,
+                   ord("G")):
+            self.tape_turn(True)
+            return True
+        return up or key == curses.KEY_HOME
 
     def draw_two_panes(self, top, height, width, key, panes, together=None, heights=None):
         """Two boxes side by side, each scrolling on its own (6.22.0). On a narrow terminal the
@@ -92299,6 +94541,13 @@ class App:
                     found.append((ref, pane_index, line_index))
         self._box_event = event["id"]
         self._box_refs = [ref for ref, _, _ in found]
+        if self._box_want and self._box_want[0] == event["id"]:
+            # 8.26.0: a player clicked on the Tale of the Tape
+            want, self._box_want = self._box_want[1], None
+            index = next((n for n, ref in enumerate(self._box_refs)
+                          if str(ref.get("id") or "") == want), None)
+            if index is not None:
+                self.box_sel[event["id"]], self._box_follow = index, True
         chosen = self.box_sel.get(event["id"])
         if chosen is not None and not found:
             chosen = None
@@ -97882,6 +100131,14 @@ class App:
                               ("w", "his page"), ("esc", "let go")]
                 return hints + [("J/K", "scroll"), ("z", "game center"), ("1", "games"),
                                 ("tab", "next tab"), ("r", "refresh")] + tail
+        if tab == "Game Stats" and self._tape_drawn:
+            # 8.26.0: the Tale of the Tape, its first page and its second
+            hints = [("z", "game center"), ("1", "games"), ("tab", "next tab"),
+                     ("r", "refresh")]
+            if self.tape_more == self._tape_drawn:
+                return [("PgUp", "the tape")] + \
+                    ([("j/k", "scroll")] if self._split_scrolls else []) + hints + tail
+            return ([("PgDn", "more numbers")] if self.tape_turns() else []) + hints + tail
         if tab in ("Boxscore", "Game Stats"):
             return [("j/k", "scroll"), ("z", "game center"), ("PgDn", "page"),
                     ("1", "games"), ("tab", "next tab"), ("r", "refresh")] + tail
@@ -98718,6 +100975,8 @@ class App:
         if self.tab_name == "Plays" and self.handle_plays_key(key):
             return True
         if self.tab_name == "Boxscore" and self.handle_boxscore_key(key):
+            return True
+        if self.tab_name == "Game Stats" and self.handle_tape_key(key):
             return True
         if self.tab_name == "Scouting" and self.handle_scouting_key(key):
             return True
