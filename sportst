@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.49.0"
+VERSION = "8.49.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -124876,7 +124876,8 @@ GT_LETTERS = {
     "&": (62, "W-2,106 L+7,27,10 L+7,T,14 R-13,T,14 R-13,34,12 L,60,14 L,B,20 R-9,B,20 W-4,56"),
     "%": (78, "~L-2,T-2,12 27,T-2,12 27,42,12 L-2,42,12;~W-27,58,12 R+2,58,12 R+2,B+2,12 "
               "W-27,B+2,12;W-18,-6 18,106"),
-    "$": (52, "R,31 R,T+3,22 L,T+3,22 L,M-1,20 R,M+1,20 R,B-3,22 L,B-3,22 L,69;C,-8 C,108"),
+    "$": (52, "R,31 R,T+3,22 L,T+3,22 L,M-1,20 R,M+1,20 R,B-3,22 L,B-3,22 L,69;C,-8 C,8;"
+              "C,92 C,108"),
     "(": (26, "W-3,-4 L,18,30 L,82,30 W-3,104"), ")": (26, "3,-4 R,18,30 R,82,30 3,104"),
     "#": (62, "20,4 14,96;W-14,4 W-20,96;2,34 W,34;0,66 W-2,66"),
     "<": (42, "W+1,20 2,M+2 W+1,84"), ">": (42, "-1,20 W-2,M+2 -1,84"),
@@ -124893,6 +124894,90 @@ GT_SMALL_C = "\u1d04"     # the small capital C of McIlroy
 GT_TRACK = 11           # between letters, in the same units
 GT_SPACE = 26
 _GT_GLYPHS, _GT_ROWS = {}, {}
+
+# The figures, and the % that goes with them, are outlines and not strokes: however bold a
+# page wants them and however little room it has, the 4 keeps its hole, the 6, 8, 9 and 0
+# keep theirs, and the 2, 3 and 5 stay open at the side.
+GT_FIGURES = "0123456789%"
+GT_STEM = 0.365                 # the most of its width that one side of a 0 takes
+
+
+def gt_stem(brush, squeeze=1.0):
+    """How thick a number's strokes are, in hundredths of its height: the brush, or as much of
+    it as leaves the figures open. The words in one line with a number are as thick."""
+    return min(brush, GT_STEM * (GT_LETTERS["0"][0] * squeeze + (brush - 17) * 0.55))
+
+
+def gt_figure(char, w, stem):
+    """(outlines, holes) of a figure `w` wide with stems `stem` thick, in hundredths of its
+    height: rings of corners (x, y, radius), the holes the other way round."""
+    bar, half = stem * 0.94, stem * 0.47    # what lies is a little thinner than what stands
+    left, right, top, foot = stem, w - stem, bar, 100 - bar         # the inner sides
+    wide = w * 0.47                         # the corners' radius outside and inside
+    tight = max(1.0, wide - stem)
+
+    def ring(x0, y0, x1, y1, r):
+        return [(x0, y0, r), (x1, y0, r), (x1, y1, r), (x0, y1, r)]
+
+    def hole(*box):
+        return ring(*box)[::-1]
+    if char == "0":
+        return [ring(0, 0, w, 100, wide)], [hole(left, top, right, foot, tight)]
+    if char == "1":
+        return [[(right + stem * 0.16, 0, 0), (w, 0, 0), (w, 100, 0), (right, 100, 0),
+                 (right, 27, 0), (0, 36, 0), (0, 36 - bar, 0)]], []
+    if char == "2":
+        low = foot - 3.5                    # its slant: from there up to the right, 33 down
+        lean = right / (low - 33)
+        across = stem * 1.02 * math.hypot(1, lean)
+        start = across - 3.5 * lean
+        return [[(0, 35, 0), (0, 0, wide), (w, 0, wide), (w, foot - (w - start) / lean, w * 0.3),
+                 (start, foot, 0), (w, foot, 0), (w, 100, 0), (0, 100, 0), (0, low, 0),
+                 (right, 33, w * 0.22), (right, top, tight), (left, top, tight), (left, 35, 0)]], []
+    if char == "3":
+        one, two, mid = 49 - half, 49 + half, w * 0.34
+        return [[(0, 29, 0), (0, 0, wide), (w - 1, 0, wide), (w - 1, two, wide), (mid, two, 0),
+                 (mid, one, 0), (right - 1, one, tight), (right - 1, top, tight),
+                 (left, top, tight), (left, 29, 0)],
+                [(mid, one, 0), (w, one, wide), (w, 100, wide), (0, 100, wide), (0, 71, 0),
+                 (left, 71, 0), (left, foot, tight), (right, foot, tight), (right, two, tight),
+                 (mid, two, 0)]], []
+    if char == "4":
+        far = w * 0.88                      # its stem's right side; the bar's upper side
+        near, rest, peak = far - stem, 82 - stem * 0.86, far - stem * 0.88
+        lean = peak / (rest - 3)            # its slant: from the bar's end up to the top
+        inner = stem * 0.8 * math.hypot(1, lean) - 3 * lean
+        return [[(peak, 0, 0), (far, 0, 0), (far, rest, 0), (w, rest, 0), (w, 82, 0),
+                 (far, 82, 0), (far, 100, 0), (near, 100, 0), (near, 82, 0), (0, 82, 0),
+                 (0, rest - 3, 0)]], \
+            [[(near, rest, 0), (near, rest - (near - inner) / lean, 0), (inner, rest, 0)]]
+    if char == "5":
+        return [[(0, 0, 0), (w - 1.5, 0, 0), (w - 1.5, top, 0), (left, top, 0), (left, 36, 0),
+                 (w, 36, wide), (w, 100, wide), (0, 100, wide), (0, 71, 0), (left, 71, 0),
+                 (left, foot, tight), (right, foot, tight), (right, 36 + bar, tight),
+                 (0, 36 + bar, 0)]], []
+    if char == "7":
+        end = w * 0.16
+        return [[(0, 0, 0), (w, 0, 0), (w, top, 0), (end + stem * 1.06, 100, 0), (end, 100, 0),
+                 (w - stem * 1.06, top, 0), (0, top, 0)]], []
+    if char == "8":
+        one, two = 48 - half, 48 + half
+        return [ring(1.2, 0, w - 1.2, two, wide), ring(0, one, w, 100, wide)], \
+            [hole(left + 0.8, top, right - 0.8, one, tight), hole(left, two, right, foot, tight)]
+    if char == "%":
+        part, thin, slash = w * 0.41, min(stem * 0.62, w * 0.135), min(stem * 0.72, w * 0.155)
+        rim = part * 0.47
+        return [ring(0, 0, part, 47, rim), ring(w - part, 53, w, 100, rim),
+                [(w * 0.81 - slash, 0, 0), (w * 0.81, 0, 0), (w * 0.19 + slash, 100, 0),
+                 (w * 0.19, 100, 0)]], \
+            [hole(x + thin, y + thin, x + part - thin, y + 47 - thin, max(0.8, rim - thin))
+             for x, y in ((0, 0), (w - part, 53))]
+    six = ([[(0, 0, wide), (w, 0, wide), (w, 28, 0), (right, 28, 0), (right, top, tight),
+             (left, top, tight), (left, 62, 0), (0, 62, 0)],
+            [(0, 39, wide * 0.6), (w, 39, wide), (w, 100, wide), (0, 100, wide)]],
+           [hole(left, 39 + bar, right, foot, tight)])
+    return six if char == "6" else tuple(
+        [[(w - x, 100 - y, r) for x, y, r in part] for part in side] for side in six)
 
 
 def gt_text(text):
@@ -124957,12 +125042,15 @@ def gt_glyph_width(char, brush, squeeze=1.0):
     found = GT_LETTERS.get(char)
     if not found:
         return None
-    return max(brush * 1.6, found[0] * squeeze + (brush - 17) * 0.55) if found[0] else brush * 1.04
+    least = (gt_stem(brush, squeeze) if char in GT_FIGURES else brush) * 1.6
+    return max(least, found[0] * squeeze + (brush - 17) * 0.55) if found[0] else brush * 1.04
 
 
-def gt_glyph(char, brush, squeeze=1.0):
-    """(width, outlines) of a letter in hundredths of its height."""
-    key = char, brush, squeeze = char, round(brush, 1), round(squeeze, 3)
+def gt_glyph(char, brush, squeeze=1.0, thick=None):
+    """(width, outlines) of a letter in hundredths of its height; `thick`: how thick its
+    strokes are, if not as the brush."""
+    brush, squeeze, thick = round(brush, 1), round(squeeze, 3), round(thick or brush, 1)
+    key = char, brush, squeeze, thick
     held = _GT_GLYPHS.get(key)
     if held is not None:
         return held
@@ -124973,9 +125061,12 @@ def gt_glyph(char, brush, squeeze=1.0):
         shapes = [[(x * squeeze, y) for x, y in GT_MARKS[char][1]]]
     elif char == GT_SMALL_C:
         shapes = [[(x * 0.74, 26 + y * 0.74) for x, y in pts]
-                  for pts in gt_glyph("C", brush * 1.22, squeeze)[1]]
+                  for pts in gt_glyph("C", brush * 1.22, squeeze, thick * 1.22)[1]]
+    elif char in GT_FIGURES:
+        shapes = [gt_arcs(corners, True)
+                  for side in gt_figure(char, wide, gt_stem(brush, squeeze)) for corners in side]
     else:
-        half, across = brush / 2.0, GT_LETTERS[char][0]
+        half, across = thick / 2.0, GT_LETTERS[char][0]
         scale = wide / across if across else 1.0
         marks = {"L": half, "R": wide - half, "W": wide, "C": wide / 2.0, "T": half,
                  "B": 100 - half, "M": 50.0}
@@ -124988,14 +125079,15 @@ def gt_glyph(char, brush, squeeze=1.0):
     return wide, shapes
 
 
-def gt_letter_rows(char, size, brush, squeeze, phase):
+def gt_letter_rows(char, size, brush, squeeze, phase, thick=None):
     """A letter's covered pixels at `size` pixels high (to a quarter), `phase` quarters of a
     pixel in."""
     size, brush, squeeze = max(1, round(size * 4)) / 4.0, round(brush, 1), round(squeeze, 3)
-    key = char, size, brush, squeeze, phase
+    thick = round(thick or brush, 1)
+    key = char, size, brush, squeeze, phase, thick
     held = _GT_ROWS.get(key)
     if held is None:
-        found = gt_glyph(char, brush, squeeze)
+        found = gt_glyph(char, brush, squeeze, thick)
         if not found:
             return None
         unit = size / 100.0
@@ -125702,13 +125794,14 @@ class GtPaint(ScoutPaint):
         at, unit, top = x, size / 100.0, int(round(y))
         if top > self.y1 or top + size * 1.2 < self.y0:
             return
-        flat = tone if isinstance(tone, tuple) else None
-        for char in gt_text(text):
+        flat, text = tone if isinstance(tone, tuple) else None, gt_text(text)
+        thick = gt_stem(brush, squeeze) if set(text) & set(GT_FIGURES) else brush
+        for char in text:
             if char == " ":
                 at += (GT_SPACE * squeeze + track * 0.4) * unit
                 continue
             whole = int(math.floor(at))
-            held = gt_letter_rows(char, size, brush, squeeze, int((at - whole) * 4))
+            held = gt_letter_rows(char, size, brush, squeeze, int((at - whole) * 4), thick)
             if not held:
                 continue
             for row, spans in held[1].items():
