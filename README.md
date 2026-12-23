@@ -289,7 +289,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.49.0
+sportst --version               # sportst 8.49.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -342,7 +342,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.49.0
+py sportst --version            # sportst 8.49.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -357,7 +357,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.48.0 to 8.49.0)
+### Upgrading from an earlier version (for example 8.49.0 to 8.49.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -381,10 +381,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.49.0
+sportst --version               # sportst 8.49.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.49.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.49.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -2351,7 +2351,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The Race styles** share one set of facts too: RcF1 and RcNascar work a weekend out as it stands at any lap (the order, the gaps, who led, the stops, the laps that made it), so the replay is the same page made again a lap on. A page (RcPage, listed in RC_PAGES) draws its shapes into two or three pictures side by side under the text; the replay moves the cars alone, as small pictures over them. RACE_SHAPES has the tracks' outlines.
 - **The racing Schedule styles** share theirs as well: a season is worked out once (sked_f1_season, sked_nascar_season: a SkedSeason, every race with its track, day, state and winner) and the picked race again when an answer comes in (sked_f1_race, sked_nascar_race). A style is one class (WallPage, TourPage, ProgramPage; AroundPage is the second page) that puts words and pictures on a grid of cells; SkedPaint draws the pictures in bands off the main thread, at z -2 so that logos and photos lie over them, and lay_page shows each band's words only with its own picture. A new track is an outline in RACE_SHAPES; without one its sign is its three letters.
 - **The racing Results styles** share one set of facts: F1RaceFacts and NascarRaceFacts turn each sport's sources into the same cars, laps, stops, moments and awards, so a style is written once for both. A style is a page (ResultPage, listed in RACE_PAGES): its text goes on a canvas in cells and its shapes into parts that RacePaint draws off the main thread, one picture a part under the text. TAB_STYLES lists the styles for Y and for Settings.
-- **Golf's and tennis's styles** (Y) share GtFacts, which works out from the lists' own answers what there is to say (who leads and by how much, each golfer's holes against the field, a player's road through a draw, everybody's season) and keeps each part until an answer behind it changes. A page is one function a style and tab, marked with @gt_page: it takes a GtPage, writes words into its cells and lays shapes under them (GtArt), which GtPaint, ScoutPaint with more brushes, draws in bands off the main thread. Painted and pencil letters are strokes (GT_LETTERS), the courses the maps of the course pop-up. A page says what can be picked where (page.pick, page.picks), and the keys, the clicks and the wheel go by that. App.draw_gt puts one on the screen, or gives way to the lists.
+- **Golf's and tennis's styles** (Y) share GtFacts, which works out from the lists' own answers what there is to say (who leads and by how much, each golfer's holes against the field, a player's road through a draw, everybody's season) and keeps each part until an answer behind it changes. A page is one function a style and tab, marked with @gt_page: it takes a GtPage, writes words into its cells and lays shapes under them (GtArt), which GtPaint, ScoutPaint with more brushes, draws in bands off the main thread. Painted and pencil letters are strokes (GT_LETTERS), painted numbers outlines that keep their holes in the narrowest line (gt_figure), the courses the maps of the course pop-up. A page says what can be picked where (page.pick, page.picks), and the keys, the clicks and the wheel go by that. App.draw_gt puts one on the screen, or gives way to the lists.
 - **The Rafters** (Favorites) turns every favorite into one kind of record, whatever its sport: raf_team, raf_driver, raf_racer, raf_player and raf_nation each read the answers the other tabs ask for too, so a new league of teams needs nothing here but its name in the order a season is counted in (RAF_ENDS, RAF_BEGINS) and its rounds' names in RAF_ROUNDS. raf_wall lays your teams out and raf_choose the teams to add (raf_teams and its like make its pages), on golf's and tennis's GtPage and painter. RafHeld keeps the records from one frame to the next, each until an answer behind it changes; an answer that cannot be read costs its team its numbers, not the page.
 - **The Control Room** (Settings) has every row of SETTING_GROUPS on its desk. A new setting is its row there, with `say`, the sentence on the prompter, and its key in RM_PANELS and on that panel of RmDesk (until then it comes after the rest, under MORE SETTINGS); a tab's new style is a name on its row of RM_SWITCHER. rm_idle() says where a setting does nothing, from the tables the rest of the app goes by. RmFacts reads how everything stands, RmDesk lays the desk out, RmWall and RmScene the two monitors, RmSide the prompter and the rack, all painted off the main thread as the pages above are. RM_SHOT_BUNDLE holds the small pictures of sportst's own pages, a set a sport.
 - **Olympic sports** are generated from OLYMPIC_GAMES: each sport of each Games becomes a LEAGUES entry like owg2026.hockey-m, so a new Games is one entry there. ESPN tournaments carry their ESPN path; the rest are read from Wikipedia by title ("Luge at the 2030 Winter Olympics"), with WIKI_SPORT_PAGES for sports that share a page.
