@@ -33,7 +33,7 @@ If your shell says `command not found`, `~/.local/bin` is not on your `PATH` yet
 
 The repository ships with no one's settings and no favorite teams. Yours go in `~/.config/sportst/config.json` (or `$XDG_CONFIG_HOME/sportst/`), created the first time you change something:
 
-- **In the app.** `0` opens the Favorites tab: star your teams (`L` switches league). `O` opens Settings: each group (General, Display ...) opens a card with every option, its default and what it does, saved the moment you change it.
+- **In the app.** `0` opens the Favorites tab: star your teams (`L` switches league). `O` opens Settings: every option on one screen, with what it does and, in a terminal that shows pictures, how it looks before you change it, saved the moment you do.
 - **From a template.** `sportst --write-config` writes a config file with every setting at its default, ready to edit.
 - **For one run.** `sportst -L nhl` opens a league; `sportst --config path/to/other.json` uses another config file.
 
@@ -135,6 +135,10 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The Premier League's Plays tab: a match's last events over its momentum minute by minute, the xG race shot by shot and each starter's average position on the ball, the teams' shapes on the pitch](screenshots/premier-league-plays.png) | ![NASCAR's car pop-up: the picked driver's car, the champion's No. 5 Chevrolet, in the photo from his Wikipedia article as large as the screen allows, who he is over it, his season under it, and the photo's file on Wikimedia Commons](screenshots/nascar-car.png) | ![A team's page in Focus, view 4 of 5: the team's leaders on cards with their photos and their numbers in light bulbs, the stat sheet, and the team's own numbers with their rank in the league](screenshots/team-page-focus.png) |
 
+| Settings: the Control Room | The Control Room: a colour scheme | The Control Room: the CRT's phosphor |
+| --- | --- | --- |
+| ![The Settings tab as a control room, the NFL: two monitors with the Scouting tab as it is and as the next press makes it, a prompter that says what the setting does, a lamp for each source, and under them the desk with every setting as a lit button, switch, knob or fader](screenshots/settings-control-room.png) | ![The Control Room in the NHL with the colour scheme picked: the rail and a game on the monitors in the scheme that is on and in the next one](screenshots/settings-colour-scheme.png) | ![The Control Room in F1 with the CRT's phosphor picked: the Race tab on the monitors in its own colours as it is and in green as the next press makes it, and what does nothing in racing gone dark on the desk](screenshots/settings-crt-phosphor.png) |
+
 ## Contents
 
 1. [What it does](#1-what-it-does)
@@ -175,7 +179,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs) in three styles to pick from (Y: Victory Lane, Trackside with every car on the track and the race to play back, or The Lap Chart), the season's calendar in three (Y: The Neon Wall, The World Tour or The Race Program), every race's results in three (Y: Photo Finish, The Big Board or The Pylon), both championships with the points still to race for, the circuit or track of the weekend and who has won there (a circuit's or track's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Golf and tennis come in three styles to pick from (Y): The Contenders, The Old Club and The Grounds. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
 - **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, the Clubhouse's own colours, four retro broadcast colour schemes or twenty-nine team themes in a team's own colours (the Phoenix Suns' with a sunset gradient), meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
-- **Settings** change every option while the app runs and show how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
+- **Settings** in one place: the Control Room, a desk with every option on it, changed while the app runs, under two monitors that show what you have and what the next press gives you, and a lamp for how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
 
 ## 2. Install
 
@@ -268,7 +272,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.44.1
+sportst --version               # sportst 8.45.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -321,7 +325,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.44.1
+py sportst --version            # sportst 8.45.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -336,7 +340,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.44.0 to 8.44.1)
+### Upgrading from an earlier version (for example 8.44.1 to 8.45.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -360,10 +364,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.44.1
+sportst --version               # sportst 8.45.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.44.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.45.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -774,7 +778,26 @@ The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a wi
 
 ### Settings (O, the last tab)
 
-On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). Enter, space or a second click opens a title's card.
+**The Control Room.** Every setting is a control on one desk, the same desk in every league: a button for each choice, a switch with a lamp along its top, a knob in a ring of lamps for a number, a fader from 0 to 10 for each CRT effect. A control stands lit as it is set, wears a white lamp while it is not as it came, and goes dark where it does nothing in the league on screen (the style of the Race tab outside racing, say; the row over the desk counts them). Over the desk two monitors show the picked control: ON THE AIR as it is now, PREVIEW as the next press makes it, so that you see a change before you make it. They show small pictures of sportst's own pages in the league's sport: a tab in its two styles, the rail and a game in two colour schemes, the same text with less and more of a CRT effect. Beside them the prompter says what the setting does, how it came and the keys for it, and the rack has a lamp for each of sportst's sources: bright, it answered this run; red, its last request failed; unlit, this league does not use it.
+
+| On the desk | What it has |
+| --- | --- |
+| THE PICTURE | the layout, the rail's leagues, the colour scheme and the background, logos, meters, real pictures, court lines, the terminal's font and its size, team colours |
+| THE SIGNAL | the ESPN host asked first, how often sportst asks and how long it waits, headlines, the extra stat services, which college football games |
+| THE SWITCHER | the style of the Game Center, of a team's page and of every tab that has more than one |
+| ON THE AIR | Around the Leagues, how your teams' cards turn, the live wire, score alerts with their bell and banner, the mouse |
+| THE TAPE MACHINE | what plays clips and highlights |
+| THE BETTING DESK | whose lines, how readily sportst bets, what it reads, the edges it takes and the ones it warns of |
+| UPSET WATCH | the alerts, their bell and colour, and what counts as a favourite |
+| THE TUBE | CRT mode, its phosphor, and a fader for every effect: gold ones work in any colour terminal, blue ones where pictures show |
+| THE MASTER | the league sportst starts in, and what used to be under Actions: save now, reload config.json, ask every source again, empty the cache, forget the kept lines, reset |
+| the rack | About sportst: THIS MACHINE (its System card), THE SOURCES, PROBLEMS, EVERY KEY, COMMAND LINE and CREDITS |
+
+A change is used at once and saved as you go. `/` finds a control by its name, by one of its choices or by what it does, so any setting this README names by its place (Settings → Display → Pictures) is `/` and a word of it away. Long lists (the colour schemes, the fonts, the sportsbooks), the box to type a number and the long texts open over the desk. The striped buttons cannot be taken back - emptying the cache, forgetting the lines, resetting - and ask you to type yes.
+
+The room needs a terminal that shows pictures (section 14) and a window of about 173x43. Anywhere else the tab is a list of titles, each opening a card:
+
+**The titles and cards.** On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). Enter, space or a second click opens a title's card.
 
 A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail leagues (the rail's League list: the leagues in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), League bands on Today (the faint bands behind the Overview's Today list), the Colour scheme (enter lists them all under their headings, and the app behind the list shows each one as you move to it), Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
@@ -1267,7 +1290,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo (or your own photo of it, below) and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo, its track and the track's map (large in its own pop-up), a golf course drawn from its map in its own pop-up, golf's and tennis's styles whole (below), and **Kim's** original 8-bit portrait;
-- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the Plays styles' fields, lights and notebook, the Stats styles' skylines, cards and meters with their logos and photos, the Race styles' posters, tracks, cars and charts, the racing Schedule styles' neon signs, maps and posters, the racing Results styles' letters, bulbs, lamps, flaps, cars and charts, golf's and tennis's styles (the courses, courts, boards, cards and lockers with the players' photos in them), the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the Plays styles' fields, lights and notebook, the Stats styles' skylines, cards and meters with their logos and photos, the Race styles' posters, tracks, cars and charts, the racing Schedule styles' neon signs, maps and posters, the racing Results styles' letters, bulbs, lamps, flaps, cars and charts, golf's and tennis's styles (the courses, courts, boards, cards and lockers with the players' photos in them), the Control Room's desk and monitors on the Settings tab, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
@@ -1280,7 +1303,7 @@ Everything else stays text and works the same, and a pop-up hides the pictures u
 - Every other terminal gets text art, and so do Kitty, Ghostty and WezTerm inside tmux or screen, which do not pass the questions on.
 - Windows gives a program no way to ask, so there pictures need Settings → Display → Pictures → real images, or `SPORTST_PICTURES=images` (section 17), which sportst's own window sets.
 
-The System card (Settings → About sportst) says what it found, in its Pictures row ("real images (kitty answered)") and its Drawing row. `"pictures"` is `auto` (ask the terminal; the default), `images` (send pictures anyway, for another terminal that shows Kitty-protocol images) or `text`. Switching to text art takes the pictures off at once; switching them on takes effect at the next start.
+The System card (Settings → About sportst) says what it found, in its Pictures row ("real images (kitty answered)") and its Drawing row. `"pictures"` is `auto` (ask the terminal; the default), `images` (send pictures anyway, for another terminal that shows Kitty-protocol images) or `text`. Switching to text art takes the pictures off at once, and switching back brings them back; where sportst started without them, they come at the next start.
 
 ### Meters
 
@@ -1381,7 +1404,7 @@ The typewriter, trails, flash and glow leave alone what moves on its own (a scor
 
 #### The CRT effects card (Settings → Display → CRT effects)
 
-Every effect but the phosphor has a level from 0 to 10: 5 is the standard, 0 turns it off and 10 makes it twice as strong. The card lists every effect with its level as a meter and, at the top, the CRT effect switch, the phosphor, a bitmap-style font and its size, and the meters' look. Every change shows at once and is saved as you go, and the line under the list says what the picked level comes to (how long the power-on takes, how soon a border burns in). A click on a meter sets that level. The glass's levels can be set in any terminal and apply wherever there is glass. R on the CRT effects row, or Actions → "Reset settings to defaults", puts every effect back to the standard. Its keys are in section 16.
+Every effect but the phosphor has a level from 0 to 10: 5 is the standard, 0 turns it off and 10 makes it twice as strong. The card lists every effect with its level as a meter and, at the top, the CRT effect switch, the phosphor, a bitmap-style font and its size, and the meters' look. Every change shows at once and is saved as you go, and the line under the list says what the picked level comes to (how long the power-on takes, how soon a border burns in). A click on a meter sets that level. The glass's levels can be set in any terminal and apply wherever there is glass. R on the CRT effects row, or Actions → "Reset settings to defaults", puts every effect back to the standard. In the Control Room each effect is a fader on the desk as well. Its keys are in section 16.
 
 #### A bitmap-style font and its size
 
@@ -1456,7 +1479,7 @@ Changes are saved to `~/.config/sportst/config.json` at once, and your teams app
 
 ## 16. Keys
 
-Every key, grouped by where it works; ? shows the same list in the app. A key shown as a capital works in either case (U or u, R or r, Z or z, Q or q ...), so Caps Lock does no harm. The keys shown as small letters, `c g h j k l n o s`, keep their case because their capital is another key: C, G, H, J, K, L, N, O and S each do something of their own. In a Settings card R puts a setting back to its default; everywhere else it refreshes.
+Every key, grouped by where it works; ? shows the same list in the app. A key shown as a capital works in either case (U or u, R or r, Z or z, Q or q ...), so Caps Lock does no harm. The keys shown as small letters, `c g h j k l n o s`, keep their case because their capital is another key: C, G, H, J, K, L, N, O and S each do something of their own. In the Control Room and in a Settings card R puts a setting back to its default; everywhere else it refreshes.
 
 ### Moving around
 
@@ -1833,6 +1856,21 @@ On F1's and NASCAR's Results in one of its styles (section 6):
 
 ### Settings tab
 
+In the Control Room:
+
+| Key | Does |
+| --- | --- |
+| `j` `k`, ↓ ↑ | the next / previous control (`g` `G`, Home End: the first / last) |
+| `J` `K`, PgDn PgUp | the next / previous panel |
+| `h` `l`, ← → | turn it: the previous / next choice, a step down / up |
+| enter, space | take what PREVIEW has; list the choices of a display (Colours, Logo art, Meters, Font, Lines from ...), type a dial's number, put a fader to 0 and back, open a part of the rack; a button on THE MASTER: do it |
+| `R` | as it came (capital R only) |
+| `/`, `n` `N` | find a control / the next, previous one found; esc ends it |
+| `T` | see the picked CRT effect now; on CRT mode, the tube switching on |
+| `c` | the CRT effects card |
+
+In the titles and cards:
+
 | Key | Does |
 | --- | --- |
 | `j` `k` | pick a title: a group of settings or a part of About sportst |
@@ -1887,9 +1925,9 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 | Action | Does |
 | --- | --- |
-| click | a screen, league or game on the rail or the strip: open it; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; a player on the Tale of the Tape: his card in the Boxscore; a team, a number or a card on the Stats styles: pick it; M roster on a team's page: open the roster, and a player in it: his card; a soccer club's overview beside the table: its page; a session, a driver or a lap on a Race style, a race, a season or a series on a racing Schedule style, a race's tile or a driver on a racing Results style: go to it, pick that driver; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or the calendar: close it |
-| click again, double-click | open what is picked, as enter would |
-| wheel | move through the list, or scroll the pane under the pointer; turn the Tale of the Tape's two pages; on a racing Schedule style, the next race; on a racing Results style, the next driver, or over the season's tiles the next race; on a Race style, the next driver, or over Trackside's tape the next lap; the next number, card or team on the Stats styles |
+| click | a screen, league or game on the rail or the strip: open it; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; a player on the Tale of the Tape: his card in the Boxscore; a team, a number or a card on the Stats styles: pick it; M roster on a team's page: open the roster, and a player in it: his card; a soccer club's overview beside the table: its page; a button, an arrow or a fader in the Control Room: put it on PREVIEW; a session, a driver or a lap on a Race style, a race, a season or a series on a racing Schedule style, a race's tile or a driver on a racing Results style: go to it, pick that driver; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or the calendar: close it |
+| click again, double-click | open what is picked, as enter would; in the Control Room, take what PREVIEW has |
+| wheel | move through the list, or scroll the pane under the pointer; turn the Tale of the Tape's two pages; on a racing Schedule style, the next race; on a racing Results style, the next driver, or over the season's tiles the next race; on a Race style, the next driver, or over Trackside's tape the next lap; the next number, card or team on the Stats styles; the next control in the Control Room, or over the dial or fader you clicked, its value |
 | shift-drag | select text while the mouse is on |
 
 ### Everything else
@@ -1907,7 +1945,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 
 ## 17. Config
 
-`sportst --write-config` writes `~/.config/sportst/config.json` with every key at its default. Almost everything can be changed on the Settings tab (O) instead, which saves the file for you; a group's card shows each setting's config name. A config file only needs the keys you want to change; any key it does not have uses the default.
+`sportst --write-config` writes `~/.config/sportst/config.json` with every key at its default. Almost everything can be changed on the Settings tab (O) instead, which saves the file for you; `I` in the Control Room, and a group's card, show each setting's config name. A config file only needs the keys you want to change; any key it does not have uses the default.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -2092,7 +2130,7 @@ An `-E` name or a `--games` year that is not on file stops with a list of the on
 
 ### Which source is failing?
 
-The Settings tab's Data sources card lists every source with this run's requests to it (how many worked and failed, the last error and when), and Recent problems has the failures on a card of their own. If one ESPN host is blocked on your network, switch Settings → General → ESPN host tried first.
+In the Control Room a red lamp on the rack is a source whose last request failed. The Settings tab's Data sources card (THE SOURCES there) lists every source with this run's requests to it (how many worked and failed, the last error and when), and Recent problems has the failures on a card of their own. If one ESPN host is blocked on your network, switch Settings → General → ESPN host tried first.
 
 ## 20. Where the data comes from
 
@@ -2175,6 +2213,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The racing Schedule styles** share theirs as well: a season is worked out once (sked_f1_season, sked_nascar_season: a SkedSeason, every race with its track, day, state and winner) and the picked race again when an answer comes in (sked_f1_race, sked_nascar_race). A style is one class (WallPage, TourPage, ProgramPage; AroundPage is the second page) that puts words and pictures on a grid of cells; SkedPaint draws the pictures in bands off the main thread, at z -2 so that logos and photos lie over them, and lay_page shows each band's words only with its own picture. A new track is an outline in RACE_SHAPES; without one its sign is its three letters.
 - **The racing Results styles** share one set of facts: F1RaceFacts and NascarRaceFacts turn each sport's sources into the same cars, laps, stops, moments and awards, so a style is written once for both. A style is a page (ResultPage, listed in RACE_PAGES): its text goes on a canvas in cells and its shapes into parts that RacePaint draws off the main thread, one picture a part under the text. TAB_STYLES lists the styles for Y and for Settings.
 - **Golf's and tennis's styles** (Y) share GtFacts, which works out from the lists' own answers what there is to say (who leads and by how much, each golfer's holes against the field, a player's road through a draw, everybody's season) and keeps each part until an answer behind it changes. A page is one function a style and tab, marked with @gt_page: it takes a GtPage, writes words into its cells and lays shapes under them (GtArt), which GtPaint, ScoutPaint with more brushes, draws in bands off the main thread. Painted and pencil letters are strokes (GT_LETTERS), the courses the maps of the course pop-up. A page says what can be picked where (page.pick, page.picks), and the keys, the clicks and the wheel go by that. App.draw_gt puts one on the screen, or gives way to the lists.
+- **The Control Room** (Settings) has every row of SETTING_GROUPS on its desk. A new setting is its row there, with `say`, the sentence on the prompter, and its key in RM_PANELS and on that panel of RmDesk (until then it comes after the rest, under MORE SETTINGS); a tab's new style is a name on its row of RM_SWITCHER. rm_idle() says where a setting does nothing, from the tables the rest of the app goes by. RmFacts reads how everything stands, RmDesk lays the desk out, RmWall and RmScene the two monitors, RmSide the prompter and the rack, all painted off the main thread as the pages above are. RM_SHOT_BUNDLE holds the small pictures of sportst's own pages, a set a sport.
 - **Olympic sports** are generated from OLYMPIC_GAMES: each sport of each Games becomes a LEAGUES entry like owg2026.hockey-m, so a new Games is one entry there. ESPN tournaments carry their ESPN path; the rest are read from Wikipedia by title ("Luge at the 2030 Winter Olympics"), with WIKI_SPORT_PAGES for sports that share a page.
 
 ## 23. License, credits and disclaimers
@@ -2207,7 +2246,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The license covers sportst's own code and text. It does not cover the data, logos, clips or pages sportst shows, which belong to the people who publish them, nor three of the things from others that come inside it: the photos of the Game Center's footballs, the golf courses' maps and the race tracks' outlines (below).
+The license covers sportst's own code and text. It does not cover the data, logos, clips or pages sportst shows, which belong to the people who publish them, nor four of the things from others that come inside it: the photos of the Game Center's footballs, the golf courses' maps, the race tracks' outlines, and the logos and photos on the Control Room's small pictures (below).
 
 ### Credits
 
@@ -2252,6 +2291,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 - **The footballs:** the Game Center's 12 photos of Wilson footballs: the NFL's, the NCAA's, and the SEC's, the Big Ten's, the Big 12's, the ACC's, the Pac-12's, the American's, Conference USA's, the MAC's, the Mountain West's and the Sun Belt's. The photos belong to their photographers, and Wilson's and the leagues' and conferences' names and marks are their trademarks; they are shown only to say which ball is in play.
 - **The golf courses:** the 2026 and 2027 PGA Tour seasons' course maps, with their names, places, pars and yards from ESPN and Wikipedia. Map data © OpenStreetMap contributors, packed under the [Open Database Licence 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 - **The race tracks:** the outlines of F1's circuits and NASCAR's tracks, as they were in December 2026. F1's are after MultiViewer's; NASCAR's are © OpenStreetMap contributors, packed under the Open Database Licence 1.0; San Diego's is after a [map](https://commons.wikimedia.org/wiki/File:Coronado_Street_Course_2026.png) by WL2392, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and St. Petersburg's after [one](https://commons.wikimedia.org/wiki/File:St._Petersburg_street_%26_airport_racing_circuit.svg) by Will Pittenger, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), and these two outlines are under the same licences.
+- **The Control Room's pictures:** the small pictures of sportst's own pages on the Settings tab's monitors, as they were in December 2026. The logos on them are their teams', leagues' and races' trademarks; the players' photos are © ESPN and The Premier League, the F1 drivers' and cars' © Formula One World Championship Limited, the numbers off the NASCAR cars © NASCAR, and the golf course's map © OpenStreetMap contributors, under the Open Database Licence 1.0. They are shown only to say what a setting looks like.
 - **The maps in lamps:** the world, Europe and the United States on racing's Schedule, made with [Natural Earth](https://www.naturalearthdata.com) and the US Census Bureau's state boundaries, both in the public domain.
 
 **In the screenshots.** The pictures in `screenshots/` that are someone else's:
@@ -2288,7 +2328,7 @@ sportst is an independent hobby project, made for fun and given away free. It is
 
 ### The data is theirs
 
-sportst does not host or resell anyone's data. It ships with no scores, stats, odds or clips: each copy asks the public sources itself, from your own computer, as you use it, and keeps only a small cache on that computer (section 2). Four things come inside it. The Game Center's footballs are photos of real Wilson balls bearing the NFL's, the NCAA's and the conferences' marks; the balls, the photos and the marks belong to their owners, none of whom is connected with sportst, and they are there only to show which ball is in play. The PGA Tour's courses, their maps from OpenStreetMap and their facts (names, places, pars and yards), come inside it so that a course's pop-up opens without a wait. The maps are © OpenStreetMap contributors and stay under the Open Database Licence (opendatacommons.org/licenses/odbl/1-0/), which lets anyone use them as long as they credit OpenStreetMap and keep any database made from them under the same licence. The race tracks' outlines come inside it too, so that a track is there at once: whose they are is under Credits, above. So do the maps of the world and the United States on racing's Schedule, which are in the public domain. Each source's own terms of use apply to that use; please respect them, and do not use sportst to republish their data or for anything commercial. Clips play or open from their own sites (ESPN, MLB, the NHL, YouTube) exactly as they are published there; sportst never downloads or redistributes them.
+sportst does not host or resell anyone's data. It ships with no scores, stats, odds or clips: each copy asks the public sources itself, from your own computer, as you use it, and keeps only a small cache on that computer (section 2). Five things come inside it. The Game Center's footballs are photos of real Wilson balls bearing the NFL's, the NCAA's and the conferences' marks; the balls, the photos and the marks belong to their owners, none of whom is connected with sportst, and they are there only to show which ball is in play. The PGA Tour's courses, their maps from OpenStreetMap and their facts (names, places, pars and yards), come inside it so that a course's pop-up opens without a wait. The maps are © OpenStreetMap contributors and stay under the Open Database Licence (opendatacommons.org/licenses/odbl/1-0/), which lets anyone use them as long as they credit OpenStreetMap and keep any database made from them under the same licence. The race tracks' outlines come inside it too, so that a track is there at once: whose they are is under Credits, above. So do the maps of the world and the United States on racing's Schedule, which are in the public domain, and the Control Room's small pictures of sportst's own pages, with the logos and photos that were on them that day (Credits, above). Each source's own terms of use apply to that use; please respect them, and do not use sportst to republish their data or for anything commercial. Clips play or open from their own sites (ESPN, MLB, the NHL, YouTube) exactly as they are published there; sportst never downloads or redistributes them.
 
 ### No guarantees
 
