@@ -171078,6 +171078,17 @@ def rk_with_late(games, *late):
     return sorted(out, key=lambda game: str(game["date"]))
 
 
+def rk_caught_up(games, today):
+    """A team's games with those of `today` (raf_on_board) that are over on the scoreboard, and
+    not yet in its schedule, which is read every ten minutes."""
+    over = {game["id"]: game for game in today if game["state"] == "post" and game["result"]}
+    for game in games:
+        if game.get("result"):
+            over.pop(game["id"], None)
+    return sorted([game for game in games if game["id"] not in over] + list(over.values()),
+                  key=lambda game: str(game["date"])) if over else games
+
+
 def rk_plain(league, data, teams):
     """ESPN's answer as the lists have it in college hockey, baseball and softball: its poll by
     the name the page has for it, the week with its day ('Final · Jun 9' where ESPN counts from
@@ -177520,6 +177531,8 @@ class App:
             if late and games is not None:
                 games = self.rk_made("late", (late, games), lambda late, games: rk_with_late(
                     games, *(late.get(ident) or [] for ident in both)))
+        if games is not None:
+            games = rk_caught_up(games, self.rk_today(both))
         about = {"games": None if coming else games or [], "live": self.rk_live(both),
                  "coming": None, "ranks": self.rk_places(facts, pick, ask),
                  "best": self.rk_people(pick, year, ask), "faces": {},
@@ -177535,11 +177548,23 @@ class App:
                 about["faces"][person["id"]] = face
         return about
 
-    def rk_live(self, both):
-        """The picked team's game under way off the scoreboard or today's slate, or None.
+    def rk_board(self):
+        """The games on the scoreboard and on today's slate."""
+        return [*self.standings_games()[0], *(self._slate.get(self.league) or (None, ()))[1]]
+
+    def rk_today(self, both):
+        """The picked team's games there that began within a day, as its schedule has them.
         `both`: its numbers."""
-        today = self._slate.get(self.league) or (None, ())
-        for event in [*self.standings_games()[0], *today[1]]:
+        since, board = datetime.now().astimezone() - timedelta(days=1), self.rk_board()
+        try:
+            rows = [game for ident in both for game in raf_on_board(board, self.league, ident)]
+        except Exception:  # noqa: BLE001 - an odd answer: the schedule has them soon enough
+            return []
+        return [game for game in rows if (rk_when(game["date"]) or since) > since]
+
+    def rk_live(self, both):
+        """The picked team's game under way off the scoreboard or today's slate, or None."""
+        for event in self.rk_board():
             side = next((side for side in OTHER_SIDE
                          if str(event[side].get("id") or "") in both), None)
             if side and event.get("state") == "in":
