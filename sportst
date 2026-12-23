@@ -761,7 +761,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.46.1"
+VERSION = "8.47.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2933,8 +2933,10 @@ TABLE_LEAGUES = {"epl"}
 TITLE_RACE_TABS = [("Title Race" if tab == "Playoffs" else tab) for tab in BASE_TABS]
 # 8.11.0: college football and basketball have a Rankings screen of their own
 # (every poll, out of the Playoffs tab, which keeps only the bracket), after
-# Betting so every other screen keeps its number; # opens it
-RANKINGS_LEAGUES = ("cfb", "cbb", "wcbb")
+# Betting so every other screen keeps its number; # opens it. 8.47.0: college
+# hockey, baseball and softball too, with the one poll each has
+ONE_POLL_LEAGUES = ("chky", "cbase", "csoft")
+RANKINGS_LEAGUES = ("cfb", "cbb", "wcbb") + ONE_POLL_LEAGUES
 RANKINGS_TABS = BASE_TABS[:BASE_TABS.index("Betting") + 1] + ["Rankings"] + \
     BASE_TABS[BASE_TABS.index("Betting") + 1:]
 RANKINGS_KEY = "#"
@@ -3667,7 +3669,8 @@ ERROR_TTL = 120
 RETRY_STATUS = (502, 503, 504)
 # the requests whose failure puts nothing on the bottom line: something else
 # stands in for them (no line posted, ESPN's own schedule, a YouTube search)
-QUIET_KEYS = ("odds", "mlbsched", "mlbpbp", "golfwiki", "golfmap", "pred", "ytfeed")
+QUIET_KEYS = ("odds", "mlbsched", "mlbpbp", "golfwiki", "golfmap", "pred", "ytfeed",
+              "rkfpi", "rkbpi", "rkbest", "rkncaa")
 
 
 class Loader:
@@ -6801,9 +6804,10 @@ def chky_standings(timeout=15):
 
 def chky_npi(timeout=15):
     """The NPI, College Hockey News's copy of the ranking the NCAA picks and
-    seeds its tournament by: [{"rank", "id" (ESPN's), "npi", "record"}]."""
+    seeds its tournament by: [{"rank", "id" (ESPN's), "npi", "record",
+    "season" (ESPN's number of it, 0 where the page does not say)}]."""
     page = http_text(f"https://{CHN_HOST}/ratings/npi", timeout)
-    out = []
+    out, season = [], re.search(r"\brankings for (20\d\d)-\d\d\b", page)
     table = re.search(r'<table class="data">(.*?)</table>', page, re.S)
     for row in re.findall(r"<tr[^>]*>\s*(<td.*?)</tr>", table.group(1) if table else "", re.S):
         link = re.search(r"tid=(\d+)", row)
@@ -6812,7 +6816,8 @@ def chky_npi(timeout=15):
         if not ident or len(cells) < 4:
             continue
         out.append({"rank": _int(cells[0], len(out) + 1), "id": ident, "npi": _num(cells[2]),
-                    "record": re.sub(r"\s*\(.*\)$", "", cells[3]).strip()})
+                    "record": re.sub(r"\s*\(.*\)$", "", cells[3]).strip(),
+                    "season": int(season.group(1)) + 1 if season else 0})
     if not out:
         raise ValueError("College Hockey News sent no NPI")
     return out
@@ -10317,6 +10322,13 @@ class SheetMaker:
         """Whether `key` is done with (made, or found not to make)."""
         with self.lock:
             return key in self.made
+
+    def put(self, key, png):
+        """A picture made elsewhere, as if get() had been asked for it (8.47.0)."""
+        with self.lock:
+            self.made[key] = png
+            while len(self.made) > self.keep:
+                self.made.pop(next(iter(self.made)))
 
     def forget(self, test):
         """Drop the makers still waiting whose key passes `test` (8.12.0: an
@@ -30652,12 +30664,16 @@ CFP_POLL_ORDER = ("ap", "usa", "cfp")   # the AP Top 25, the AFCA coaches', the 
 TITLE_ODDS_POPUP = ("cfb", "cbb", "wcbb")   # their title odds: a pop-up on Betting (o)
 
 
+POLL_ALONE = ("USCHOMENSPOLL", "D1BaseballPoll", "SoftballPoll")     # 8.47.0: a sport's only one
+
+
 def rankings_polls(data):
     """The top division's polls in ESPN's rankings, the AP Top 25 first, then
     the coaches' and (college football's) the Playoff committee's; any other
-    top-division poll after them."""
+    top-division poll after them; college hockey's, baseball's and softball's
+    one (8.47.0)."""
     polls = [p for p in dig(data, "rankings", default=[]) or []
-             if isinstance(p, dict) and p.get("ranks") and p.get("type") in POLL_TOP]
+             if isinstance(p, dict) and p.get("ranks") and p.get("type") in POLL_TOP + POLL_ALONE]
     polls.sort(key=lambda p: CFP_POLL_ORDER.index(p.get("type"))
                if p.get("type") in CFP_POLL_ORDER else 9)
     return polls
@@ -30675,21 +30691,30 @@ def standings_poll(data, league):
     return dict(data, rankings=polls)
 
 
-def rankings_lines(league, data, width, favorites, extra=None, loading=False, error=None):
+def rankings_lines(league, data, width, favorites, extra=None, loading=False, error=None,
+                   beside=()):
     """The Rankings tab of college football and basketball (8.11.0): every
     poll of the top division, the AP Top 25 first, each its top 25 in a
     column, as many across as fit (college football's AFCA coaches' and the
     Playoff committee's beside the AP's, college basketball's coaches'),
     then `extra` - college football's field by seed, the men's top six seed
-    lines and ranked teams by conference."""
+    lines and ranked teams by conference. 8.47.0: the one poll of college
+    hockey, baseball and softball with `beside` (rk_beside) in the columns
+    next to it; the tab's second page, behind Five by Five."""
     polls = rankings_polls(data) if data else []
     lines = []
     if polls:
         count = max(1, min(len(polls), (width + 4) // 35))
         name_w = clamp((width + 4) // count - 4 - 13, 12, 22)
-        blocks = [poll_block(poll, league, favorites, 0, name_w) for poll in polls]
-        lines += [heading("The polls"), blank()] + flow_columns([b for b in blocks if b],
-                                                                width)
+        # 8.47.0: everybody a poll ranks, also where two share the last place
+        blocks = [poll_block(poll, league, favorites, 0, name_w, max(25, sum(
+            isinstance(row.get("current"), int) and row["current"] <= 25
+            for row in poll["ranks"]))) for poll in polls]
+        if league in ONE_POLL_LEAGUES:
+            lines += flow_columns([b for b in blocks if b] + list(beside), width, balance=True)
+        else:
+            lines += [heading("The polls"), blank()] + flow_columns([b for b in blocks if b],
+                                                                    width)
     elif loading:
         lines.append(Line().add("Loading the polls…", "dim"))
     elif error:
@@ -32344,6 +32369,20 @@ def groups_by_school(data, league):
             if key:
                 out.setdefault(norm_name(key), group_names(path, league))
     return out
+
+
+def lend_groups(out, hoops, catalog, league):
+    """Basketball's conferences (`hoops`, its standings) for the teams of a sport's
+    list (`catalog`) that `out` ({team id: names}) has none for."""
+    schools = groups_by_school(hoops, league)
+    for node in dig(catalog, "sports", 0, "leagues", 0, "teams", default=[]) or []:
+        team = team_record(node.get("team") or {})
+        if out.get(team["id"]):
+            continue
+        for key in (team.get("location"), team.get("short")):
+            if key and norm_name(key) in schools:
+                out[team["id"]] = schools[norm_name(key)]
+                break
 
 
 def standings_rows(data):
@@ -47023,7 +47062,16 @@ def screen_info_sections(app):
             return info_playoffs(league)            # 8.11.0: the odds on Betting (o)
         return info_playoffs(league) + [info_championship(league)]
     if tab == "Rankings" and league in RANKINGS_LEAGUES:
-        return info_rankings(league)
+        page = getattr(app, "rankings_team", None)          # 8.47.0
+        if page and page[0] == league:
+            drawn, back = getattr(app, "_team_drawn", None), "esc goes back to the rankings"
+            return info_team_page(league, drawn, back) if drawn else info_schedule(league, back)
+        if getattr(app, "_rk_drawn", None):
+            return info_rk(league)
+        lists = info_rankings(league)
+        if getattr(app, "_rk_ready", False):
+            lists[0][1].append(("PgUp", "back to Five by Five"))
+        return lists
     if tab == "Betting":
         if league in TITLE_ODDS_POPUP:
             # 8.10.0: the title odds are a pop-up here (o); 8.11.0: college
@@ -48506,9 +48554,9 @@ HELP_TEXT = [
     ("Tabs", ""),
     ("H", "Overview, where sportst opens: your teams' results and next games"),
     ("1 … 9", "the tabs after Overview, in tab-bar order (1 Scoreboard … 9 Betting)"),
-    ("#", "college football and basketball: Rankings, every poll (the AP Top 25 first; "
-          "football's coaches' and Playoff committee's and its field by seed; the men's "
-          "top six seed lines) - their Playoffs tab is the bracket alone (8.11.0)"),
+    ("#", "college sports: Rankings, every poll (hockey's, baseball's and softball's too "
+          "since 8.47.0) - football's and basketball's Playoffs tab is the bracket alone "
+          "(8.11.0)"),
     ("0", "Favorites, in every league"),
     ("O", "Settings: every option, about sportst, its data sources"),
     ("tab / shift-tab", "next / previous tab, from any tab; on a screen of two panes "
@@ -48709,6 +48757,17 @@ HELP_TEXT = [
     ("College hockey", "the tables: the conferences two to a row, a long name shortened "
                        "(U., St.) where a column needs it: every team on one screen at 174 "
                        "columns (8.7.0)"),
+    ("", ""),
+    ("Rankings tab (college)", ""),
+    ("Five by Five", "the ranked teams as cards, five to a row, beside a poster of the picked "
+                     "one (8.47.0): its place in every ranking and in every week's poll, its "
+                     "games and its best players"),
+    ("j / k, arrows", "pick a team, in the order they are ranked · by where the cards are"),
+    ("h / l", "another poll (football's and basketball's)"),
+    ("enter", "the picked team's page (a second click on its card too)"),
+    ("PgDn, PgUp", "on to the lists (every poll, football's playoff field by seed, basketball's "
+                   "seed lines, the ranked teams by conference) · back (esc too). A small window "
+                   "and a terminal without pictures show the lists"),
     ("", ""),
     ("A team's page", ""),
     ("Y", "Standings: the Media guide (the page enter opens) / Focus, in every league"),
@@ -50768,7 +50827,16 @@ def info_cfp_bracket():
 
 
 def info_rankings(league):
-    """College football's and basketball's Rankings tab (8.11.0)."""
+    """The Rankings tab's lists: college football's and basketball's (8.11.0),
+    college hockey's, baseball's and softball's (8.47.0)."""
+    if league in ONE_POLL_LEAGUES:
+        return [("This screen", [
+            _p(f"The {RK_POLLS[league][0][1]} beside the {RK_NCAA[league][0] or 'NPI'}, the "
+               "NCAA's own ranking that its tournament is picked by; then the ranked teams by "
+               "conference, who else got votes and who dropped out."),
+            ("1 ▲2", "the rank and its move since the last poll (▼ down; new: unranked "
+                     "last time)"),
+            ("★", "one of your teams")])]
     polls = ("the AP Top 25, the AFCA coaches' poll and, from November, the Playoff "
              "committee's rankings" if league == "cfb" else
              "the AP Top 25 and the coaches' poll")
@@ -54293,7 +54361,8 @@ def tp_breadcrumb(tp, cv, width):
     """The page's top line: where it is (a click on 'The standings' goes
     back), and at the right the other style (Y) and the roster (M)."""
     ink, app = tp.ink, tp.app
-    back = "Your favorites" if raf_opened(app) else "The standings"
+    back = "The rankings" if getattr(app, "tab_name", "") == "Rankings" else \
+        "Your favorites" if raf_opened(app) else "The standings"
     x = cv.spans(0, 0, [(" ‹ esc ", bst(ink["muted"])), (back, bst(ink["dim"]))])
     tp.hots.append((0, 0, x, app.close_team_page, None))
     x = cv.put(x, 0, "  /  ", bst(ink["rule"]))
@@ -126167,9 +126236,10 @@ def gt_png(width, height, rgba, keep=False):
 class GtArt:
     """The shapes of a page's picture, in cells and their fractions. A radius or a
     thickness is in pixels of an 11 x 22 cell. `mark` ends the shapes that stay
-    as they are while the pick moves."""
+    as they are while the pick moves. `cuts`: the rows to cut its bands at, where
+    the page has a say in it (8.47.0)."""
 
-    band = GtBand
+    band, cuts = GtBand, None
 
     def __init__(self, cols, rows, ground=GT_DARK):
         self.cols, self.rows, self.ground = cols, rows, ground
@@ -126185,7 +126255,7 @@ class GtArt:
     def bands(self, phosphor=None, count=GT_BANDS):
         """The picture in bands of rows (GtBand), each with the shapes it needs."""
         count = max(1, min(count, self.rows // 3))
-        edges, out = [self.rows * n // count for n in range(count + 1)], []
+        edges, out = self.cuts or [self.rows * n // count for n in range(count + 1)], []
         for first, after in zip(edges, edges[1:]):
             held = ([], [])
             for index, (top, foot, box, shape) in enumerate(self.shapes):
@@ -138332,7 +138402,8 @@ DATA_SOURCES = [
      "draws, calendar and rankings (8.3.0); soccer's season leaders, for the race "
      "for the Golden Boot (8.4.0); each league's injury report, for the Betting "
      "tab's news check (8.18.0); for golf's and tennis's styles (8.44.0) everybody's "
-     "holes in a golf tournament and how each tennis tournament of the season ended",
+     "holes in a golf tournament and how each tennis tournament of the season ended; a "
+     "college team's games of the season just over, for Rankings (8.47.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "chky", "mls", "nwsl", "epl", "f1", "pga", "tennis"}),
     ("site.web.api.espn.com", "ESPN web API",
@@ -138350,7 +138421,7 @@ DATA_SOURCES = [
      "PLAYERS view in Focus (8.24.0); who a college baseball or softball player is, for "
      "the Boxscore (8.28.0); football's, basketball's and MLB's season leaders, for the "
      "Stats tab (8.42.0); how each golf tournament of the season ended, for golf's "
-     "styles (8.44.0)",
+     "styles (8.44.0); college football's Football Power Index, for Rankings (8.47.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "owg", "osg", "wnba", "wcbb",
       "csoft", "chky", "mls", "nwsl", "epl", "nascar", "pga", "tennis"}),
     ("sports.core.api.espn.com", "ESPN core API",
@@ -138365,9 +138436,11 @@ DATA_SOURCES = [
      "total for a game still to start, for the Betting tab's read (8.16.0: the NFL, "
      "college football, the NBA, the WNBA and college basketball); a college baseball or "
      "softball player's season, for the Boxscore (8.28.0); soccer's season leaders, the "
-     "league's and each club's, for the Stats tab (8.42.0)",
+     "league's and each club's, for the Stats tab (8.42.0); the college polls of every week "
+     "of the season, a basketball team's place in ESPN's BPI and a college team's best "
+     "players, for Rankings (8.47.0)",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
-      "mls", "nwsl", "epl"}),
+      "chky", "mls", "nwsl", "epl"}),
     ("cdn.espn.com", "ESPN CDN", "standings fallback",
      {"nfl", "cfb", "nba", "cbb", "nhl", "mlb", "cbase", "wnba", "wcbb", "csoft",
       "chky", "mls", "nwsl", "epl"}),
@@ -138443,8 +138516,9 @@ DATA_SOURCES = [
      "college team stats (baseball's, softball's and men's hockey's), the college "
      "baseball top 25, and college hockey's box scores, play by play and day's games "
      "(NCAA.com's, where ESPN's are thin); the season's leaders in all three, for the "
-     "Stats tab (8.42.0)",
-     {"cfb", "cbb", "cbase", "csoft", "chky"}),
+     "Stats tab (8.42.0); for Rankings (8.47.0) basketball's NET, baseball's and softball's "
+     "RPI, and the points of hockey's and softball's polls",
+     {"cfb", "cbb", "wcbb", "cbase", "csoft", "chky"}),
     (CHN_HOST, "College Hockey News",
      "college hockey's conference standings (with the 3-2-1-0 points ESPN leaves out) "
      "and the NPI, the ranking the NCAA tournament field is picked by; a finished "
@@ -138452,7 +138526,8 @@ DATA_SOURCES = [
      "goals and each skater's time on ice - and the teams' rosters and players' "
      "career pages for the Boxscore's cards; the rosters' photos of the players "
      "(8.2.0) for the cards, the three stars, the goal cards and the Game Center; the "
-     "teams' stats pages (8.27.0) for the players on the Scouting tab",
+     "teams' stats pages (8.27.0) for the players on the Scouting tab and (8.47.0) in "
+     "Rankings",
      {"chky"}),
     ("dapi.mlssoccer.com", "MLS content API",
      "MLS's own list of each club's players (8.2.0), the one its site shows, for "
@@ -138628,7 +138703,8 @@ CREDITS = (
                   "LeagueStat",
        "© American Hockey League", ("lscluster.hockeytech.com", "assets.leaguestat.com")),
       ("NCAA.com", "college baseball's, softball's and hockey's team numbers, "
-                   "D1Baseball.com's top 25 and college hockey's box scores, through "
+                   "D1Baseball.com's top 25, basketball's NET, baseball's and "
+                   "softball's RPI and college hockey's box scores, through "
                    "ncaa-api",
        "© NCAA; ncaa-api is open source (MIT License, © 2024 henrygd; "
        "github.com/henrygd/ncaa-api)", ("ncaa-api.henrygd.me",)),
@@ -169301,6 +169377,1827 @@ kLn2h0=e*iT>k)*Dg6dWaIW*61prhB|Je
 """
 
 
+# --------------------------------------------------------------------------
+# 8.47.0: Rankings as Five by Five: the ranked teams as square cards in their
+# order, five to a row, beside a poster of the picked one, in every college
+# sport with a poll
+# --------------------------------------------------------------------------
+#
+# The owner's ask of 2026-12-23 (4:12 AM Central): the Rankings screens of all
+# college sports designed anew; of six designs Five by Five was picked (6:37 AM).
+# The lists of today are its second page. Everything named rk_, Rk and RK_ is the
+# screen's: where its numbers come from, its facts, its brushes, its two pages (the
+# wall of cards and the poster, each laid on its own) and, in the App, its keys.
+
+RK_HOST = "sports.core.api.espn.com"
+RK_POLLS = {            # ESPN's number of a poll, its name, its name on a tab, its places
+    "cfb": (("1", "AP Top 25", "AP", 25), ("2", "AFCA Coaches Poll", "COACHES", 25),
+            ("21", "Playoff Committee", "PLAYOFF", 25)),
+    "cbb": (("1", "AP Top 25", "AP", 25), ("2", "Coaches Poll", "COACHES", 25)),
+    "wcbb": (("1", "AP Top 25", "AP", 25), ("2", "Coaches Poll", "COACHES", 25)),
+    "chky": (("10624", "USCHO Top 20", "USCHO", 20),),
+    "cbase": (("10543", "D1Baseball Top 25", "D1BASEBALL", 25),),
+    "csoft": (("87", "USA Softball Top 25", "USA SOFTBALL", 25),),
+}
+RK_COMMITTEE = "21"         # its first ranking is out in the tenth week, not before the season
+RK_QUIET = {"chky": 35}     # days after its last poll a season is over (hockey has no final one)
+RK_NCAA = {                 # NCAA.com's lists: the computers' ranking, and a poll with its points
+    "cbb": ("NET", "basketball-men/d1/ncaa-mens-basketball-net-rankings", ""),
+    "wcbb": ("NET", "basketball-women/d1/ncaa-womens-basketball-net-rankings", ""),
+    "chky": ("", "", "icehockey-men/d1/uschocom"),
+    "cbase": ("RPI", "baseball/d1/rpi", ""),
+    "csoft": ("RPI", "softball/d1/ncaa-womens-softball-rpi", "softball/d1"),
+}
+RK_LATE = {"cbase": ((5, 26), (6, 30)), "csoft": ((5, 10), (6, 12))}   # the NCAA tournament's days
+RK_FPI = ("https://site.web.api.espn.com/apis/fitt/v3/sports/football/college-football/"
+          "powerindex?limit=200")
+# a school's words as NCAA.com shortens them, each with a full stop, and as ESPN has them
+RK_SPELLED = {
+    "ala": "alabama", "alas": "alaska", "ariz": "arizona", "ark": "arkansas", "caro": "carolina",
+    "col": "college", "colo": "colorado", "conn": "connecticut", "fla": "florida", "ga": "georgia",
+    "ill": "illinois", "ind": "indiana", "ky": "kentucky", "la": "louisiana", "mich": "michigan",
+    "minn": "minnesota", "mo": "missouri", "nc": "north carolina", "tenn": "tennessee",
+    "u": "university", "univ": "university", "val": "valley", "wash": "washington"}
+RK_SCHOOLS = {              # and the schools that the two of them call something else
+    "a and m corpus christi": "texas a and m corpus christi", "alaska fairbanks": "alaska",
+    "alcorn": "alcorn state", "army west point": "army", "brigham young": "byu",
+    "central connecticut state": "central connecticut", "college of charleston": "charleston",
+    "connecticut": "uconn", "csu bakersfield": "cal state bakersfield",
+    "csun": "cal state northridge", "dbu": "dallas baptist", "lamar university": "lamar",
+    "liu": "long island university", "lmu loyola marymount": "loyola marymount",
+    "lmu": "loyola marymount", "louisiana state": "lsu", "miami": "miami oh",
+    "miami fl": "miami", "mississippi": "ole miss",
+    "mississippi valley": "mississippi valley state", "new orleans": "lsu new orleans",
+    "niu": "northern illinois", "north carolina state": "nc state",
+    "queens": "queens university", "sfa": "stephen f austin",
+    "southeastern louisiana": "se louisiana", "southern california": "usc",
+    "southern university": "southern", "uiw": "incarnate word", "ulm": "ul monroe",
+    "umes": "maryland eastern shore", "uncw": "unc wilmington", "uni": "northern iowa",
+    "usc upstate": "south carolina upstate", "utrgv": "ut rio grande valley"}
+
+
+def rk_json(urls, timeout=15, lanes=6):
+    """{address: its answer, or the error that came in its place}, a few at a time, each
+    asked for once more where the server or the line gave out."""
+    urls, out = list(dict.fromkeys(urls)), {}
+
+    def work(chunk):
+        for url in chunk:
+            for more in (True, False):
+                try:
+                    out[url] = http_json(url, timeout)
+                except Exception as exc:  # noqa: BLE001 - whoever asked decides what it means
+                    out[url] = exc
+                    if more and (not isinstance(exc, urllib.error.HTTPError) or exc.code >= 500):
+                        time.sleep(0.5)
+                        continue
+                break
+    threads = [threading.Thread(target=work, args=(urls[n::lanes],), daemon=True)
+               for n in range(1, min(lanes, len(urls)))]
+    for thread in threads:
+        thread.start()
+    work(urls[::lanes])
+    for thread in threads:
+        thread.join(timeout * 8)
+    return {url: out.get(url, TimeoutError("no answer")) for url in urls}
+
+
+def rk_gone(answer):
+    """Whether an answer of rk_json says that there is no such page."""
+    return isinstance(answer, urllib.error.HTTPError) and answer.code in (400, 404)
+
+
+def rk_team_id(row):
+    found = re.search(r"/teams/(\d+)", str(dig(row, "team", "$ref", default="") or ""))
+    return found.group(1) if found else ""
+
+
+def rk_week(data):
+    """A week of a poll in ESPN's core API: ((the season, its part, the week), what the page
+    keeps of it), or (None, None)."""
+    at = re.search(r"/seasons/(\d+)/types/(\d+)/weeks/(\d+)/rankings/",
+                   str(dig(data, "$ref", default="") or ""))
+    if not at:
+        return None, None
+    week = {"label": clean(str(dig(data, "occurrence", "displayValue", default="") or "")),
+            "date": str(data.get("date") or ""), "ranks": {}, "record": {}, "points": {},
+            "first": {}, "others": []}
+    for row in data.get("ranks") or []:
+        ident, place = rk_team_id(row), _int(dig(row, "current", default=0))
+        if not ident or place < 1:              # ESPN leaves a team out here and there
+            continue
+        week["ranks"][ident] = place
+        record = clean(str(dig(row, "record", "summary", default="") or ""))
+        for part, value in (("record", record), ("points", _int(row.get("points"))),
+                            ("first", _int(row.get("firstPlaceVotes")))):
+            if value:
+                week[part][ident] = value
+    week["others"] = [[rk_team_id(row), _int(row.get("points"))]
+                      for row in data.get("others") or []
+                      if rk_team_id(row)]
+    return tuple(int(part) for part in at.groups()), week
+
+
+def rk_sound(week):
+    """Whether a week off the disk is as rk_week makes them."""
+    def plain(rows, kind):
+        return isinstance(rows, dict) and all(isinstance(value, kind) for value in rows.values())
+    return isinstance(week, dict) and isinstance(week.get("label"), str) and \
+        isinstance(week.get("date"), str) and plain(week.get("record"), str) and \
+        all(plain(week.get(part), int) for part in ("ranks", "points", "first")) and \
+        isinstance(week.get("others"), list) and \
+        all(isinstance(one, list) and len(one) == 2 and isinstance(one[0], str) and
+            isinstance(one[1], int) for one in week["others"])
+
+
+def rk_kept(path):
+    """What a file of the cache holds, a dict; {} where there is none that can be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        held = None
+    return held if isinstance(held, dict) else {}
+
+
+def rk_keep(path, held):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        mine = f"{path}.{threading.get_ident()}.tmp"
+        with open(mine, "w", encoding="utf-8") as handle:
+            json.dump(held, handle)
+        os.replace(mine, path)
+    except OSError:
+        pass
+
+
+def rk_weeks(base, number, spot, timeout=15):
+    """The weeks of a season there are of a poll, [(the part of the season, the week)].
+    ESPN's list has them one by one in football and basketball; in the other sports only a
+    week 0 for each part of the season, whose answer is the newest there: that one and
+    all before it are asked for."""
+    year, part, last = spot
+    data = http_json(f"{base}/seasons/{year}/rankings/{number}", timeout)
+    out = {(part, last)}
+    for one in data.get("rankings") or []:
+        ref = str(dig(one, "$ref", default="") or "")
+        at = re.search(r"/types/(\d+)/weeks/(\d+)/", ref)
+        if not at:
+            continue
+        kind, week = int(at.group(1)), int(at.group(2))
+        if not week:
+            week = last
+            if kind != part:
+                newest = rk_week(http_json(ref.replace("http://", "https://"), timeout))[0]
+                if not newest:
+                    continue
+                week = newest[2]
+            out.update((kind, n) for n in range(1, week))
+        out.add((kind, week))
+    return sorted(out)
+
+
+def rk_polls(league, timeout=15, directory=None):
+    """The polls of a college sport, every week of them: {'year', 'polls': [{'key', 'name',
+    'short', 'size', 'weeks': [rk_week's, and 'part' and 'week']}]}. Each time the newest
+    week alone is asked for; a poll of another week than the last time, and the weeks before
+    it that are not on disk yet, come after it. Only those of the newest season: in August
+    the coaches' poll is out before the AP's."""
+    meta = LEAGUES[league]
+    base = f"https://{RK_HOST}/v2/sports/{meta['sport']}/leagues/{meta['path']}"
+    path = os.path.join(directory or CACHE_DIR, f"rankings-{league}.json")
+    held, books, error = rk_kept(path), {}, None
+    newest = rk_json([f"{base}/rankings/{poll[0]}" for poll in RK_POLLS[league]], timeout)
+    for number, *_ in RK_POLLS[league]:
+        answer, book = newest[f"{base}/rankings/{number}"], held.get(number)
+        book = book if isinstance(book, dict) else {}
+        weeks = book.get("weeks") if isinstance(book.get("weeks"), dict) else {}
+        lists = [book.get(name) if isinstance(book.get(name), list) else []
+                 for name in ("listed", "none")]
+        book = {"year": _int(book.get("year")), "listed": lists[0], "none": lists[1],
+                "weeks": {name: week for name, week in weeks.items()
+                          if re.fullmatch(r"\d+\.\d+", name) and rk_sound(week)}}
+        spot, week = (None, None) if isinstance(answer, Exception) else rk_week(answer)
+        if isinstance(answer, Exception) and not rk_gone(answer):
+            error = answer
+        if spot and week["ranks"]:
+            if book["year"] != spot[0]:                         # another season
+                book = {"year": spot[0], "listed": [], "none": [], "weeks": {}}
+            name = f"{spot[1]}.{spot[2]}"
+            if name not in book["listed"]:
+                try:
+                    book["listed"] = [f"{part}.{n}" for part, n in
+                                      rk_weeks(base, number, spot, timeout)]
+                except Exception as exc:  # noqa: BLE001 - the newest week shows without them
+                    error = exc
+            book["weeks"][name] = week
+        if book["weeks"]:
+            books[number] = book
+    if not books and error is not None:
+        raise error
+    wanted = {}
+    for number, book in books.items():
+        for name in book["listed"]:
+            if name not in book["weeks"] and name not in book["none"]:
+                part, _, n = str(name).partition(".")
+                wanted[f"{base}/seasons/{book['year']}/types/{part}/weeks/{n}/rankings/"
+                       f"{number}"] = number, name
+    for url, answer in rk_json(wanted, timeout).items():
+        number, name = wanted[url]
+        week = None if isinstance(answer, Exception) else rk_week(answer)[1]
+        if week and week["ranks"]:
+            books[number]["weeks"][name] = week
+        elif week or rk_gone(answer):
+            books[number]["none"].append(name)
+    if books and books != held:
+        rk_keep(path, books)
+    year = max((book["year"] for book in books.values()), default=0)
+    polls = []
+    for number, name, short, size in RK_POLLS[league]:
+        book = books.get(number)
+        if not book or book["year"] != year:
+            continue
+        weeks = [dict(week, part=int(at.partition(".")[0]), week=int(at.partition(".")[2]))
+                 for at, week in book["weeks"].items()]
+        weeks.sort(key=lambda one: (one["part"], one["week"]))
+        for n, week in enumerate(weeks):
+            week["label"] = "Final" if week["part"] == 3 else "Preseason" \
+                if not n and number != RK_COMMITTEE else week["label"] or f"Week {week['week']}"
+        polls.append({"key": number, "name": name, "short": short, "size": size, "weeks": weeks})
+    return {"year": year, "polls": polls}
+
+
+def rk_school(text):
+    """A school's name for matching NCAA.com's lists with ESPN's: 'Fla. Atlantic' as 'florida
+    atlantic', 'Mississippi St.' as 'mississippi state', 'St. John's (NY)' as 'saint johns'."""
+    text = "".join(char for char in unicodedata.normalize("NFKD", str(text or ""))
+                   if not unicodedata.combining(char)).lower()
+    text = re.sub(r"['’ʻ`]", "", text).replace("n.c.", "nc.").replace("&", " and ")
+    text = re.sub(r"\((?!oh|fl|pa|ny|md)[a-z]+\.?\)|\((?:ny|pa|md)\)", " ", text)
+    text = re.sub(r"^\s*st\.?\s+", "saint ", text)
+    text = re.sub(r"\bst\.(?=\W|$)", "state", text)
+    text = re.sub(r"\b([a-z]+)\.", lambda one: RK_SPELLED.get(one.group(1), one.group(1)) + " ",
+                  text)
+    text = " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+    return text
+
+
+def rk_schools(teams):
+    """{rk_school's name: ESPN's number} of a sport's teams."""
+    out = {}
+    for part in ("location", "short", "name"):
+        for team in teams:
+            if team.get(part):
+                out.setdefault(rk_school(team[part]), team["id"])
+    return out
+
+
+def rk_find(schools, text):
+    """A school of NCAA.com's among ESPN's (rk_schools): its number, or ''."""
+    name = rk_school(text)
+    return schools.get(name) or schools.get(RK_SCHOOLS.get(name, ""), "")
+
+
+RK_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def rk_updated(text):
+    """The day out of NCAA.com's 'Through Games DEC. 13, 2026', or None."""
+    at = re.search(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b", str(text or "").lower())
+    try:
+        return Date(int(at.group(3)), RK_MONTHS.index(at.group(1)) + 1, int(at.group(2)))
+    except (AttributeError, ValueError):
+        return None
+
+
+def rk_ncaa(league, timeout=15):
+    """NCAA.com's lists for a sport: 'computer', the ranking the NCAA works out (its NET, its
+    RPI) as {'key', 'day', 'rows': [(place, school)]}, and 'votes', the poll with the points
+    that ESPN leaves out: [(place, school, points, first-place votes)]."""
+    key, ranking, poll = RK_NCAA[league]
+    pages = [page for page in (ranking, poll) if page]
+    answers = rk_json([f"{NCAA_API}/rankings/{page}" for page in pages], timeout)
+    out, error = {"computer": None, "votes": []}, None
+    for page in pages:
+        answer = answers[f"{NCAA_API}/rankings/{page}"]
+        if isinstance(answer, Exception):
+            error = answer
+            continue
+        for row in dig(answer, "data", default=[]) or []:
+            row = {str(name).strip().upper(): str(value or "").strip()
+                   for name, value in row.items()} if isinstance(row, dict) else {}
+            place = _int(row.get("RANK", "").lstrip("Tt"))
+            school = next((row[name] for name in ("SCHOOL", "TEAM (1ST VOTES)", "COLLEGE", "TEAM")
+                           if row.get(name)), "")
+            if place < 1 or not school:
+                continue
+            if page == ranking:
+                out["computer"] = out["computer"] or {
+                    "key": key, "day": rk_updated(answer.get("updated")), "rows": []}
+                out["computer"]["rows"].append((place, school))
+            else:
+                first = re.search(r"\s*\((\d+)\)$", school)
+                out["votes"].append((place, school[:first.start()] if first else school,
+                                     _int(row.get("POINTS")), int(first.group(1)) if first else 0))
+    if error is not None and not out["computer"] and not out["votes"]:
+        raise error
+    return out
+
+
+def rk_fpi(timeout=15):
+    """ESPN's Football Power Index: {'year', 'ranks': {team: its place}}. (Team by team, as
+    basketball's is, it is not to be had.)"""
+    data = http_json_big(RK_FPI, timeout)
+    names = next((one.get("names") for one in dig(data, "categories", default=[]) or []
+                  if one.get("name") == "fpi"), None) or []
+    at, ranks = names.index("fpirank"), {}
+    for row in data.get("teams") or []:
+        values = next((one.get("values") for one in row.get("categories") or []
+                       if one.get("name") == "fpi"), None) or []
+        ident, place = str(dig(row, "team", "id", default="") or ""), 0
+        if at < len(values):
+            place = _int(values[at])
+        if ident and place > 0:
+            ranks[ident] = place
+    return {"year": _int(dig(data, "requestedSeason", "year", default=0)), "ranks": ranks}
+
+
+def rk_bpi(league, ident, year, timeout=15):
+    """ESPN's Basketball Power Index's place for a team, 0 where it has none."""
+    meta = LEAGUES[league]
+    url = (f"https://{RK_HOST}/v2/sports/{meta['sport']}/leagues/{meta['path']}/seasons/{year}/"
+           f"powerindex/{urllib.parse.quote(str(ident))}")
+    answer = rk_json([url], timeout)[url]
+    if rk_gone(answer):
+        return 0
+    if isinstance(answer, Exception):
+        raise answer
+    return next((_int(row.get("value")) for row in dig(answer, "stats", default=[]) or []
+                 if row.get("name") == "bpirank"), 0)
+
+
+RK_HOOPS = (("pointsPerGame", "points a game"), ("reboundsPerGame", "rebounds a game"),
+            ("assistsPerGame", "assists a game"), ("stealsPerGame", "steals a game"),
+            ("blocksPerGame", "blocks a game"))
+RK_BEST = {                 # what a team's best players are told by, the first two of them taken
+    "cfb": (("passingYards", "passing yards"), ("rushingYards", "rushing yards"),
+            ("receivingYards", "receiving yards")),
+    "cbb": RK_HOOPS, "wcbb": RK_HOOPS}
+
+
+def rk_best(league, ident, year, timeout=15):
+    """A team's two best players by the season's leaders in ESPN's core API: [{'id', 'name',
+    'words', 'shown', 'photo'}]: in football its passer and whoever has more yards of its
+    runners and its receivers, in basketball its scorer and its best rebounder - or passer,
+    where that is the scorer too, and where one player leads in everything the next scorer.
+    (ESPN's team statistics take a college's number for a professional team's here and
+    there.)"""
+    meta = LEAGUES[league]
+    url = (f"https://{RK_HOST}/v2/sports/{meta['sport']}/leagues/{meta['path']}/seasons/{year}/"
+           f"types/2/teams/{urllib.parse.quote(str(ident))}/leaders")
+    answer = rk_json([url], timeout)[url]
+    if rk_gone(answer):                         # before the season's first game
+        return []
+    if isinstance(answer, Exception):
+        raise answer
+    tops = {one.get("name"): one.get("leaders") or []
+            for one in dig(answer, "categories", default=[]) or [] if isinstance(one, dict)}
+    wanted, kinds = [], list(RK_BEST[league])
+    if league == "cfb":                         # the yards of the two decide
+        kinds[1:] = sorted(kinds[1:], key=lambda kind: -(_num(dig(tops.get(kind[0]), 0, "value",
+                                                                  default=0)) or 0))
+    after = kinds[1:] + kinds[:1] if league == "cfb" else kinds         # no second passer
+    for place, (name, words) in [(0, kind) for kind in kinds] + [
+            (place, kind) for kind in after for place in (1, 2)]:
+        leader = dig(tops.get(name), place, default=None)
+        ref = str(dig(leader, "athlete", "$ref", default="") or "")
+        shown = clean(str(dig(leader, "displayValue", default="") or ""))
+        ref = ref.replace("http://", "https://").partition("?")[0]
+        if shown and ref.startswith(f"https://{RK_HOST}/") and \
+                all(ref != one[0] for one in wanted):
+            wanted.append((ref, words, shown))
+    wanted = wanted[:2]
+    people = rk_json([one[0] for one in wanted], timeout)
+    out = []
+    for ref, words, shown in wanted:
+        person = people[ref]
+        if isinstance(person, dict) and person.get("displayName"):
+            out.append({"id": str(person.get("id") or ""), "name": clean(person["displayName"]),
+                        "words": words, "shown": rk_thousands(shown),
+                        "photo": str(dig(person, "headshot", "href", default="") or "")})
+    return out
+
+
+def rk_thousands(shown):
+    """'3172' as '3,172'."""
+    return f"{int(shown):,}" if shown.isdigit() else shown
+
+
+def rk_skaters(lines, players):
+    """rk_best for a college hockey team, from College Hockey News: its top scorer, then its
+    top goal scorer, or its goalie where the two are one. `lines`: chn_team_stats, `players`:
+    chn_team_players."""
+    def number(row, key):
+        return _num(str(row.get(key) or "").replace("%", "")) or 0.0
+    goalies = [row for row in lines if row.get("pos") == "G" and number(row, "SV%")]
+    busy = max((number(row, "GP") for row in goalies), default=0.0)
+    out = []
+    for rows, key, words in (
+            ([row for row in lines if row.get("pos") != "G"], "Pts.", "points"),
+            ([row for row in lines if row.get("pos") != "G"], "G", "goals"),
+            ([row for row in goalies if number(row, "GP") * 3 >= busy], "SV%", "save pct.")):
+        rows = [row for row in rows if number(row, key) > 0]
+        best = max(rows, key=lambda row: (number(row, key), number(row, "G")), default=None)
+        if best and best["name"] not in [one["name"] for one in out] and len(out) < 2:
+            found = chn_find_player(players, best["name"]) or {}
+            out.append({"id": found.get("id") or norm_name(best["name"]).replace(" ", "-"),
+                        "name": best["name"], "words": words,
+                        "shown": str(best[key]), "photo": found.get("photo") or ""})
+    return out
+
+
+def rk_late(league, year, timeout=15, directory=None, today=None):
+    """The games of college baseball's and softball's NCAA tournament, which ESPN's team
+    schedules leave out after the regionals: {team: [its games, as espn_team_schedule has
+    them]}. Off the scoreboard, a day at a time; the days gone by are kept on disk."""
+    meta, today = LEAGUES[league], today or Date.today()
+    (month, first), (after, last) = RK_LATE[league]
+    day, end = Date(year, month, first), min(Date(year, after, last), today)
+    days = []
+    while day <= end:
+        days.append(day.isoformat())
+        day += timedelta(days=1)
+    path = os.path.join(directory or CACHE_DIR, f"rankings-{league}-late.json")
+    held = rk_kept(path)
+    kept = held.get("days") if held.get("year") == year else None
+    kept = {name: games for name, games in (kept if isinstance(kept, dict) else {}).items()
+            if name in days and isinstance(games, dict) and
+            all(isinstance(rows, list) for rows in games.values())}
+    base = f"https://{SITE_HOSTS[0]}/apis/site/v2/sports/{meta['sport']}/{meta['path']}/scoreboard"
+    wanted = {f"{base}?dates={name.replace('-', '')}&limit=200": name for name in days
+              if name not in kept}
+    error, games_of = None, dict(kept)
+    for url, answer in rk_json(wanted, timeout).items():
+        if isinstance(answer, Exception):
+            error = answer
+            continue
+        found = games_of[wanted[url]] = {}
+        for event in dig(answer, "events", default=[]) or []:
+            sides = dig(event, "competitions", 0, "competitors", default=[]) or []
+            for side in sides:                  # (a schedule has a list there)
+                if not isinstance(side.get("record"), list):
+                    side.pop("record", None)
+            for side in sides:
+                ident = str(dig(side, "team", "id", default="") or "")
+                game = _season_game(event, ident) if ident else None
+                if game and game["id"]:
+                    found.setdefault(ident, []).append(game)
+    if error is not None and not games_of:
+        raise error
+    done = {name: games for name, games in games_of.items()
+            if name < (today - timedelta(days=1)).isoformat()}
+    if done != kept:
+        rk_keep(path, {"year": year, "days": done})
+    out = {}
+    for name in sorted(games_of):
+        for ident, rows in games_of[name].items():
+            out.setdefault(ident, []).extend(rows)
+    return out
+
+
+def rk_past(league, ident, year, timeout=15):
+    """A team's games in a season that is over."""
+    return espn_team_schedule(league, ident, timeout, past=year)["games"]
+
+
+RK_SOFT, RK_DIM, RK_FAINT, RK_TEXT = "AEB8C2", "8791A0", "5A646F", "E8EDF2"
+RK_GOLD, RK_UP, RK_DOWN, RK_LAMP = "F2C14E", "5FD38A", "FF7A70", "FFC84A"
+RK_BACK, RK_PLAIN = "0A0D12", "3C4652"        # behind the cards; a card without team colours
+RK_GILT = ((0.0, "FFEBB0"), (0.52, "FFC84A"), (1.0, "E08A1E"))     # painted gold, down a letter
+RK_TITLES = {"cfb": "COLLEGE FOOTBALL", "cbb": "MEN'S BASKETBALL", "wcbb": "WOMEN'S BASKETBALL",
+             "chky": "COLLEGE HOCKEY", "cbase": "COLLEGE BASEBALL", "csoft": "COLLEGE SOFTBALL"}
+RK_COMPUTERS = {"cfb": ("FPI",), "cbb": ("NET", "BPI"), "wcbb": ("NET", "BPI"), "chky": ("NPI",),
+                "cbase": ("RPI",), "csoft": ("RPI",)}
+
+
+# -- words
+
+def rk_when(text):
+    """An ESPN date as a local datetime, or None."""
+    when = parse_iso(text)
+    return when.astimezone() if when else None
+
+
+def rk_day(when, week=False):
+    """'Jan 1', 'Fri Jan 1'."""
+    return strf(when, "%a %b %-d" if week else "%b %-d") if when else ""
+
+
+def rk_clock(when):
+    return strf(when, "%-I:%M %p") if when else ""
+
+
+def rk_many(n, word):
+    """'one week', 'seven weeks', '14 weeks'."""
+    words = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    return f"{words[n] if 0 <= n < len(words) else n} {word}{'' if n == 1 else 's'}"
+
+
+def rk_fits(room, *ways):
+    """The first of these ways to say a thing that fits, else the last one cut."""
+    return next((text for text in ways if len(text) <= room), ways[-1][:max(0, room)])
+
+
+RK_SHORTER = ((" (SD)", ""), (" State", " St"), ("Northern ", "N. "), ("Southern ", "S. "),
+              ("Western ", "W. "), ("Eastern ", "E. "), ("North ", "N. "), ("South ", "S. "),
+              ("Saint ", "St. "), ("Minnesota ", "Minn. "), ("Colorado College", "Colo. College"),
+              (" University", ""), ("Alaska Anchorage", "Anchorage"), ("Mississippi ", "Miss. "),
+              ("Georgia ", "Ga. "))
+
+
+def rk_name(team, room):
+    """A school's name in `room` columns: whole, shorter, or its letters."""
+    whole = name = team.get("location") or team.get("name") or team.get("abbr") or "?"
+    if len(whole) <= room:
+        return whole
+    short, letters = team.get("short") or "", team.get("abbr") or ""
+    if 3 < len(short) <= room and not short.isupper():
+        return short
+    if whole.startswith("Boston "):             # two of them, which must not turn into one
+        kind = whole.split(" ")[1]
+        return rk_fits(room, f"Boston {kind[:4]}.", f"Boston {kind[0]}.", letters or whole)
+    ways = [whole.replace(old, new) for old, new in RK_SHORTER if old in whole]
+    ways = [way for way in ways if 0 < len(way) <= room]
+    if ways:                                    # one cut that is enough, the one that leaves most
+        return max(ways, key=len)
+    for old, new in RK_SHORTER:
+        name = name.replace(old, new)
+        if len(name) <= room:
+            return name
+    return (letters or name)[:room]
+
+
+RK_BOWLS = {"Vegas": "Las Vegas", "City": "Music City", "Forces": "Armed Forces",
+            "Responder": "First Responder", "Mexico": "New Mexico", "Orleans": "New Orleans",
+            "Mayo": "Duke's Mayo", "Veterans": "Salute to Veterans", "Potato": "Idaho Potato"}
+_RK_SPONSOR = re.compile(r"^(?:Edward Jones|Dr Pepper) ")
+_RK_CONFERENCE = re.compile(
+    r"^(?:SEC|ACC|Big (?:12|Ten|East|West|South|Sky)|Sun Belt|Pac-12|American|Mountain West|"
+    r"Missouri Valley|Ohio Valley|Conference USA|MAC|WAC|Atlantic 10|Southern|Southland|Horizon|"
+    r"Ivy|Patriot|Summit)\b")
+
+
+def rk_round(note):
+    """What a game's note comes to in a word or three: 'Peach Bowl', 'CFP first round'."""
+    text = clean(note or "")
+    through = "advances to" in text             # the last game of a bracket: it names the next one
+    text = re.sub(r"\s+-\s+[^-]*\badvances to\b.*$", "", text)
+    bowl = cfp_bowl(text)
+    bowl = f"{RK_BOWLS.get(bowl, bowl)} Bowl" if bowl else ""
+    if "Playoff" in text:
+        return "CFP first round" if "First Round" in text else bowl or "CFP"
+    if "World Series" in text:
+        return "World Series" + (" semifinal" if through else " final" if "Final" in text else "")
+    if "Super Regional" in text:
+        return "Super Regional"
+    if "Regional" in text:
+        return "Regional final" if through else "Regional"
+    if bowl:
+        return bowl
+    event, _, stage = text.partition(" - ")
+    event, stage = _RK_SPONSOR.sub("", event), stage.rpartition(" - ")[2]
+    if _RK_CONFERENCE.match(event):
+        name = re.sub(r"\s*\b(?:Conference )?(?:Tournament|Championship).*$", "", event)
+        if stage == "Championship" or not stage and "Championship" in event:
+            return f"{name} title game"
+        return f"{name} semifinal" if stage.startswith("Semifinal") else \
+            f"{name} tournament" if "Tournament" in event else ""
+    if stage in ("Championship", "Championship Game"):
+        return re.sub(r"\s+(?:Championship|Tournament|Classic|Invitational)$", "",
+                      event) + " final"
+    return ""
+
+
+def rk_conference(names):
+    """A conference as a poster has room for it, off the App's team_groups ('NCAA Women's
+    Softball' is the first name there of everybody's in softball)."""
+    name = cfp_conference(next((one for one in names or () if not one.startswith("NCAA")), ""))
+    return {"Independents": "Independent", "Ind.": "Independent", "Big 10": "Big Ten"}.get(
+        name, name)
+
+
+def rk_season_of(league, when):
+    """The season, by ESPN's number, that a local day belongs to; 0 for None."""
+    if not when:
+        return 0
+    if league in ("cbase", "csoft"):
+        return when.year + (when.month > 8)
+    return when.year - (when.month < 7) if league == "cfb" else when.year + (when.month > 6)
+
+
+# -- the facts
+
+def rk_longer(*records):
+    """Of a team's records the one with more games: a poll's own is as old as the poll, the
+    standings' stops before the last of baseball's and softball's tournaments."""
+    def games(text):
+        return sum(int(part) for part in re.findall(r"\d+", text))
+    some = [re.sub(r"^(\d+-\d+)-0$", r"\1", text or "") for text in records]
+    return max(some, key=games) if any(some) else ""
+
+
+class RkFacts:
+    """What Five by Five has to say about a sport's polls: `data` as rk_polls has it, the
+    sport's `teams` (parse_teams), their conferences and records off the standings (`groups`,
+    as the App's team_groups has them; `records`: {team: '11-1'}), the `votes` that ESPN leaves
+    out (rk_ncaa) and other sports' `colours` ({school: its second one})."""
+
+    def __init__(self, league, data, teams, groups=None, records=None, votes=(), colours=None,
+                 today=None):
+        self.league, self.year = league, data["year"]
+        self.polls = [dict(poll, weeks=[dict(week, when=rk_when(week["date"]))
+                                        for week in poll["weeks"]]) for poll in data["polls"]]
+        self.groups, self.records = groups or {}, records or {}
+        self.teams, self.twins, self.kept, named = {}, {}, {}, {}
+        ranked = {ident for poll in self.polls for week in poll["weeks"]
+                  for ident in week["ranks"]}
+        for team in sorted(teams, key=lambda one: one["id"] not in ranked):
+            ident, name = team["id"], team.get("name") or ""
+            if name and named.setdefault(name, ident) != ident:
+                self.twins[ident] = named[name]     # a school ESPN has under two numbers
+            first = (team_color(league, team) or "").lstrip("#").upper() or \
+                (team.get("color") or "").upper()
+            where, other = team.get("location") or "", (team.get("alt_color") or "").upper()
+            if len(other) != 6:
+                other = ((colours or {}).get(where) or "").upper()
+            self.teams[ident] = {
+                "id": ident, "abbr": team.get("abbr") or "", "name": name,
+                "short": team.get("short") or "", "location": where or name,
+                "nick": name[len(where):].strip() if where and name.startswith(where) else "",
+                "color": first if len(first) == 6 else "7A8694",
+                "alt": other if len(other) == 6 else "", "logo": team.get("logo") or "",
+                "conf": rk_conference(self.groups.get(ident)), "own": team}
+        self.count_votes(votes)
+        newest = max((poll["weeks"][-1]["when"] for poll in self.polls
+                      if poll["weeks"][-1]["when"]), default=None)
+        quiet = ((today or Date.today()) - newest.date()).days if newest else 0
+        self.over = bool(self.polls) and (self.polls[0]["weeks"][-1]["part"] == 3 or
+                                          quiet > RK_QUIET.get(league, 75))
+
+    def count_votes(self, votes):
+        """The points and first-place votes of the newest poll where ESPN has none, off
+        NCAA.com's copy of it - as long as that is the same poll."""
+        if not votes or not self.polls or self.polls[0]["weeks"][-1]["points"]:
+            return
+        week, schools = self.polls[0]["weeks"][-1], rk_schools(
+            [team for ident, team in self.teams.items() if ident not in self.twins])
+        rows = [(rk_find(schools, school), place, points, first)
+                for place, school, points, first in votes]
+        same = sum(week["ranks"].get(ident) == place for ident, place, _, _ in rows)
+        if same * 10 >= len(week["ranks"]) * 9:
+            week["points"] = {ident: points for ident, _, points, _ in rows
+                              if points and ident in week["ranks"]}
+            week["first"] = {ident: first for ident, _, _, first in rows
+                             if first and ident in week["ranks"]}
+
+    def team(self, ident):
+        return self.teams.get(self.twins.get(ident, ident)) or self.teams.get(ident) or {
+            "id": ident, "abbr": "", "name": "", "short": "", "location": "", "nick": "",
+            "color": "7A8694", "alt": "", "conf": "", "logo": "", "own": {"id": ident}}
+
+    def poll(self, key=None):
+        return next((poll for poll in self.polls if poll["key"] == key), self.polls[0])
+
+    def rows(self, poll):
+        """The ranked teams of a poll's newest week in their order."""
+        if poll["key"] in self.kept:
+            return self.kept[poll["key"]]
+        this, before, out = poll["weeks"][-1], poll["weeks"][:-1], []
+        for ident, rank in sorted(this["ranks"].items(), key=lambda one: (
+                one[1], -this["points"].get(one[0], 0))):
+            run = [week["ranks"].get(ident) for week in before]
+            last, ever, streak = run[-1] if run else None, [place for place in run if place], 0
+            run.append(rank)
+            for place in reversed(run):
+                if place != 1:
+                    break
+                streak += 1
+            out.append({
+                "id": ident, "team": self.team(ident), "rank": rank, "last": last,
+                "record": self.record(ident, poll), "points": this["points"].get(ident, 0),
+                "first": this["first"].get(ident, 0),
+                "new": bool(before) and not ever, "back": bool(ever) and not last,
+                "move": last - rank if last else 0, "best": min(ever + [rank]),
+                "tops": run.count(1), "streak": streak, "run": run})
+        self.kept[poll["key"]] = out
+        return out
+
+    def record(self, ident, poll):
+        return rk_longer(self.records.get(ident), poll["weeks"][-1]["record"].get(ident))
+
+    def others(self, poll):
+        """[(team, points)] of those receiving votes."""
+        return [(self.team(ident), points) for ident, points in poll["weeks"][-1]["others"]
+                if self.team(ident)["name"]]
+
+    def dropped(self, poll):
+        """[(team, its place the week before)] of those that fell out."""
+        if len(poll["weeks"]) < 2:
+            return []
+        now, before = poll["weeks"][-1]["ranks"], poll["weeks"][-2]["ranks"]
+        return sorted(((self.team(ident), place) for ident, place in before.items()
+                       if ident not in now), key=lambda one: one[1])
+
+    def rank_at(self, ident, when, poll):
+        """A team's place in the last poll before a moment (the first poll's, where this one was
+        not out yet), or None."""
+        ident = self.twins.get(ident, ident)
+        for one in (poll, self.polls[0]):
+            before = [week for week in one["weeks"] if week["when"] and when and
+                      week["when"] <= when]
+            if before:
+                return before[-1]["ranks"].get(ident)
+        return None
+
+    def season(self, games):
+        """A team's games played this season, without a win that was taken back."""
+        return [game for game in games if game.get("result") and not game.get("tbd") and
+                "vacated" not in (game.get("note") or "").lower() and
+                rk_season_of(self.league, rk_when(game["date"]) or datetime.now()) == self.year]
+
+    def coming(self, games, now=None):
+        """A team's games to come; after a season those of the next one, where its schedule is
+        out (not only the few games its opponents have put up)."""
+        now = now or datetime.now().astimezone()
+        some = [game for game in games if game.get("state") == "pre" and not game.get("tbd") and
+                (rk_when(game["date"]) or now) > now - timedelta(hours=6)]
+        return some if not self.over or len(some) > 9 else []
+
+    def wins(self, games, poll):
+        """A team's wins, the best first: (the other one's place then or 99, ..., the game)."""
+        rows = [(self.rank_at(game["opp_id"], rk_when(game["date"]), poll) or 99,
+                 (game["them"] or 0) - (game["us"] or 0), n, game)
+                for n, game in enumerate(self.season(games)) if game["result"] == "W"]
+        return sorted(rows, key=lambda row: row[:3])
+
+
+# -- colours
+
+def rk_light(color):
+    """How light a colour is to the eye, 0 to 1."""
+    return _luma(hex_to_rgb("#" + color) or (0, 0, 0))
+
+
+def rk_grey(color):
+    """Whether a colour is a grey, a black or a white."""
+    rgb = hex_to_rgb("#" + color) or (0, 0, 0)
+    return max(rgb) - min(rgb) < 34
+
+
+def rk_down(color, part):
+    """A colour with `part` of black in it."""
+    return gt_mix(color, "05070A", part)
+
+
+def rk_up(color, part):
+    return gt_mix(color, "FFFFFF", part)
+
+
+def rk_alike(one, two):
+    """Whether two colours are too much alike to tell the halves of a tile apart."""
+    one, two = hex_to_rgb("#" + one), hex_to_rgb("#" + two)
+    mean = (one[0] + two[0]) / 2.0
+    red, green, blue = (a - b for a, b in zip(one, two))
+    return ((2 + mean / 256) * red * red + 4 * green * green +
+            (2 + (255 - mean) / 256) * blue * blue) < 20000
+
+
+def rk_ground(team, image=None):
+    """The colour of a team's own that its logo (`image`, decoded) stands out from best: its
+    first one, or its second where most of the logo is in the first, dark enough for white
+    words and light enough to be seen."""
+    some = [color for color in (team.get("color") or "", team.get("alt") or "")
+            if len(color) == 6 and rk_light(color) < 0.72] or ["5C6875"]
+    some, shares = (some * 2)[:2], None
+    if image:
+        data = image[2]
+        spots = [data[i:i + 3] for i in range(0, len(data) - 4, 4 * 37) if data[i + 3] > 150]
+        shares = []
+        for color in some:
+            red, green, blue = hex_to_rgb("#" + color)
+            near = sum((p[0] - red) ** 2 * 2 + (p[1] - green) ** 2 * 4 + (p[2] - blue) ** 2 * 3 <
+                       34000 for p in spots)
+            shares.append(near / float(max(1, len(spots))))
+        first, second = shares
+        if first > 0.36 and second < first - 0.18 and (not rk_grey(some[1]) or
+                                                       rk_light(some[0]) > 0.19):
+            some = [some[1], some[1]]           # yellow on yellow: on the other one, or on black
+        elif first > 0.36 and rk_light(some[0]) > 0.19:
+            some = [gt_mix(some[0], "14171B", 0.84)] * 2
+    color = some[0]
+    if rk_grey(color) and not rk_grey(some[1]) and shares and shares[1] < 0.30:
+        color = some[1]
+    for step in range(12):                      # a navy or a dark green: raised until it shows
+        found = rk_up(color, step * 0.035)
+        if rc_contrast(found, "05070A") >= 1.95:
+            break
+    return found
+
+
+# -- logos at their sizes
+
+_RK_PATCHES = {}
+RK_PATCHES_MOST = 24_000_000    # bytes of logos kept at the sizes they are shown
+
+
+def rk_runs(w, h, data):
+    """The runs of pixels that show in each row of a picture, as gt_patch keeps them."""
+    runs = []
+    for y in range(h):
+        row, spans, x = data[y * w * 4 + 3:(y + 1) * w * 4:4], [], 0
+        while x < w:
+            level, to = row[x], x + 1
+            if level:
+                whole = level == 255
+                while to < w and row[to] and (row[to] == 255) == whole:
+                    to += 1
+                spans.append((x, to, whole))
+            x = to
+        runs.append(spans)
+    return runs
+
+
+def rk_grow(image, width, height):
+    """A picture made larger with smooth edges, where gt_scale would leave steps: each new row
+    a mix of the two old ones round it, worked out sixteen bits a number and a whole row at a
+    time, then the same across."""
+    w, h, data = image
+    rows = [bytearray(data[y * w * 4:(y + 1) * w * 4]) for y in range(h)]
+    for line in rows:                           # weighed by how solid each pixel is
+        alpha = bytes(line[3::4])
+        if alpha.count(255) != w:
+            for x, level in enumerate(alpha):
+                if level != 255:
+                    for i in range(x * 4, x * 4 + 3):
+                        line[i] = line[i] * level // 255
+
+    def stretch(lines, new):
+        old, size, wide = len(lines), len(lines[0]), []
+        for line in lines:
+            lanes = bytearray(size * 2)
+            lanes[::2] = line
+            wide.append(int.from_bytes(lanes, "little"))
+        out = []
+        for at in range(new):
+            spot = clamp((at + 0.5) * old / new - 0.5, 0.0, old - 1.0)
+            first = min(old - 2, int(spot)) if old > 1 else 0
+            part = int(round((spot - first) * 256)) if old > 1 else 0
+            both = wide[first] * (256 - part) + (wide[first + 1] * part if part else 0)
+            out.append(both.to_bytes(size * 2 + 1, "little")[1:size * 2:2])
+        return out
+
+    def turn(lines, count):
+        whole = memoryview(b"".join(lines)).cast("I")
+        return [whole[k::count].tobytes() for k in range(count)]
+
+    lines = turn(stretch(turn(stretch(rows, height), w), width), height)
+    out = bytearray(b"".join(lines))
+    crisp = bytes(int(clamp((k - 128) * 1.7 + 128, 0, 255)) for k in range(256))
+    alpha = bytes(out[3::4])
+    for at, level in enumerate(alpha):          # weighed back
+        if level and level != 255:
+            i = at * 4
+            for k in range(i, i + 3):
+                out[k] = min(255, out[k] * 255 // level)
+    out[3::4] = alpha.translate(crisp)
+    return width, height, bytes(out)
+
+
+def rk_sized(name, w, h, phosphor):
+    """gt_patch for a logo, smooth where it is shown larger than it is kept."""
+    image = gt_image(name)
+    if image and w > 1 and h > 1:
+        scale = min(w / float(image[0]), h / float(image[1]))
+        if scale > 1.04:
+            wide, tall, data = rk_grow(image, max(1, int(image[0] * scale)),
+                                       max(1, int(image[1] * scale)))
+            if phosphor and CRT_PHOSPHORS.get(phosphor, ("",) * 4)[2]:
+                data = bytes(crt_rgba(data, phosphor))
+            return wide, tall, data, rk_runs(wide, tall, data)
+    return gt_patch(name, w, h, False, None, False, phosphor)
+
+
+def rk_rim(patch, ground):
+    """A logo with a thin light round it where a good part of its edge would be lost on its
+    ground; else as it is."""
+    w, h, data, runs = patch
+    solid = [data[y * w * 4 + 3:(y + 1) * w * 4:4].translate(_RK_SOLID) for y in range(h)]
+    empty, lost, edge = bytes(w), 0, 0
+    for y, row in enumerate(solid):
+        above, below = solid[y - 1] if y else empty, solid[y + 1] if y + 1 < h else empty
+        for x in range(y % 3, w, 3):            # every third pixel says enough
+            if row[x] and not (0 < x < w - 1 and row[x - 1] and row[x + 1] and above[x] and
+                               below[x]):
+                i = (y * w + x) * 4
+                edge += 1
+                lost += rc_contrast("%02X%02X%02X" % tuple(data[i:i + 3]), ground) < 2.0
+    if not edge or lost * 4 <= edge:
+        return patch
+    reach = max(2, int(round(min(w, h) / 30.0)))
+    wide, tall = w + 2 * reach, h + 2 * reach
+    light = [bytearray(wide) for _ in range(tall)]
+    across = {dy: math.sqrt(max(0.0, (reach + 0.35) ** 2 - dy * dy))
+              for dy in range(-reach, reach + 1)}
+    for y, row in enumerate(solid):
+        at = row.find(1)
+        while at >= 0:                          # each solid run, spread all round
+            to = row.find(0, at)
+            to = w if to < 0 else to
+            for dy, more in across.items():
+                line, x0, x1 = light[y + reach + dy], at + reach - more, to + reach + more
+                a, b = int(math.ceil(x0)), int(x1)
+                line[a:b] = b"\xff" * (b - a)
+                for x, level in ((a - 1, a - x0), (b, x1 - b)):
+                    if 0 <= x < wide and line[x] < level * 255:
+                        line[x] = int(level * 255)
+            at = row.find(1, to)
+    tone = bytes((236, 240, 244)) if rk_light(ground) < 0.4 else bytes((20, 24, 30))
+    out = bytearray(b"".join(tone + b"\0" for _ in range(wide)) * tall)
+    for y, line in enumerate(light):
+        out[y * wide * 4 + 3:(y + 1) * wide * 4:4] = line
+    for y, spans in enumerate(runs):
+        for a, b, whole in spans:
+            i, j = (y * w + a) * 4, ((y + reach) * wide + a + reach) * 4
+            if whole:
+                out[j:j + (b - a) * 4] = data[i:i + (b - a) * 4]
+                continue
+            for i, j in zip(range(i, i + (b - a) * 4, 4), range(j, j + (b - a) * 4, 4)):
+                level, under = data[i + 3], out[j + 3]
+                for k in range(3):
+                    out[j + k] = (data[i + k] * level + out[j + k] * (255 - level)) // 255 \
+                        if under else data[i + k]
+                out[j + 3] = max(level, under)
+    out = bytes(out)
+    return wide, tall, out, rk_runs(wide, tall, out)
+
+
+_RK_SOLID = bytes(level > 130 for level in range(256))
+
+
+def rk_patch(name, w, h, ground, phosphor):
+    """A logo at a size on a ground, with a rim where it needs one (rk_rim)."""
+    key = name, id(GT_PICTURES.get(name)), w, h, ground, phosphor
+    held = _RK_PATCHES.pop(key, None)
+    if held is None:
+        held = rk_sized(name, w, h, phosphor)
+        if not held:
+            return None
+        held = rk_rim(held, ground) if ground else held
+    _RK_PATCHES[key] = held                     # the ones shown last go last
+    weight = sum(len(one[2]) for one in _RK_PATCHES.values())
+    while weight > RK_PATCHES_MOST and len(_RK_PATCHES) > 1:
+        weight -= len(_RK_PATCHES.pop(next(iter(_RK_PATCHES)))[2])
+    return held
+
+
+# -- the brushes
+
+class RkPaint(GtPaint):
+    """GtPaint and Five by Five's brushes."""
+
+    def logo(self, x, y, w, h, name, ground, alpha):
+        wide, tall = max(2, int(round(w * self.cw))), max(2, int(round(h * self.ch)))
+        patch = rk_patch(name, wide, tall, ground, self.phosphor)
+        if patch:
+            self.lay(patch, int(round(x * self.cw + (w * self.cw - patch[0]) / 2.0)),
+                     int(round(y * self.ch + (h * self.ch - patch[1]) / 2.0)), alpha)
+
+    def fade(self, x, y, w, h, color, first, last, bend):
+        """A colour laid over what is there, from `first` to `last` of it down the box."""
+        x0, x1 = int(round(x * self.cw)), int(round((x + w) * self.cw))
+        top, foot, rgb = int(round(y * self.ch)), int(round((y + h) * self.ch)), self.rgb(color)
+        for row in range(max(top, self.y0), min(foot, self.y1)):
+            part = ((row - top + 0.5) / float(max(1, foot - top))) ** bend
+            self.span(row, x0, x1, rgb, first + (last - first) * part)
+
+    def rays(self, x, y, w, h, cx, cy, color, count, turn, alpha):
+        """Every other ray of a sunburst round cx, cy, inside a box."""
+        held = self.x0, self.y0, self.x1, self.y1
+        self.x0, self.x1 = (max(self.x0, int(round(x * self.cw))),
+                            min(self.x1, int(round((x + w) * self.cw))))
+        self.y0, self.y1 = (max(self.y0, int(round(y * self.ch))),
+                            min(self.y1, int(round((y + h) * self.ch))))
+        px, py, far, rgb = (cx * self.cw, cy * self.ch, (w * self.cw + h * self.ch) * 1.2,
+                            self.rgb(color))
+        if self.x1 > self.x0 and self.y1 > self.y0:
+            for k in range(count):
+                a, b = (math.radians(turn + 360.0 * (k + part) / count) for part in (0.0, 0.5))
+                self.fill_shape([(px, py), (px + far * math.cos(a), py + far * math.sin(a)),
+                                 (px + far * math.cos(b), py + far * math.sin(b))], rgb, alpha)
+        self.x0, self.y0, self.x1, self.y1 = held
+
+
+class RkBand(GtBand):
+    """GtBand with these brushes. Its still shapes are told apart by their md5, worked out once
+    for all the places the light can be."""
+
+    brushes, _still_key = RkPaint, None
+
+    def key(self):
+        if self._key is None:
+            import hashlib
+            if self._still_key is None:
+                black = crt_amount("blacks") if self.phosphor else 1.0
+                self._still_key = hashlib.md5(repr((
+                    self.first, self.cols, self.rows, self.back, self.phosphor, black,
+                    self.still)).encode()).hexdigest()
+            self._key = "scout", hashlib.md5((self._still_key + repr(self.moving)).encode()
+                                             ).hexdigest()
+        return self._key
+
+    def moved(self, moving):
+        """The same rows with other moving shapes: itself where they are the same."""
+        if moving == self.moving:
+            return self
+        self.key()
+        other = RkBand(self.first, self.cols, self.rows, self.back.lstrip("#"), self.phosphor,
+                       self.still, moving)
+        other._still_key = self._still_key
+        return other
+
+    def quick(self, cw, ch):
+        """Whether its still shapes are painted already, so that the rest is soon done."""
+        import hashlib
+        self.key()
+        with self.lock:
+            return (hashlib.md5(self._still_key.encode()).hexdigest(), cw, ch) in self.kept
+
+
+class RkArt(GtArt):
+    """GtArt and the shapes for them."""
+
+    band = RkBand
+
+    def logo(self, x, y, w, h, name, ground=None, alpha=1.0):
+        """A team's logo in the middle of a box; False without one."""
+        if not name or name not in GT_PICTURES or w <= 0 or h <= 0:
+            return False
+        self.add(y - 0.4, y + h + 0.4, "logo", round(x, 3), round(y, 3), round(w, 3),
+                 round(h, 3), name, ground, alpha)
+        return True
+
+    def block(self, x, y, w, h, text, top="FFFFFF", foot="B9C2CC", align=0.0):
+        """Block letters as big as w x h cells take."""
+        if scout_letters(text):
+            self.add(y - 0.2, y + h + 0.3, "block", x, y, w, h, scout_letters(text), top, foot,
+                     align)
+
+    def fade(self, x, y, w, h, color, first=0.0, last=1.0, bend=1.0):
+        self.add(y, y + h, "fade", x, y, w, h, color, first, last, bend)
+
+    def rays(self, x, y, w, h, cx, cy, color, count=20, turn=0.0, alpha=1.0):
+        self.add(y, y + h, "rays", x, y, w, h, cx, cy, color, count, turn, alpha)
+
+
+class RkLogos:
+    """The teams' logos made ready for a page, each with the colour it stands on (rk_ground):
+    worked out on a thread of its own, for reading a picture takes a while."""
+
+    def __init__(self, on_ready=None):
+        self.on_ready, self.lock, self.queue = on_ready, threading.Lock(), queue.Queue()
+        self.known, self.waiting, self.thread = {}, set(), None
+
+    def get(self, league, team, png):
+        """(the name it is held by, its ground); None until it is ready."""
+        key = league, team["id"], team["color"], team["alt"]
+        with self.lock:
+            held = self.known.get(key)
+            if held and held[0] is png:
+                return held[1:]
+            if key not in self.waiting:
+                self.waiting.add(key)
+                self.queue.put((key, team, png))
+                if not self.thread:
+                    self.thread = threading.Thread(target=self.work, name="rk-logos", daemon=True)
+                    self.thread.start()
+        return None
+
+    def work(self):
+        while True:
+            key, team, png = self.queue.get()
+            try:
+                image = gt_decode(png)
+                ground = rk_ground(team, gt_trim(image) if image else None)
+            except Exception:  # noqa: BLE001 - one that cannot be read must not end the thread
+                ground = rk_ground(team)
+            name = gt_hold(f"rk:{key[0]}:{key[1]}", png)
+            with self.lock:
+                self.known[key] = png, name, ground
+                self.waiting.discard(key)
+                done = not self.waiting
+            if self.on_ready and (done or len(self.known) % 6 == 0):
+                self.on_ready()
+
+
+# -- the pages: words and boxes
+
+class RkPage(GtPage):
+    """A page of Five by Five as it is laid out: the wall of cards or the poster beside it.
+    `logos`: a team's logo as RkLogos has it, (its name, its ground), None while it is on its
+    way or where there is none."""
+
+    art = RkArt
+
+    def __init__(self, facts, poll, width, height, logos, phosphor=None, now=None):
+        super().__init__(width, height, None, phosphor, RK_BACK, now)
+        self.facts, self.poll, self.logos = facts, poll, logos
+        self.hues, self.rows = {}, facts.rows(poll)
+
+    def ground(self, team):
+        """The colour a team's logo stands on: a grey where Team colours is off."""
+        found = self.hues.get(team["id"])
+        if found is None:
+            held = self.logos(team) if THEME.enabled else None
+            found = self.hues[team["id"]] = held[1] if held else rk_ground(team) \
+                if THEME.enabled else RK_PLAIN
+        return found
+
+    def logo(self, x, y, w, h, team, ground, alpha=1.0, large=""):
+        """A team's logo in a box; its letters while there is none."""
+        held = self.logos(team)
+        if self.pic.logo(x, y, w, h, large or (held[0] if held else ""), ground, alpha):
+            return
+        self.pic.type(x + w * 0.10, y + h * 0.28, w * 0.80, h * 0.44, team.get("abbr") or "?",
+                      rk_up(ground, 0.62), align=0.5, alpha=alpha, brush=18)
+
+    def bar(self, x, y, w, words, note="", tone="2A3441"):
+        """A section's head: its name on a colour that fades out."""
+        self.pic.shade(x, y + 0.02, w, 0.96, ((0.0, tone), (0.62, gt_mix(tone, RK_BACK, 0.55)),
+                                             (1.0, gt_mix(tone, RK_BACK, 0.92))))
+        self.put(x + 1, y, words, "FFFFFF", True)
+        if note and len(words) + len(note) + 3 < w:
+            self.right(x + w - 1, y, note, RK_DIM)
+
+
+class RkWall(RkPage):
+    """The ranked teams of a poll as cards in their order, five to a row; in a poll of twenty
+    those next in line are the last five. `edge`: its columns (the page has one more); `stars`:
+    the favourites among the teams. The light round the picked one's card is `lit`'s."""
+
+    def __init__(self, facts, poll, width, height, logos, stars=(), phosphor=None, now=None):
+        super().__init__(facts, poll, width, height, logos, phosphor, now)
+        self.stars, self.edge, self.tabs, self.boxes = stars, width - 1, [], {}
+        self.order = [row["id"] for row in self.rows][:25]
+        self.top, deep, foot = rk_shape(height)
+        self.pic.cuts = [0] + [self.top + sum(deep[:n]) for n in range(1, 5)] + [height]
+        self.head()
+        across = self.edge // 5
+        wide = [across + (n < self.edge - across * 5) for n in range(5)]
+        spots = [(sum(wide[:n % 5]), self.top + sum(deep[:n // 5]), wide[n % 5], deep[n // 5])
+                 for n in range(25)]
+        after = facts.others(poll)[:25 - len(self.order)]
+        for row, spot in zip(self.rows, spots):
+            self.card(row, *spot)
+            self.boxes[row["id"]] = spot
+        for (team, points), spot in zip(after, spots[len(self.order):]):
+            self.waiting(team, points, *spot)
+        if foot:
+            self.foot(height - foot, len(after))
+        self.pic.mark()                         # the light comes after it
+
+    def lit(self, pick):
+        """The wall, once it is laid out (close), with the light on a team's card: a page of its
+        own, but for that card's row the same pictures."""
+        art = RkArt(self.W, self.H, RK_BACK)
+        art.cuts, box = self.pic.cuts, self.boxes.get(pick)
+        if box:
+            x, y, w, h = box
+            art.add(y + 0.01, y + h - 0.01, "frame", x + 0.02, y + 0.09, w - 0.54, h - 0.09,
+                    RK_LAMP, 3.0, 5.0, None, 1.0)
+        page = object.__new__(RkWall)
+        page.__dict__.update(self.__dict__, parts=[
+            part.moved(new.moving) for part, new in zip(self.parts, art.bands(self.phosphor))])
+        return page
+
+    def head(self):
+        """What is ranked, by whom and when; the polls as tabs, the one that is shown lit."""
+        poll, tall = self.poll, self.top == 3
+        words, high = f"THE TOP {poll['size']}", 2.60 if tall else 1.80
+        self.pic.type(0.4, 0.12, 34, high, words, RK_GILT, brush=19, shadow=("000000", 3),
+                      tight=0.80)
+        x = int(math.ceil(0.4 + min(34, gt_width(gt_text(words), 19) * high * 0.02))) + 2
+        week = poll["weeks"][-1]
+        self.put(x, 0, RK_TITLES[self.facts.league], "FFFFFF", True)
+        said = " · ".join(one for one in (poll["name"], week["label"], rk_day(week["when"]))
+                          if one)
+        self.put(x, 1, gt_clip(said, self.edge - 1 - x), RK_SOFT)
+        polls = self.facts.polls
+        wide = sum(len(one["short"]) + 3 for one in polls) - 1
+        at, row = (x, 2) if tall else (self.edge - 1 - wide, 0)
+        # dark words on a light ground, but on a phosphor of one colour no word is dark
+        mono = CRT_PHOSPHORS.get(self.phosphor, ("",) * 4)[2]
+        ground, ink = ("5A5A5A", "FFFFFF") if mono else (RK_LAMP, "15110A")
+        for one in polls:
+            on, w = one is poll, len(one["short"]) + 2
+            self.pic.rect(at, row + 0.04, w, 0.92, ground if on else "1D242D", radius=2)
+            self.put(at + 1, row, one["short"], ink if on else RK_SOFT, on)
+            self.tabs.append((one["key"], at, row, w))
+            at += w + 1
+        if tall and len(polls) > 1:
+            self.put(at + 1, row, "h l another poll", RK_FAINT)
+
+    def moved(self, row):
+        """How far a team moved since the week before: ('▲3', a colour)."""
+        if row["new"] or row["back"]:
+            return "NEW" if row["new"] else "BACK", RK_GOLD
+        move = row["move"]
+        return ("", RK_DIM) if not move else (f"▲{move}", RK_UP) if move > 0 else \
+            (f"▼{-move}", RK_DOWN)
+
+    def card(self, row, x, y, w, h):
+        pic, team = self.pic, row["team"]
+        hue, wide, at = self.ground(team), w - 0.5, y + h - 2
+        top, face = y + 0.16, h - 2.16
+        pic.rect(x, top, wide, h - 0.22, rk_down(hue, 0.84), radius=5)
+        pic.shade(x + 0.1, top + 0.05, wide - 0.2, face - 0.05,
+                  ((0.0, rk_down(hue, 0.10)), (1.0, rk_down(hue, 0.56))), down=True)
+        pic.glow(x + wide * 0.65, top + face * 0.5, wide * 0.43, face * 0.52, rk_up(hue, 0.50),
+                 0.24)
+        number = min(4.5 * w / 18.0, 1.0 + face * 0.62)
+        self.logo(x + number + 0.85, top + 0.30, wide - number - 1.25, face - 0.56, team,
+                  rk_down(hue, 0.30))
+        pic.type(x + 0.55, top + 0.30, number, face * 0.39, str(row["rank"]), "FFFFFF", brush=20,
+                 shadow=("000000", 3), tight=0.62)
+        self.name(x, at, w, team, "FFFFFF")
+        said = row["record"] or gt_clip(team["conf"], w - 2)    # nobody has played yet
+        self.put(x + 1, at + 1, said, RK_SOFT)
+        words, color = self.moved(row)
+        if words and len(said) + len(words) + 3 <= w:
+            self.right(x + w - 1, at + 1, words, color, True)
+        self.spot(row["id"], x, y, w, h)
+
+    def name(self, x, y, w, team, color):
+        """A card's name, and a favourite's star."""
+        star = team["id"] in self.stars
+        self.put(x + 1, y, rk_name(team, w - 4 if star else w - 2), color, True)
+        if star:
+            self.right(x + w - 1, y, "★", RK_LAMP, True)
+
+    def waiting(self, team, points, x, y, w, h):
+        """One of those next in line, in the dark."""
+        pic, hue, wide, at = self.pic, self.ground(team), w - 0.5, y + h - 2
+        top, face = y + 0.16, h - 2.16
+        pic.rect(x, top, wide, h - 0.22, "10151B", radius=5)
+        pic.shade(x + 0.1, top + 0.05, wide - 0.2, face - 0.05,
+                  ((0.0, gt_mix(hue, "161C23", 0.76)), (1.0, "10151B")), down=True)
+        self.logo(x + wide * 0.22, top + 0.42, wide * 0.56, face - 0.84, team, "1A2028", 0.72)
+        self.name(x, at, w, team, RK_SOFT)
+        self.put(x + 1, at + 1, f"{points} points" if points else "next in line", RK_DIM)
+
+    def foot(self, y, used):
+        """Who else got votes, and who fell out."""
+        room, others = self.edge - 1, self.facts.others(self.poll)[used:]
+        # a tie for the last place: the one without a card is named first
+        some = [f"{row['rank']} {rk_name(row['team'], 14)}" for row in self.rows[25:]]
+        if some or others:
+            x = self.put(1, y, "ALSO", RK_GOLD, True) + 1
+            for team, points in others:
+                one = rk_name(team, 14) + (f" {points}" if points else "")
+                if len(" · ".join(some + [one])) > room - x:
+                    break
+                some.append(one)
+            self.put(x, y, " · ".join(some), RK_DIM)
+            y += 1
+        gone = [f"{rk_name(team, 16)} (was {ordinal(place)})"
+                for team, place in self.facts.dropped(self.poll)]
+        if y < self.H and gone:
+            x = self.put(1, y, "OUT", RK_DOWN, True) + 2
+            self.put(x, y, rk_fits(room - x, *(" · ".join(gone[:n])
+                                               for n in range(len(gone), 0, -1))), RK_DIM)
+
+
+def rk_edge(width):
+    """The columns of the wall's cards on a page: the poster has the rest but one."""
+    return int(round(width * 0.629))
+
+
+def rk_shape(height):
+    """The rows of the wall: (its head's, [each row of cards'], its foot's)."""
+    top = 3 if height >= 45 else 2
+    foot = int(clamp(height - top - 40, 0, 2))
+    deep, more = divmod(height - top - foot, 5)
+    return top, [deep + (n < more) for n in range(5)], foot
+
+
+def rk_parts(height):
+    """The rows of the poster's parts: its picture, the rankings and the weeks, the games, the
+    players (none in a low window; in a tall one they grow with the picture)."""
+    if height < 40:
+        return height - 19, 11, 8, 0
+    more = max(0, height - 47) // 2
+    return height - 26 - more, 11, 8, 7 + more
+
+
+class RkPoster(RkPage):
+    """The picked team's poster: its place and its logo, every ranking it is in, its place
+    week by week, its last game and its next one, its best players. `about`: what is known
+    of it, a part None while it is on its way: 'games' (its season's), 'coming' (those to
+    come), 'live' (the one under way), 'best' (rk_best), 'faces' ({player: the name its photo
+    is held by, '' for none}), 'ranks' ({a computer: its place, 0 for none}), 'large' (the name
+    its large logo is held by)."""
+
+    def __init__(self, facts, poll, width, height, logos, pick, about, phosphor=None, now=None):
+        super().__init__(facts, poll, width, height, logos, phosphor, now)
+        self.row = next((row for row in self.rows if row["id"] == pick), self.rows[0])
+        self.pick, self.team, self.about = self.row["id"], self.row["team"], about
+        picture, places, games, players = rk_parts(height)
+        self.pic.cuts = [0, picture, picture + places, picture + places + games]
+        if players:
+            self.pic.cuts.append(height)
+        self.pic.mark()                         # another team's is another picture altogether
+        self.hue = self.ground(self.team)
+        self.tone = rk_down(self.hue, 0.42)
+        self.pic.rect(0, 0, width, height, "0D1117", radius=6)
+        self.picture(picture)
+        self.places(picture)
+        self.path(picture + 6)
+        self.games(picture + places)
+        if players:
+            self.players(picture + places + games, players)
+        self.pic.frame(0, 0, width, height, rk_down(self.hue, 0.10), thick=2, radius=6)
+        self.spot(("open",), 0, 0, width, height)
+
+    def picture(self, h):
+        """Its logo in a sunburst of its colour, its place in gold, its name."""
+        pic, hue, w, row, team = self.pic, self.hue, self.W, self.row, self.team
+        pic.shade(0, 0, w, h, ((0.0, rk_down(hue, 0.20)), (1.0, rk_down(hue, 0.50))), down=True)
+        cx, cy, wide = w * 0.55, (h - 5) / 2.0 - 0.1, w * 0.655
+        pic.rays(0, 0, w, h, cx, cy, rk_up(hue, 0.12), 18, 4, 0.50)
+        pic.glow(cx, cy, w * 0.46, h * 0.505, rk_up(hue, 0.62), 0.40)
+        pic.fade(0, h - 7.0, w, 7.0, "0D1117", 0.0, 1.0, 0.85)
+        self.logo(cx - wide / 2, 0.6, wide, h - 6.0, team, rk_down(hue, 0.26),
+                  large=self.about.get("large") or "")
+        pic.type(1.2, 0.5, w * 0.24, 5.2 * clamp(h / 18.0, 0.75, 1.3), str(row["rank"]), RK_GILT,
+                 brush=20, shadow=("000000", 5), edge=("15100A", 2.2), tight=0.70)
+        pic.block(1.5, h - 4.7, w - 3, 2.65, team["location"], "FFFFFF", rk_up(hue, 0.62), 0.5)
+        words = [one for one in (team["nick"], team["conf"], row["record"]) if one]
+        self.mid(0, h - 2, w, gt_joined(words, w - 2), "FFFFFF", True)
+        said = self.said()
+        self.mid(0, h - 1, w, said[:1].upper() + said[1:], rk_up(hue, 0.58))
+
+    def said(self):
+        """The one thing to say about a team's place."""
+        row = self.row
+        place, move, last = row["rank"], row["move"], row["last"]
+        if len(row["run"]) < 2:
+            return "the first ranking of the season"
+        if place == 1 and row["streak"] > 1:
+            return f"No. 1 for {rk_many(row['streak'], 'week')} running"
+        if place == 1:
+            return "No. 1 for the first time this season" if row["tops"] == 1 else \
+                f"back at No. 1, from {ordinal(last)}" if last else "back at No. 1"
+        if row["new"]:
+            return "ranked for the first time this season"
+        if row["back"]:
+            return "back in the ranking"
+        if move:
+            return f"{'up' if move > 0 else 'down'} from {ordinal(last)}"
+        return f"still {ordinal(place)}"
+
+    def places(self, y):
+        """Where every poll and every computer has it, a square each."""
+        row, w, some = self.row, self.W, []
+        for one in self.facts.polls:
+            some.append((one["short"], one["weeks"][-1]["ranks"].get(self.pick) or 0,
+                         one is self.poll))
+        some += [(name, place, False) for name, place in self.about["ranks"].items()]
+        votes = sum(self.poll["weeks"][-1]["first"].values())
+        note = f"{row['first']} of {votes} first-place votes" if row["first"] else \
+            f"{row['points']:,} points" if row["points"] else ""
+        self.bar(1, y, w - 2, "EVERY RANKING", note, self.tone)
+        each = (w - 2) / float(len(some))
+        for n, (name, place, here) in enumerate(some):
+            left = 1 + n * each
+            self.pic.rect(left + 0.1, y + 1.16, each - 0.3, 3.96, "1C242E" if here else "141A21",
+                          radius=3)
+            self.pic.type(left + 0.8, y + 1.50, each - 1.7, 2.05,
+                          str(place) if place else "..." if place is None else "NR",
+                          RK_GILT if here and place else "FFFFFF" if place else RK_FAINT,
+                          align=0.5, brush=19)
+            self.mid(left, y + 4, each, name, RK_GOLD if here else RK_SOFT, here)
+
+    def path(self, y):
+        """Its place in every week's poll, a bar and a number each; the last ones where they
+        are too many."""
+        run, size, w = self.row["run"], self.poll["size"], self.W
+        each = int(clamp((w - 2) // len(run), 3, 5))
+        run = run[-((w - 2) // each):]
+        note = f"best {ordinal(self.row['best'])}"
+        if len(run) < len(self.row["run"]):
+            note = f"the last {len(run)} · {note}"
+        self.bar(1, y, w - 2, "WEEK BY WEEK", note, self.tone)
+        left = (w - each * len(run)) // 2
+        for n, place in enumerate(run):
+            at, now = left + n * each, n == len(run) - 1
+            tall = 1.9 * (size + 1 - min(place, size)) / size if place else 0.0
+            self.pic.rect(at + 0.25, y + 1.12, each - 0.5, 1.9, "141A21")
+            if place:
+                tone = RK_LAMP if place == 1 else rk_up(self.hue, 0.30) if now else \
+                    rk_down(self.hue, 0.08)
+                self.pic.rect(at + 0.25, y + 1.12 + 1.9 - tall, each - 0.5, tall, tone)
+            self.mid(at, y + 3, each, str(place) if place else "-",
+                     "FFFFFF" if now else RK_SOFT if place else RK_FAINT, now)
+
+    # -- games
+
+    def foe(self, game):
+        """Who a game is against, as a team."""
+        facts, ident = self.facts, game.get("opp_id") or ""
+        known = facts.teams.get(facts.twins.get(ident, ident))
+        name = game.get("opp_name") or game.get("opp") or "TBD"
+        return known or {
+            "id": ident or f"x-{name}", "abbr": game.get("opp") or "", "short": name, "name": name,
+            "location": name, "nick": "", "color": "5C6875", "alt": "", "conf": "",
+            "logo": game.get("opp_logo") or ""}
+
+    def halves(self, one, two):
+        """The colours of a game's two teams, told apart."""
+        hues = [self.ground(one), self.ground(two)]
+        if not rk_alike(*hues):
+            return hues
+        if not THEME.enabled:
+            return [hues[0], rk_down(hues[1], 0.45)]
+        for other in (two["alt"], two["color"]):            # two reds: the second one's other
+            if len(other) == 6 and not rk_grey(other) and rk_light(other) < 0.72 and \
+                    rc_contrast(other, "05070A") > 1.6 and not rk_alike(hues[0], other):
+                return [hues[0], other]
+        return [hues[0], gt_mix(hues[1], "1A222C", 0.66)]
+
+    def games(self, y):
+        """Its last game and its next one - or the one under way, or after a season its best
+        win - as two tiles."""
+        about, half, some = self.about, (self.W - 3) / 2.0, []
+        games = about["games"]
+        season = self.facts.season(games or [])
+        if games is None:
+            some = [("LAST GAME", None),
+                    ("BEST WIN" if self.facts.over else "NEXT GAME", None)]
+        else:
+            last = season[-1:]
+            some = [("LAST GAME", game) for game in last]
+            if about.get("live"):
+                some.append(("ON NOW", about["live"]))
+            elif about["coming"]:
+                some.append(("NEXT GAME", about["coming"][0]))
+            elif about["coming"] is None:
+                some.append(("NEXT GAME", None))
+            else:
+                wins = [row[-1] for row in self.facts.wins(games, self.poll)
+                        if row[-1] not in last]
+                some += [("BEST WIN", game) for game in wins[:1]]
+            if len(some) == 1 and about["coming"] and len(about["coming"]) > 1:
+                some.append(("AND THEN", about["coming"][1]))       # before its first game
+        if not some:
+            self.bar(1, y, self.W - 2, "GAMES", tone=self.tone)
+            self.pic.rect(1, y + 1.12, self.W - 2, 5.76, "141A21", radius=4)
+            self.mid(1, y + 4, self.W - 2, "No games to show yet.", RK_DIM)
+        for n, (title, game) in enumerate(some[:2]):
+            self.game(1 + n * (half + 1), y, half, title, game)
+
+    def game(self, x, y, w, title, game):
+        """A game as a tile: the two teams half and half in their colours over two lines of
+        words; the one that lost is darker."""
+        pic, live = self.pic, title == "ON NOW"
+        if game is None:                        # on its way
+            self.bar(x, y, w, title, tone=self.tone)
+            pic.rect(x, y + 1.12, w, 5.76, "141A21", radius=4)
+            self.mid(int(math.ceil(x - 0.05)), y + 4, int(w), "…", RK_DIM)
+            return
+        foe, when, half, tall = self.foe(game), rk_when(game["date"]), w / 2.0, 3.76
+        done = game.get("result") or ""
+        scores = (game.get("us") or 0, game.get("them") or 0) if done or live else None
+        bright = {"W": 0, "L": 1}.get(done[:1])
+        self.bar(x, y, w, title, (game.get("tv") or "") if live else rk_day(when, not done),
+                 "8E2A22" if live else self.tone)
+        top, hues = y + 1.12, self.halves(self.team, foe)
+        pic.rect(x, top, w, 5.76, "141A21", radius=4)
+        number = min(4.4, half * 0.40) if scores else 0.0
+        size = min(gt_type_fit(str(score), (number - 0.45) * 11, 1.9 * 22, 20, GT_TRACK, 0.66)[0]
+                   for score in scores) if scores else 0
+        for n, (team, hue) in enumerate(zip((self.team, foe), hues)):
+            dim = 0.0 if bright in (None, n) else 0.34
+            a, b = rk_down(hue, 0.16 + dim), rk_down(hue, 0.62 + dim * 0.6)
+            pic.shade(x + n * half + 0.06 * n, top, half - 0.06, tall,
+                      ((0.0, b if n else a), (1.0, a if n else b)))
+            wide = min(half - (0.9 if scores else 1.7) - number, tall * 2 * 1.15)
+            mid = x + w - (half - number) / 2.0 if n else x + (half - number) / 2.0
+            lit = 1.0 if bright in (None, n) else 0.60
+            pic.glow(mid, top + tall / 2, wide * 0.66, tall * 0.60, rk_up(hue, 0.45), 0.20 * lit)
+            self.logo(mid - wide / 2, top + 0.16, wide, tall - 0.32, team, rk_down(hue, 0.36), lit)
+            if scores:
+                pic.type(x + half + 0.35 if n else x + half - number + 0.1, top + tall / 2 - 0.95,
+                         number - 0.45, 1.9, str(scores[n]), "FFFFFF" if lit == 1.0 else "98A2AE",
+                         align=0.5, brush=20, shadow=("000000", 2), tight=0.66, most=size)
+        left = int(math.ceil(x - 0.05))
+        self.game_words(left, y + 5, int(x + w + 0.05) - left, foe, game, when, done, live)
+
+    def game_words(self, x, y, w, foe, game, when, done, live):
+        """A game in two lines: against whom, and what it was or when it is."""
+        neutral, home = game.get("neutral"), game.get("home")
+        rank = self.facts.rank_at(foe["id"], when, self.poll)
+        who = (f"{rank} " if rank else "") + rk_name(foe, 15 if rank else 18)
+        lead = {"W": "Beat", "L": "Lost to", "T": "Tied"}.get(done[:1]) or \
+            ("v" if neutral or home else "at")
+        self.mid(x, y, w, rk_fits(w, f"{lead} {who}", who), "FFFFFF", True)
+        note, tv = rk_round(game.get("note")), game.get("tv") or ""
+        if live:
+            below = [game.get("detail") or "under way"]
+        elif done:
+            below = [note or clean(game.get("note") or "").partition(" - ")[0],
+                     "neutral site" if neutral else "at home" if home else "away"]
+        else:
+            clock = "time to come" if game.get("time_tba") else rk_clock(when)
+            tv = tv if len(tv) < 9 else ""
+            below = [" · ".join(one for one in some if one) for some in (
+                (note, clock, tv), (note, clock), (clock, tv), (note,), (clock,))]
+        below = [one for one in below if one]
+        if below:
+            self.mid(x, y + 1, w, rk_fits(w, *below), "FFB3AB" if live else RK_SOFT)
+
+    # -- players
+
+    def players(self, y, h):
+        """Its two best players, with their photos; where there are none its best wins, or
+        before its first game the ones to come."""
+        people, w, pic = self.about["best"], self.W, self.pic
+        if people is None:
+            self.bar(1, y, w - 2, "BEST PLAYERS", tone=self.tone)
+            pic.rect(1, y + 1.12, w - 2, h - 1.4, "141A21", radius=3)
+            self.mid(1, y + h // 2, w - 2, "…", RK_DIM)
+            return
+        if not people:
+            self.wins(y, h)
+            return
+        self.bar(1, y, w - 2, "BEST PLAYERS", tone=self.tone)
+        half = (w - 3) / 2.0 if len(people) > 1 else w - 2.0
+        deep, scale = h - 1.4, min(1.6, (h - 1.4) / 5.6)
+        for n, person in enumerate(people[:2]):
+            left, wide = 1 + n * (half + 1), min(half * 0.44, 10.6 * scale)
+            words, (first, _, last) = person["words"], person["name"].partition(" ")
+            # a long name takes a little of its photo's room
+            room = int(left + half - math.ceil(left + wide + 0.6))
+            wide -= clamp(max(len(first), len(last)) - room, 0, 3)
+            pic.shade(left, y + 1.12, half, deep, ((0.0, rk_down(self.hue, 0.30)),
+                                                   (1.0, rk_down(self.hue, 0.84))))
+            pic.glow(left + wide / 2, y + 1.12 + deep * 0.45, wide * 0.6, deep * 0.57,
+                     rk_up(self.hue, 0.6), 0.30)
+            face = self.about["faces"].get(person["id"])
+            if face:
+                pic.photo(left + 0.1, y + 1.2, wide, deep - 0.08, face, fill=True)
+            elif face is not None:              # nobody's photo: a figure
+                pic.photo(left + 0.1, y + 1.2, wide, deep - 0.08, gt_nobody(False), fill=False,
+                          alpha=0.8)
+            at = int(math.ceil(left + wide + 0.6))
+            room, high = int(left + half - at), 1.55 * scale
+            pic.type(at, y + 1.28, room, high, person["shown"], "FFFFFF", brush=19)
+            row = int(math.ceil(y + 1.30 + high))
+            words = rk_fits(room - 1, words, RK_FEWER.get(words, words))
+            last = rk_fits(room, last, last.replace(" Jr.", ""), last.rpartition("-")[2])
+            for text, color, bold in ((words, RK_SOFT, False), (first, "FFFFFF", True),
+                                      (last, "FFFFFF", True)):
+                self.put(at, row, gt_clip(text, room), color, bold)
+                row += 1
+
+    def wins(self, y, h):
+        """Its best wins in words, or its games to come; as long as nobody knows of either, its
+        conference's ranked teams."""
+        facts, w, conf, some = self.facts, self.W, self.team["conf"], []
+        if self.about["games"] is None:
+            self.bar(1, y, w - 2, "BEST WINS", tone=self.tone)
+            self.pic.rect(1, y + 1.12, w - 2, h - 1.4, "141A21", radius=3)
+            self.mid(1, y + h // 2, w - 2, "…", RK_DIM)
+            return
+        title = "BEST WINS"
+        for rank, _, _, game in facts.wins(self.about["games"], self.poll):
+            day = rk_day(rk_when(game["date"]))
+            some.append((f"{game['us']}-{game['them']}", f"{rank} " if rank < 99 else "",
+                         self.foe(game), rk_round(game.get("note")) or day, day))
+        if not some:
+            title = "COMING UP"
+            for game in self.about["coming"] or []:
+                rank = facts.rank_at(game["opp_id"], self.now, self.poll)
+                some.append((rk_day(rk_when(game["date"])),
+                             ("" if game.get("home") or game.get("neutral") else "at ") +
+                             (f"{rank} " if rank else ""), self.foe(game),
+                             game.get("tv") or "", ""))
+        if not some and conf:
+            title = f"{conf} teams ranked".upper()
+            some = [(str(row["rank"]), "", row["team"], row["record"], "") for row in self.rows
+                    if row["team"]["conf"] == conf]
+        self.bar(1, y, w - 2, title, tone=self.tone)
+        for at, (lead, words, team, note, short) in enumerate(some[:h - 2], y + 1):
+            self.put(2, at, lead, "FFFFFF", True)
+            room = w - 4 - self.put(10, at, words + rk_name(team, 17), RK_TEXT)
+            self.right(w - 2, at, rk_fits(room, note, note.replace("World Series", "WS"), short),
+                       RK_DIM)
+
+
+RK_FEWER = {"passing yards": "pass yards", "receiving yards": "rec. yards",
+            "rushing yards": "rush yards", "points a game": "points",
+            "rebounds a game": "rebounds", "assists a game": "assists",
+            "steals a game": "steals", "blocks a game": "blocks"}
+
+
+
+
+# -- what the App asks of it
+
+RK_LEAST = (120, 37)        # the columns and rows it needs; the lists stand in for it below them
+RK_REST = 0.3               # seconds a pick rests on a team before its games and players are asked
+
+
+def rk_teams(league, data):
+    """A sport's teams (parse_teams); of ESPN's hockey teams, those of the first division."""
+    return [team for team in parse_teams(data) if league != "chky" or team["id"] in CHKY_SCHOOLS]
+
+
+def rk_whole(about):
+    """Whether nothing of what a poster has to say (RkPoster's `about`) is on its way."""
+    return None not in [about[part] for part in ("games", "coming", "best", "large")] + \
+        list(about["ranks"].values()) and all(
+            person["id"] in about["faces"] for person in about["best"])
+
+
+def rk_records(data):
+    """(the season of an answer of the standings, {team: its record}): until a season's first
+    game the App has the last one's there."""
+    return standings_season(data)[0], {
+        ident: clean(stat_display(table, ["overall"]) or "")
+        for ident, (_, table, _) in standings_rows(data).items()}
+
+
+def rk_current(polls, field, table):
+    """The lists' polls (ESPN's answer) and football's field by seed (cfp_info, or None) with
+    the records that Five by Five has beside them; `table`: rk_records, of the same season."""
+    season, records = table
+
+    def newer(row, name):
+        ident = str(dig(row, "team", "id", default=""))
+        return dict(row, **{name: rk_longer(records.get(ident), clean(row.get(name) or ""))})
+    out = dict(polls, rankings=[
+        dict(poll, ranks=[newer(row, "recordSummary") for row in poll["ranks"]])
+        if dig(poll, "season", "year") == season else poll for poll in rankings_polls(polls)])
+    if field and field.get("season") == season:
+        field = dict(field, field=[newer(row, "record") for row in field.get("field") or []])
+    return out, field
+
+
+def rk_photo(blob):
+    """A player's photo made ready to keep: ESPN's PNG or College Hockey News's JPEG."""
+    return gt_ready(blob if png_size(blob) else png_encode(*image_decode(blob)))
+
+
+def rk_computer(facts, computer):
+    """{team: its place} in one of NCAA.com's rankings (rk_ncaa's 'computer')."""
+    schools = rk_schools([team for ident, team in facts.teams.items()
+                          if ident not in facts.twins])
+    out = {rk_find(schools, school): place for place, school in computer["rows"]}
+    out.pop("", None)
+    return out
+
+
+def rk_with_late(games, *late):
+    """A team's games with those that its schedule leaves out (rk_late's, under each of its
+    numbers), the oldest first."""
+    seen, out = {game["id"] for game in games}, list(games)
+    for game in (game for rows in late for game in rows):
+        if game["id"] not in seen:
+            seen.add(game["id"])
+            out.append(game)
+    return sorted(out, key=lambda game: str(game["date"]))
+
+
+def rk_plain(league, data, teams):
+    """ESPN's answer as the lists have it in college hockey, baseball and softball: its poll by
+    the name the page has for it, the week with its day ('Final · Jun 9' where ESPN counts from
+    one again), its teams with the colours they lack there."""
+    colours, polls = {team["id"]: team["color"] for team in teams}, []
+    for poll in rankings_polls(data):
+        rows = []
+        for row in poll["ranks"]:
+            team = row.get("team") or {}
+            rows.append(dict(row, team=dict(team, color=team.get("color") or colours.get(
+                str(team.get("id") or "")) or "")))
+        week = "Final" if "/types/3/" in str(poll.get("$ref") or "") else \
+            clean(dig(poll, "occurrence", "displayValue", default=""))
+        said = " · ".join(one for one in (week, rk_day(rk_when(poll.get("date")))) if one)
+        polls.append(dict(poll, name=RK_POLLS[league][0][1], ranks=rows,
+                          occurrence={"displayValue": said}))
+    return {"rankings": polls}
+
+
+def rk_listed(rows, teams, data):
+    """A computers' ranking as a list has it, [(place, team)]: `rows` as chky_npi or rk_ncaa
+    have them, looked up among the `teams` (parse_teams), the poll's own (`data`) first where a
+    school is there twice."""
+    placed = {str(dig(row, "team", "id", default="")) for poll in rankings_polls(data)
+              for row in poll["ranks"]}
+    teams = sorted(teams, key=lambda team: team["id"] not in placed)
+    known, schools, out = {team["id"]: team for team in teams}, rk_schools(teams), []
+    for row in rows:
+        place, who = (row["rank"], row["id"]) if isinstance(row, dict) else row
+        out.append((place, known.get(who) or known.get(rk_find(schools, who)) or
+                    {"id": "", "abbr": "", "name": who, "short": who, "location": who}))
+    return out
+
+
+def rk_official(league, answer, polls):
+    """The ranking the NCAA picks its fields by, out of chky_npi's or rk_ncaa's `answer`: (its
+    rows, the day it is of), or (None, None) for none and for one of another season than the
+    `polls`'."""
+    if league == "chky":
+        rows, day = answer, None
+        season = rows[0]["season"] if rows else 0
+    else:
+        computer = (answer or {}).get("computer") or {}
+        rows, day = computer.get("rows"), computer.get("day")
+        season = rk_season_of(league, day)
+    poll = next(iter(rankings_polls(polls)), None)
+    return (rows, day) if rows and season == dig(poll, "season", "year") else (None, None)
+
+
+def rk_beside(league, data, groups, computer, teams, favorites):
+    """What the lists of college hockey, baseball and softball have beside their one poll, as
+    blocks of lines (rankings_lines): the ranking the NCAA picks its fields by (`computer`: its
+    name, rk_listed's rows, the day it is of) with each team's place in the poll, how many
+    ranked teams each conference has (`groups`: the App's team_groups), who else got votes and
+    who fell out."""
+    poll = next(iter(rankings_polls(data)), None)
+    if not poll:
+        return []
+    known = {team["id"]: team for team in teams}
+    placed = {str(dig(row, "team", "id", default="")): row["current"] for row in poll["ranks"]
+              if isinstance(row.get("current"), int)}
+
+    def called(team):
+        star = fav_rank(favorites, league, team) >= 0
+        return [("★" if star else " ", "star" if star else "normal"),
+                (f"{(standings_name(league, team) or '?')[:22]:<23}",
+                 THEME.style(league, team, bold=True))]
+    blocks = []
+    if computer:
+        said = " · ".join(one for one in ("the NCAA's own", rk_day(computer[2])) if one)
+        lines = [Line().add(f"{'The ' + computer[0]:<21}", "title").add("in the poll", "muted"),
+                 Line().add(said, "muted")]
+        for place, team in computer[1][:25]:
+            here = placed.get(team["id"])
+            lines.append(Line().add(f"{place:>2} ", "accent").extend_spans(called(team)).add(
+                f"{here or '-':>5}", "normal" if here else "muted"))
+        blocks.append(lines)
+    counts = {}
+    for ident in placed:
+        name = rk_conference(groups.get(ident))
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    if counts:
+        lines, top = [heading("Ranked teams by conference")], max(counts.values())
+        for name, count in sorted(counts.items(), key=lambda one: (-one[1], one[0])):
+            line = Line().add(f"{name[:17]:<18}", "normal")
+            line.extend_spans(meter_spans(count / top, 12, "accent"))
+            lines.append(line.add(f" {count}", "bold"))
+        blocks.append(lines)
+    for title, key in (("Also got votes", "others"), ("Dropped out", "droppedOut")):
+        rows = [known.get(str(dig(row, "team", "id", default="")))
+                for row in poll.get(key) or []]
+        lines = [Line(called(team)) for team in rows if team]
+        if lines:
+            blocks.append([heading(title)] + lines[:12])
+    return blocks
+
+
+def info_rk(league):
+    """The pop-up over Five by Five, the Rankings tab's first page (8.47.0)."""
+    names = [name for _, name, _, _ in RK_POLLS[league]]
+    computers = {"cfb": "ESPN's FPI", "cbb": "the NCAA's NET and ESPN's BPI",
+                 "wcbb": "the NCAA's NET and ESPN's BPI", "chky": "the NCAA's NPI"}.get(
+                     league, "the NCAA's RPI")
+    said = f"The {names[0]}" + (
+        f" (h / l: the {' and the '.join(names[1:])})" if len(names) > 1 else "")
+    rows = [
+        _p(said + ", a card a team, and the picked one beside them. PgDn has the lists, PgUp "
+           "comes back."),
+        ("▲3 ▼1", "places up or down since the poll before"),
+        ("NEW, BACK", "ranked for the first time this season, or again"),
+        ("every ranking", f"its place in each poll and in {computers} (NR: not ranked)"),
+        ("week by week", "its place in every poll of the season, yellow at No. 1"),
+        ("the games", "the number by a name is its rank that day")]
+    if league == "chky":
+        rows.insert(3, ("next in line", "the next five after the 20"))
+    if league in ("cbase", "csoft"):
+        rows.append(("best wins", "over the teams ranked highest that day"))
+    return [("Five by Five", rows)]
+
+
 class App:
     def __init__(self, stdscr, config, args):
         self.term = stdscr                  # the whole window (CRT mode draws on it)
@@ -169652,6 +171549,18 @@ class App:
         self._cut_since = self._cut_rest = self._cut_rounds = None
         self._cut_made = {}             # what is made of an answer, by its name
         self._cut_team = None           # a sport whose constructors a click on it opened
+        # Five by Five (8.47.0): the poll shown in each league and the team picked,
+        # the league whose lists are open behind it, (league, team) whose page is
+        # open over it; what is drawn this frame (facts, poll, pick), whether it
+        # can be, a league it could not be for; its facts, what is made of an
+        # answer by its name, its two pages and their pictures, kept while they hold;
+        # which way the pick went last, and the poster made ahead for the next key
+        self.rk_poll, self.rk_sel, self.rk_more, self.rankings_team = {}, {}, None, None
+        self._rk_drawn = self._rk_failed = self._rk_facts = self._rk_stars = None
+        self._rk_ready, self._rk_since, self._rk_rest = False, None, None
+        self._rk_kept, self._rk_pages, self._rk_held = {}, {}, {}
+        self.rk_way, self._rk_next = 1, None
+        self._rk_logos = RkLogos(self.logo_ready)
         # 8.42.0: the Stats styles: what is picked in each league (sx_state);
         # the page drawn this frame, None for today's table; the league one
         # could not be drawn in; the season's numbers on the screen, and the
@@ -169977,16 +171886,7 @@ class App:
         for ident, (_, _, path) in standings_rows(result.data).items():
             out.setdefault(ident, group_names(path, self.league))
         if extra and extra.data and catalog and catalog.data:
-            schools = groups_by_school(extra.data, self.league)
-            for node in dig(catalog.data, "sports", 0, "leagues", 0, "teams",
-                            default=[]) or []:
-                team = team_record(node.get("team") or {})
-                if out.get(team["id"]):
-                    continue
-                for key in (team.get("location"), team.get("short")):
-                    if key and norm_name(key) in schools:
-                        out[team["id"]] = schools[norm_name(key)]
-                        break
+            lend_groups(out, extra.data, catalog.data, self.league)
         self._groups_cache = (stamp, None, out)
         return out
 
@@ -172018,8 +173918,7 @@ class App:
 
     def tab_key(self, index):
         """The key that opens tab `index`: H, 1-9, 0 for Favorites, O for
-        Settings, # for college football's and basketball's Rankings
-        (8.11.0; handle_key)."""
+        Settings, # for the college sports' Rankings (8.11.0; handle_key)."""
         tabs = self.tabs
         if not 0 <= index < len(tabs):
             return ""
@@ -172781,10 +174680,11 @@ class App:
             # is a new screen too, so the results' summary bars get their
             # colours exact rather than the games' leftovers
             # 8.24.0: so is a team's page in Standings, each team, style and
-            # Focus view (the two styles' colours are not the standings')
-            page = self.standings_team
+            # Focus view (the two styles' colours are not the standings'); 8.47.0:
+            # and in Rankings
+            page = self.rankings_team if self.tab_name == "Rankings" else self.standings_team
             team_page = (str(page[1].get("id")), self.team_style(), self.team_view) \
-                if page and page[0] == self.league and self.tab_name == "Standings" \
+                if page and page[0] == self.league and self.tab_name in ("Standings", "Rankings") \
                 else None
             # 8.27.0: and each game in each Scouting style, and its second page
             scouted = (self.tab_style("scouting_style"), self.scout_more, self.selected_id) \
@@ -172795,8 +174695,9 @@ class App:
             # 8.28.0: and in each Boxscore style, and the tables behind it
             boxed = (self.tab_style("boxscore_style"), self.box_more, self.selected_id) \
                 if self.tab_name == "Boxscore" else None
-            # 8.33.0: and the tables behind the Cut Line
-            tables = self.cut_more == self.league \
+            # 8.33.0: and the tables behind the Cut Line; 8.47.0: the lists behind
+            # Five by Five
+            tables = self.league in (self.cut_more, self.rk_more) \
                 if self.tab_name in ("Standings", "Rankings") else None
             # 8.37.0: and each race in each racing Results style
             raced = (self.tab_style("results_style"), self._race_more, self.solo_sel.get(
@@ -173538,6 +175439,7 @@ class App:
         self._race_drawn = self._rc_drawn = self._sked_drawn = self._raf_page = None
         self._sx_drawn = self._sx_awaits = self.sx_due = None
         self._cut_drawn, self._cut_ready = None, False
+        self._rk_drawn, self._rk_ready = None, False
         self._room = None
         self._box_drawn = self._box_under = self._plays_drawn = self._plays_under = None
         if self.tab_name != "Boxscore":
@@ -173548,6 +175450,8 @@ class App:
             self.raf_adding = False         # 8.46.0
         if self.tab_name != "Standings":
             self._raf_from = None
+        if self.tab_name != "Rankings":
+            self.rk_more = None             # 8.47.0
         self.wire["row"] = None
         if height < 10 or width < 50:
             self.put(0, 0, "Terminal too small — 50x10 minimum.", self.palette("warn"))
@@ -173620,7 +175524,7 @@ class App:
                 self.draw_banner(self.banner_row(height, ticker, wire), layout_width)
         if self.settings_card and self.tab_name != "Settings":
             self.close_settings_card()
-        if self.roster and not (self.standings_team or self.stats_team or
+        if self.roster and not (self.standings_team or self.rankings_team or self.stats_team or
                                 (self.roster.get("from") == "standings" and
                                  self.tab_name == "Standings" and
                                  self.roster.get("league") == self.league)):
@@ -174296,7 +176200,8 @@ class App:
             self.draw_playoffs(top, height, width, title)
             return
         if title == "Rankings" and self.league in RANKINGS_LEAGUES:
-            self.draw_rankings(top, height, width)       # 8.11.0
+            if not self.draw_rk(top, height, width):     # 8.47.0
+                self.draw_rankings(top, height, width)   # 8.11.0
             return
 
         if title == "Standings" and self.standings_team and \
@@ -175413,6 +177318,507 @@ class App:
             self.open_standings_schedule(team["team"])
             return True
         return False
+
+    # -- Rankings: Five by Five (8.47.0) ---------------------------------------------
+
+    def draw_rk(self, top, height, width):
+        """The Rankings tab as Five by Five, the wall of cards (RkWall) and the poster beside
+        it (RkPoster), or a team's page opened from it: True once drawn. False where the lists
+        are drawn instead: its second page, a terminal that shows no pictures, a window too
+        small for it, no poll to be had - or if it cannot be drawn, which the bottom line says
+        once a sport."""
+        league, across = self.league, width - 2
+        if self.rankings_team and self.rankings_team[0] == league:
+            team = self.rankings_team[1]
+            caption = Line().add(" ", "border")
+            caption.add(team.get("name") or team.get("abbr") or "?",
+                        THEME.style(league, team, bold=True, fallback="accent"))
+            caption.add("  team page", "accent").add(" · esc back to the rankings ", "muted")
+            self.draw_team_page(top, height, width, team, caption,
+                                back="esc goes back to the rankings.")
+            return True
+        if not self.graphics.enabled or across < RK_LEAST[0] or height < RK_LEAST[1] or \
+                (self.graphics.placing and self.over_tab()):
+            return False
+        try:
+            facts, waiting = self.rk_facts()
+            if waiting:
+                self.draw_lines_box(top, height, width, "Rankings", [
+                    Line().add("Loading the rankings…", "dim")])
+                return True
+            if not facts or not facts.polls:
+                return False
+            self._rk_ready = True
+            if self.rk_more == league:
+                return False
+            self.palette.logo_begin(("rk", league))
+            poll = facts.poll(self.rk_poll.get(league))
+            stars, edge = self.rk_stars(facts), rk_edge(across)
+            pick, wide = self.rk_pick(facts, poll, stars), across - edge - 1
+            phosphor = self.crt_phosphor
+            look = phosphor, crt_amount("blacks") if phosphor else 1.0, THEME.enabled
+            wall, cards = self.rk_page(
+                "wall", (facts, poll["key"], stars, edge + 1, height, look),
+                lambda logos: RkWall(facts, poll, edge + 1, height, logos, stars, phosphor), pick)
+
+            def sheet(ident, about):
+                """What a team's poster goes by, and how it is laid out."""
+                return (facts, poll["key"], ident, about, wide, height, look), \
+                    lambda logos: RkPoster(facts, poll, wide, height, logos, ident, about,
+                                           phosphor)
+            about = self.rk_about(facts, poll, pick)
+            poster, words = self.rk_page("poster", *sheet(pick, about))
+            if rk_whole(about) and not any(self._rk_held[name]["coming"]
+                                           for name in ("wall", "poster")):
+                self.rk_ahead(facts, poll, pick, sheet)
+        except Exception as error:  # noqa: BLE001 - never crash the TUI: the lists
+            self._rk_ready = False
+            if self._rk_failed != league:
+                self._rk_failed = league
+                self.status_message = ("Five by Five could not be drawn "
+                                       f"({type(error).__name__}).")
+            return False
+        self._rk_drawn, self.under_stays = (facts, poll, pick), True
+        self.draw_lines(cards, top, 1, height, edge + 1, 0)
+        self.draw_lines(words, top, 2 + edge, height, wide, 0)
+        self.wheel(top, top + height, 0, width, lambda: self.rk_turn(True), lambda: None,
+                   times=1)
+        for ident, x, y, w, h in wall.picks:
+            for row in range(y, min(height, y + h)):
+                self.hot(top + row, 1 + x, 1 + x + w, lambda i=ident: self.click_rk(i),
+                         lambda i=ident: self.click_rk(i, True))
+        for key, x, row, w in wall.tabs:
+            self.hot(top + row, 1 + x, 1 + x + w, lambda key=key: self.rk_show(key))
+        for row in range(height):
+            self.hot(top + row, 2 + edge, width - 1, lambda i=poster.pick: self.rk_open(i))
+        return True
+
+    def rk_facts(self):
+        """(the sport's RkFacts, whether its first page waits for an answer): kept while every
+        answer they go by is the same one, and while a new one is on its way."""
+        league, waiting, answers = self.league, [], []
+
+        def keep(name, result, make=None):
+            """An answer, or what `make` makes of it, made once."""
+            data = result.data
+            if data is None and result.loading:
+                waiting.append(name)
+            data = data if make is None or data is None else self.rk_made(name, (data,), make)
+            answers.append(data)
+            return data
+        polls = keep("polls", self.fetcher.get(
+            ("rkpolls", league), Loader(RK_HOST, rk_polls, league), ttl=1800, retry=120))
+        teams = keep("teams", self.load_teams(), lambda data: rk_teams(league, data))
+        table = keep("standings", self.load_standings(), rk_records)
+        groups, votes, colours = self.team_groups() if table else None, None, None
+        answers.append(groups)
+        if RK_NCAA.get(league, ("", "", ""))[2]:
+            votes = keep("votes", self.rk_ncaa_lists(), lambda data: data["votes"])
+        if league in ONE_POLL_LEAGUES:          # ESPN has no second colour of theirs there
+            url, spare = self.api.teams("cbb")
+            colours = keep("colours", self.fetcher.get(
+                ("teams", "cbb"), url, ttl=86400, fallbacks=spare), lambda data: {
+                    team["location"]: team["alt_color"] for team in parse_teams(data)
+                    if team.get("alt_color")})
+        key, kept = (league, Date.today()), self._rk_facts
+        here = kept[2] if kept and kept[0][0] == league else None
+        if polls is None or not teams:
+            return here, not here and bool({"polls", "teams"} & set(waiting))
+        if not here and self.rk_waits(waiting):     # rather than change under your eyes
+            return None, True
+        if not here or kept[0] != key or len(kept[1]) != len(answers) or \
+                any(a is not b for a, b in zip(kept[1], answers)):
+            here = RkFacts(league, polls, teams, groups,
+                           table[1] if table and table[0] == polls["year"] else None,
+                           votes or (), colours)
+            self._rk_facts = key, answers, here
+        return here, False
+
+    def rk_waits(self, waiting):
+        """Whether the page waits a few seconds more for the answers it can do without."""
+        league, now = self.league, time.monotonic()
+        if not self._rk_since or self._rk_since[0] != league:
+            self._rk_since = league, now
+        return bool(waiting) and now - self._rk_since[1] < 6
+
+    def rk_made(self, name, sources, make):
+        """What `make` makes of some answers, kept while they are the same ones."""
+        held = self._rk_kept.get(name)
+        if not held or len(held[0]) != len(sources) or \
+                any(a is not b for a, b in zip(held[0], sources)):
+            held = self._rk_kept[name] = sources, make(*sources)
+        return held[1]
+
+    def rk_ncaa_lists(self):
+        return self.fetcher.get(("rkncaa", self.league),
+                                Loader(urllib.parse.urlsplit(NCAA_API).netloc, rk_ncaa,
+                                       self.league), ttl=3600, retry=300)
+
+    def rk_stars(self, facts):
+        """The ids of the sport's favourites, in their order."""
+        league = self.league
+        picked = [(entry.get("id"), entry.get("abbr"), entry.get("name"))
+                  for entry in self.favorites.get(family(league)) or []]
+        kept = self._rk_stars
+        if not kept or kept[0] is not facts or kept[1] != picked:
+            ranks = {ident: fav_rank(self.favorites, league, team["own"])
+                     for ident, team in facts.teams.items()} if picked else {}
+            kept = self._rk_stars = facts, picked, tuple(sorted(
+                (ident for ident, rank in ranks.items() if rank >= 0), key=ranks.get))
+        return kept[2]
+
+    def rk_pick(self, facts, poll, stars):
+        """The picked team: yours as long as the poll has it, else the first favourite in it or
+        its No. 1."""
+        order = [row["id"] for row in facts.rows(poll)][:25]
+        chosen = self.rk_sel.get(self.league)
+        return chosen if chosen in order else \
+            next((ident for ident in stars if ident in order), order[0])
+
+    # -- what is known of the picked team
+
+    def rk_about(self, facts, poll, pick, ahead=False):
+        """The picked team's part of the poster (RkPoster's `about`): what is here already at
+        once, the rest asked for when the pick has rested on it a moment. `ahead`: another
+        team's, asked for now."""
+        league, year, now = self.league, facts.year, time.monotonic()
+        rest = self._rk_rest
+        if not ahead and (not rest or rest[0] != (league, pick)):
+            rest = self._rk_rest = (league, pick), now
+        rested = ahead or pick != self.rk_sel.get(league) or now - rest[1] >= RK_REST
+        if not rested:
+            self.sx_again(rest[1] + RK_REST)
+
+        def ask(key, loader, ttl):
+            """(an answer, whether it is on its way)."""
+            if not rested and self.fetcher.peek(key) is None:
+                return None, True
+            result = self.fetcher.get(key, loader, ttl=ttl, retry=300)
+            return result.data, result.data is None and result.loading
+
+        def schedule(ident, past=False):
+            if past:
+                return ask(("rkpast", league, ident, year),
+                           Loader(SITE_HOSTS[0], rk_past, league, ident, year), 12 * 3600)
+            data, coming = ask(("schedule", league, ident), Loader(
+                SITE_HOSTS[0], espn_team_schedule, league, ident), 600)
+            return None if data is None else data.get("games") or [], coming
+        both = [pick] + [ident for ident, other in facts.twins.items() if other == pick]
+        games, coming = schedule(pick, facts.over)
+        if games == [] and len(both) > 1:           # its games are under its other number
+            games, coming = schedule(both[1], facts.over)
+        if league in RK_LATE and (facts.over or Date.today() >= Date(year, *RK_LATE[league][0])):
+            late, more = ask(("rklate", league, year),
+                             Loader(SITE_HOSTS[0], rk_late, league, year), 1800)
+            coming = coming or more
+            if late and games is not None:
+                games = self.rk_made("late", (late, games), lambda late, games: rk_with_late(
+                    games, *(late.get(ident) or [] for ident in both)))
+        about = {"games": None if coming else games or [], "live": self.rk_live(both),
+                 "coming": None, "ranks": self.rk_places(facts, pick, ask),
+                 "best": self.rk_people(pick, year, ask), "faces": {},
+                 "large": self.rk_large(facts.team(pick), lambda: rested)}
+        if facts.over:
+            following, coming = schedule(pick)
+            about["coming"] = None if coming else facts.coming(following or [])
+        elif about["games"] is not None:
+            about["coming"] = facts.coming(about["games"])
+        for person in about["best"] or []:
+            face = self.rk_face(person, year)
+            if face is not None:
+                about["faces"][person["id"]] = face
+        return about
+
+    def rk_live(self, both):
+        """The picked team's game under way off the scoreboard or today's slate, or None.
+        `both`: its numbers."""
+        today = self._slate.get(self.league) or (None, ())
+        for event in [*self.standings_games()[0], *today[1]]:
+            side = next((side for side in OTHER_SIDE
+                         if str(event[side].get("id") or "") in both), None)
+            if side and event.get("state") == "in":
+                us, them = event[side], event[OTHER_SIDE[side]]
+                return {"date": event.get("date") or "", "state": "in", "result": "",
+                        "home": side == "home", "neutral": bool(event.get("neutral")),
+                        "us": _int(us.get("score")), "them": _int(them.get("score")),
+                        "opp": them.get("abbr") or "", "opp_id": str(them.get("id") or ""),
+                        "opp_name": them.get("short") or them.get("name") or "",
+                        "opp_logo": them.get("logo") or "", "detail": status_text(event),
+                        "note": "", "tv": (event.get("broadcast") or "").partition(",")[0]}
+        return None
+
+    def rk_places(self, facts, pick, ask):
+        """{a computer's ranking: the picked team's place in it, 0 for none, None while it is on
+        its way}; one that is not to be had, or of another season, is left out."""
+        league, year, out = self.league, facts.year, {}
+        if league == "cfb":
+            data, coming = ask(("rkfpi",), Loader("site.web.api.espn.com", rk_fpi), 6 * 3600)
+            if coming:
+                out["FPI"] = None
+            elif data and data["year"] == year:
+                out["FPI"] = data["ranks"].get(pick, 0)
+        elif league == "chky":
+            data, coming = ask(("chkynpi",), Loader(CHN_HOST, chky_npi), 1800)
+            if coming:
+                out["NPI"] = None
+            elif data and data[0]["season"] == year:
+                out["NPI"] = next((row["rank"] for row in data if row["id"] == pick), 0)
+        elif league in RK_NCAA:
+            result, name = self.rk_ncaa_lists(), RK_NCAA[league][0]
+            computer = (result.data or {}).get("computer")
+            if result.data is None and result.loading:
+                out[name] = None
+            elif computer and rk_season_of(league, computer["day"]) == year:
+                out[name] = self.rk_made("computer", (facts, computer), rk_computer).get(pick, 0)
+        if league in ("cbb", "wcbb"):
+            data, coming = ask(("rkbpi", league, pick, year),
+                               Loader(RK_HOST, rk_bpi, league, pick, year), 6 * 3600)
+            if data or coming:
+                out["BPI"] = None if coming else data
+        return out
+
+    def rk_people(self, pick, year, ask):
+        """The picked team's best players (rk_best), None while they are on their way."""
+        league = self.league
+        if league in RK_BEST:
+            people, coming = ask(("rkbest", league, pick, year),
+                                 Loader(RK_HOST, rk_best, league, pick, year), 3 * 3600)
+        elif league == "chky":
+            lines, coming = ask(("chnstats", pick), Loader(CHN_HOST, chn_team_stats, pick),
+                                6 * 3600)
+            roster, more = ask(("chnplayers", pick), Loader(CHN_HOST, chn_team_players, pick),
+                               6 * 3600)
+            coming = coming or more
+            people = self.rk_made("skaters", (lines, roster), lambda lines, roster: rk_skaters(
+                lines, roster or [])) if lines and not coming else []
+        else:
+            return []
+        return None if coming else people or []
+
+    def rk_face(self, person, year):
+        """The name a player's photo is held by, '' where there is none, None on its way."""
+        if not person["photo"]:
+            return ""
+        name = f"rk-{self.league}-{year}-{re.sub(r'[^A-Za-z0-9-]', '', person['id'])}"
+        held = self.gt_pictures.want(name, sx_sized(person["photo"], 350), make=rk_photo)
+        return held or ("" if name in self.gt_pictures.none else None)
+
+    def rk_logo(self, team):
+        """(a team's logo ready for a page as RkLogos has it, or None; whether it is still on
+        its way)."""
+        if "off" in (self.team_logos, self.logo_style):
+            return None, False
+        png = self.logos.get(self.league, team, raw=True)
+        if png is None:
+            return None, not self.logos.missing(self.league, team, raw=True)
+        held = self._rk_logos.get(self.league, team, png)
+        return held, held is None
+
+    def rk_large(self, team, when):
+        """The name the picked team's large logo is held by, '' without one, None while it is on
+        its way: asked for once `when()` says so. (College baseball's cap marks have no other
+        size.)"""
+        league, size = self.league, 500 if self.cell[1] > 24 else 360
+        if league == "cbase" or "off" in (self.team_logos, self.logo_style):
+            return ""
+        urls = [url for group in logo_groups(league, team, size) for url in group]
+        found = self.sx_stored("corner", {
+            "id": f"sx-{league}-{self.logos._ident(league, team)}-{size}", "urls": urls}, True,
+            when, self.sx_pictures()) if urls else False
+        return None if found is None else gt_hold("rk-" + found[0], found[1]) if found else ""
+
+    # -- the two pages on screen
+
+    def rk_page(self, name, sign, make, pick=None):
+        """(the wall or the poster as it is laid out, its lines to draw over its pictures): made
+        anew only when what it says (`sign`) or a logo on it changes, and drawn once its
+        pictures are painted (lay_page). `pick`: whose card has the wall's light."""
+        kept, now = self._rk_pages.get(name), time.monotonic()
+        stale = not kept or kept["sign"] != sign
+        if not stale and kept["wanted"]:        # logos land one by one: a few at a time
+            here = [self.rk_logo(team) for team in kept["wanted"].values()]
+            stale = any(held for held, _ in here) and (
+                now - kept["at"] > 0.6 or not any(coming for _, coming in here))
+        if stale:
+            kept = self._rk_pages[name] = self._rk_next \
+                if self._rk_next and self._rk_next["sign"] == sign else self.rk_laid(sign, make)
+        if pick and kept.get("pick") != pick:
+            kept.update(pick=pick, lit=kept["page"].lit(pick))
+            self.rk_light(kept["lit"])
+        page = kept["lit"] if pick else kept["page"]
+        if self._rk_held.get("league") != self.league:
+            self._rk_held = {"league": self.league}
+        found = self.lay_page(self._rk_held, name, (page.W, page.H, self.crt_phosphor), page,
+                              kept["lines"])
+        if not found:
+            raise ValueError("no picture")
+        held = self._rk_held[name]
+        if held["coming"]:                      # looked at again as soon as the last one is made
+            left = [part for index, part in enumerate(held["coming"]["page"].parts)
+                    if index not in held["coming"]["made"]]
+            if left:
+                self._sx_awaits = left[-1].key() + (max(4, int(round(self.cell[0]))),
+                                                    max(8, int(round(self.cell[1]))))
+        return page, found[1]
+
+    def rk_laid(self, sign, make):
+        """A page laid out, as rk_page keeps it."""
+        wanted = {}
+
+        def logos(team):
+            held, coming = self.rk_logo(team)
+            if coming:
+                wanted[team["id"]] = team
+            return held
+        page = make(logos)
+        return {"sign": sign, "wanted": wanted, "at": time.monotonic(), "page": page,
+                "lines": page.close()}
+
+    def rk_light(self, page):
+        """The rows of cards the light has moved in, painted at once where only the light is new
+        in them (a hundredth of a second each): it is on the next card in the frame after the
+        key, whatever else is in the making."""
+        cell = max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1])))
+        for part in page.parts:
+            if not self.sheets.ready(part.key() + cell) and part.quick(*cell):
+                self.sheets.put(part.key() + cell, part.png(*cell))
+
+    def rk_ahead(self, facts, poll, pick, sheet):
+        """The poster of the team that the next key goes to, the way the pick went last, made
+        while this one is looked at, once nothing of it is on its way: its games and players
+        are asked for, and when they are here its pictures. `sheet`: draw_rk's."""
+        order = [row["id"] for row in facts.rows(poll)][:25]
+        at, now = order.index(pick) + self.rk_way, time.monotonic()
+        if not 0 <= at < len(order):
+            return
+        what = sheet(order[at], None)[0]
+        if not self._rk_next or self._rk_next["what"] != what:
+            self._rk_next = {"what": what, "since": now, "sign": None}
+        if self._rk_next["sign"]:
+            return                              # it is there
+        about = self.rk_about(facts, poll, order[at], True)
+        if not rk_whole(about):
+            return                              # drawn again as each answer comes
+        laid = self.rk_laid(*sheet(order[at], about))
+        if laid["wanted"] and now - self._rk_next["since"] < 4:
+            return                              # and each logo of the teams it played
+        self._rk_next.update(laid)
+        cell = max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1])))
+        for part in reversed(laid["page"].parts):
+            self.sheets.get(part.key() + cell, lambda part=part: part.png(*cell))
+
+    def rk_lists(self, polls):
+        """What the tab's second page has in college hockey, baseball and softball: (ESPN's
+        answer, `polls`, made ready by rk_plain, what is beside its one poll by rk_beside), or
+        the answer alone where the rest cannot be made of it."""
+        league, name = self.league, RK_NCAA[self.league][0] or "NPI"
+        try:
+            teams = self.rk_made("teams", (self.load_teams().data,),
+                                 lambda data: rk_teams(league, data))
+            answer = self.fetcher.get(("chkynpi",), Loader(CHN_HOST, chky_npi), ttl=1800) \
+                if league == "chky" else self.rk_ncaa_lists()
+            rows, day = rk_official(league, answer.data, polls)
+            listed = self.rk_made("listed", (rows, teams, polls), rk_listed) if rows else None
+            return rk_plain(league, polls, teams), rk_beside(
+                league, polls, self.team_groups(), listed and (name, listed, day), teams,
+                self.favorites)
+        except Exception:  # noqa: BLE001 - never crash the TUI: the poll as it came
+            return polls, ()
+
+    # -- its keys and the mouse
+
+    def handle_rankings_key(self, key):
+        """The Rankings tab's keys, True when the key was one of them. On Five by Five j / k
+        pick the next team or the one before, the arrows go by where the cards are, h / l show
+        another poll, enter opens the picked team's page; PgDn, J and End go on to the lists.
+        There esc goes back, and up, K, PgUp and Home do from their top."""
+        league, shown = self.league, self._rk_drawn
+        if self.rankings_team and self.rankings_team[0] == league:
+            if key in (27, curses.KEY_BACKSPACE, 127, 8):
+                return self.close_team_page()
+            return self.handle_team_style_key(key) or \
+                self.handle_schedule_key(key, self.rankings_team[1])
+        if not shown:
+            if self._rk_ready and self.rk_more == league and (key == 27 or key in (
+                    curses.KEY_PPAGE, curses.KEY_HOME, curses.KEY_UP, ord("k"), ord("K")) and
+                    not self.scroll["Rankings"]):
+                self.rk_turn(False)
+                return True
+            return False
+        facts, poll, pick = shown
+        if key in (curses.KEY_NPAGE, curses.KEY_END, ord("J"), ord("G")):
+            self.rk_turn(True)
+            return True
+        order = [row["id"] for row in facts.rows(poll)][:25]
+        moves = {ord("j"): 1, ord("k"): -1, curses.KEY_RIGHT: 1, curses.KEY_LEFT: -1,
+                 curses.KEY_DOWN: 5, curses.KEY_UP: -5, curses.KEY_PPAGE: -25, ord("K"): -25,
+                 curses.KEY_HOME: -25}
+        if key in moves:
+            at, step = order.index(pick), moves[key]
+            if abs(step) != 5 or 0 <= at + step < len(order):
+                self.rk_choose(order[clamp(at + step, 0, len(order) - 1)])
+                self.rk_way = step if step > -25 else 1
+            return True
+        if key in (ord("h"), ord("l")):
+            keys = [one["key"] for one in facts.polls]
+            if len(keys) > 1:
+                self.rk_show(keys[(keys.index(poll["key"]) + (1 if key == ord("l") else -1)) %
+                                  len(keys)])
+            return True
+        if key in (10, 13, curses.KEY_ENTER):
+            self.rk_open(pick)
+            return True
+        return False
+
+    def rk_choose(self, ident):
+        self.rk_sel[self.league] = ident
+        self.dirty = True
+
+    def rk_show(self, key):
+        """Another of the sport's polls."""
+        self.rk_poll[self.league] = key
+        self.dirty = True
+        return False
+
+    def rk_open(self, ident):
+        """A team's page, over the tab; college baseball has none yet."""
+        facts, league = (self._rk_drawn or self._rk_facts[2:])[0], self.league
+        if not team_schedules(league):
+            self.status_message = "College baseball has no team pages yet."
+            return False
+        self.rk_choose(ident)
+        other = next((other for other, one in facts.twins.items() if one == ident), None)
+        if other and self.fetcher.peek(("schedule", league, other)):
+            ident = other                       # the number its games are under
+        team = facts.teams.get(ident, facts.team(ident))["own"]
+        self.rankings_team = league, dict(team)
+        self.sched_cursor.pop((league, team["id"]), None)
+        self.scroll["Schedule"] = 0
+        self._team_hello = team.get("name") or team.get("abbr")
+        self.dirty = True
+        return True
+
+    def click_rk(self, ident, open_it=False):
+        """A click on a card picks its team, a second one opens its page."""
+        again = self.clicked_again("ranked", self.league, ident)
+        if again or open_it:
+            return self.rk_open(ident)
+        self.rk_choose(ident)
+        return False
+
+    def rk_turn(self, more):
+        """To the lists, the tab's second page (`more`), or back."""
+        self.rk_more = self.league if more else None
+        self.scroll["Rankings"] = 0
+        self.dirty = True
+        return False
+
+    def rk_wheel(self):
+        """The wheel turned up over the lists: up them, and from their top back to the page
+        before them."""
+        if self.rk_more != self.league:
+            return                              # the rest of the notch that went back
+        self.handle_key(curses.KEY_UP)
 
     # -- and the sports without teams: its list, the profile beside it --------------
 
@@ -180804,28 +183210,45 @@ class App:
         line = line or espn_line_as_book(event.get("line") or event.get("line_raw"))
         return bracket_odds_text(line, event)
 
-    # -- college football's and basketball's Rankings tab (8.11.0) ----------
+    # -- the Rankings tab's lists (8.11.0), its second page since 8.47.0 -----
 
     def rankings_view_lines(self, width):
         """The Rankings tab's lines (rankings_lines): every poll, then college
         football's field by seed (cfp_field_lines, from the bracket's own
-        makings) or the men's seed lines and ranked teams by conference."""
+        makings) or the men's seed lines and ranked teams by conference; in
+        college hockey, baseball and softball what is beside the poll."""
         league = self.league
         url, spare = self.api.rankings(league)
         polls = self.fetcher.get(("rankings", league), url, ttl=1800, fallbacks=spare)
-        extra = []
-        if polls.data and league == "cfb":
-            extra = cfp_field_lines(self.cfp_info(), width, self.favorites)
-        elif polls.data and league == "cbb":
-            extra = cbb_seed_lines(polls.data, self.load_standings().data, league, width,
-                                   self.favorites)
-        return rankings_lines(league, polls.data, width, self.favorites, extra,
-                              loading=polls.loading and not polls.data, error=polls.error)
+        data, extra, beside, field = polls.data, [], (), None
+        standings = self.load_standings().data if data else None
+        if data and league == "cfb":
+            try:
+                field = self.cfp_info()
+            except Exception:  # noqa: BLE001 - never crash the TUI: the polls alone
+                pass
+        if standings:                       # 8.47.0: today's records, as on Five by Five
+            try:
+                table = self.rk_made("standings", (standings,), rk_records)
+                data, field = self.rk_made("current", (data, field, table), rk_current)
+            except Exception:  # noqa: BLE001 - never crash the TUI: the polls' own records
+                pass
+        if field:
+            extra = cfp_field_lines(field, width, self.favorites)
+        elif data and league == "cbb":
+            extra = cbb_seed_lines(data, standings, league, width, self.favorites)
+        elif data and league in ONE_POLL_LEAGUES:
+            data, beside = self.rk_lists(data)
+        return rankings_lines(league, data, width, self.favorites, extra,
+                              loading=polls.loading and not polls.data, error=polls.error,
+                              beside=beside)
 
     def draw_rankings(self, top, height, width):
-        """College football's and basketball's Rankings tab (8.11.0): one
-        pane, scrolling, at every width."""
+        """The Rankings tab's lists (8.11.0): one pane, scrolling, at every
+        width; the wheel goes back up from them to Five by Five."""
         key = self.tab_name
+        if self._rk_ready:
+            self.wheel(top, top + height, 0, width, curses.KEY_DOWN, self.rk_wheel)
         lines = self.rankings_view_lines(width - 4)
         self.draw_box(top, 0, height, width, f"{LEAGUES[self.league]['name']} rankings",
                       "accent")
@@ -185138,10 +187561,14 @@ class App:
 
     def close_team_page(self):
         """Back to the standings from a team's page (a click on 'The
-        standings', top left), or to the banners it was opened from."""
-        if raf_opened(self):
-            self.tab = self.tabs.index("Favorites")
-        self.standings_team = None
+        standings', top left), or to the banners or (8.47.0) the rankings it was
+        opened from."""
+        if self.tab_name == "Rankings":
+            self.rankings_team = None
+        else:
+            if raf_opened(self):
+                self.tab = self.tabs.index("Favorites")
+            self.standings_team = None
         self.dirty = True
         return True
 
@@ -185737,12 +188164,22 @@ class App:
         if tab in ("Playoffs", "Medal Round", "Title Race"):
             if league in RANKINGS_LEAGUES:
                 # 8.11.0: the polls on their own tab, the title odds on Betting
-                return [("j/k", "scroll"), (RANKINGS_KEY, "rankings"),
-                        ("9 o", "title odds"), ("p", "league"), ("r", "refresh")] + tail
+                return [("j/k", "scroll"), (RANKINGS_KEY, "rankings")] + (
+                    [("9 o", "title odds")] if league in TITLE_ODDS_POPUP else []) + \
+                    [("p", "league"), ("r", "refresh")] + tail
             return [("j/k", "scroll"), ("p", "league"), ("r", "refresh")] + tail
         if tab == "Rankings" and league in RANKINGS_LEAGUES:
-            return [("j/k", "scroll"), ("8", "bracket"), ("p", "league"),
-                    ("r", "refresh")] + tail
+            if self.rankings_team and self.rankings_team[0] == league:
+                return self.team_page_hints([("esc", "rankings")]) + tail
+            hints = [("j/k", "scroll")]
+            if self._rk_drawn:                          # 8.47.0
+                hints = [("j/k", "team")] + (
+                    [("h/l", "poll")] if len(self._rk_drawn[0].polls) > 1 else []) + (
+                    [("enter", "team page")] if team_schedules(league) else []) + [
+                    ("PgDn", "every list")]
+            elif self._rk_ready:
+                hints = [("PgUp", "five by five")] + hints
+            return hints + [("8", "bracket"), ("p", "league"), ("r", "refresh")] + tail
         if tab == "Medals":
             return [("j/k", "scroll"), ("e", "sport"), ("h/l", "Games")] + tail
         if tab == "Betting":
@@ -186504,6 +188941,8 @@ class App:
             return True
         elif self.tab_name == "Standings" and self.handle_standings_key(key):
             return True
+        elif self.tab_name == "Rankings" and self.handle_rankings_key(key):
+            return True                                 # 8.47.0
         elif self.tab_name == "Stats" and self.handle_stats_key(key):
             return True
         if self.tab_name == "Settings" and self.handle_settings_key(key):
@@ -186547,7 +188986,8 @@ class App:
         elif key == ord("O"):
             self.tab = tabs.index("Settings")
         elif key == ord(RANKINGS_KEY) and self.league in RANKINGS_LEAGUES:
-            # 8.11.0: college football's and basketball's every poll
+            # 8.11.0: college football's and basketball's every poll; 8.47.0:
+            # every college sport's
             self.tab = tabs.index("Rankings")
         elif key == ord("C"):
             self.open_calendar()
@@ -194950,6 +197390,30 @@ def fetch_first(pair, timeout):
     raise last
 
 
+def oneshot_lists(api, league, data, standings, timeout, favorites):
+    """What --rankings prints in college hockey, baseball and softball (8.47.0): the
+    poll (rk_plain) and what is beside it (rk_beside); a part that does not come is
+    left out."""
+    def get(source):
+        try:
+            return fetch_first(source, timeout) if isinstance(source, tuple) else source(timeout)
+        except Exception:  # noqa: BLE001 - the poll without it
+            return None
+    listed = get(api.teams(league))
+    teams, name = rk_teams(league, listed), RK_NCAA[league][0] or "NPI"
+    groups = {ident: group_names(path, league)
+              for ident, (_, _, path) in standings_rows(standings).items()}
+    if league != "chky":
+        hoops = get(api.standings("cbb" if league == "cbase" else "wcbb"))
+        if hoops:
+            lend_groups(groups, hoops, listed, league)
+    rows, day = rk_official(league, get(chky_npi if league == "chky" else lambda seconds: rk_ncaa(
+        league, seconds)), data)
+    return rk_plain(league, data, teams), rk_beside(
+        league, data, groups, rows and (name, rk_listed(rows, teams, data), day), teams,
+        favorites)
+
+
 def oneshot_core_lines(api, league, events, timeout, wait=None):
     """Fetch core odds for live games in parallel, for a one-shot print."""
     fetcher = Fetcher(workers=6, timeout=timeout)
@@ -195216,22 +197680,32 @@ def run_oneshot(config, args):
             show(cli_read(config, args, max(60, term_width - 1), timeout))
             return 0
         if args.rankings:
-            # 8.11.0: college football's and basketball's Rankings tab
+            # 8.11.0: college football's and basketball's Rankings tab; 8.47.0:
+            # every college sport's
             if league not in RANKINGS_LEAGUES:
-                sys.stderr.write(f"{APP}: --rankings wants -L cfb, cbb or wcbb\n")
+                sys.stderr.write(f"{APP}: --rankings wants a college sport: -L cfb, cbb, wcbb, "
+                                 "chky, cbase or csoft\n")
                 return 1
             wide = max(60, term_width - 2)
             data = fetch_first(api.rankings(league), timeout)
-            extra = []
+            extra, beside, standings = [], (), None
             try:
-                if league == "cfb":
-                    extra = cfp_field_lines(oneshot_cfp(api, timeout), wide, favorites)
+                standings = fetch_first(api.standings(league), timeout)
+            except Exception:  # noqa: BLE001 - the polls' own records, then
+                pass
+            try:
+                field = oneshot_cfp(api, timeout) if league == "cfb" else None
+                if standings:
+                    data, field = rk_current(data, field, rk_records(standings))
+                if field:
+                    extra = cfp_field_lines(field, wide, favorites)
                 elif league == "cbb":
-                    extra = cbb_seed_lines(data, fetch_first(api.standings(league), timeout),
-                                           league, wide, favorites)
+                    extra = cbb_seed_lines(data, standings, league, wide, favorites)
+                elif league in ONE_POLL_LEAGUES:
+                    data, beside = oneshot_lists(api, league, data, standings, timeout, favorites)
             except Exception:  # noqa: BLE001 - the polls alone, then
                 extra = []
-            show(rankings_lines(league, data, wide, favorites, extra))
+            show(rankings_lines(league, data, wide, favorites, extra, beside=beside))
             return 0
         if is_solo(league):
             # 8.3.0: F1, NASCAR, golf and tennis print their own screens
@@ -195647,8 +198121,8 @@ def make_parser():
                         help="print the playoff bracket (or the current playoff "
                              "picture) and exit")
     parser.add_argument("--rankings", action="store_true",
-                        help="print every poll of college football or basketball "
-                             "(-L cfb, cbb or wcbb; the Rankings tab) and exit")
+                        help="print every poll of a college sport (-L cfb, cbb, wcbb, chky, "
+                             "cbase or csoft; the Rankings tab's lists) and exit")
     parser.add_argument("--logo-test", action="store_true",
                         help="print a team's badge, every meter look, then its logo "
                              "drawn in each style, to see which ones your terminal font "
