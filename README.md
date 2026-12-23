@@ -51,6 +51,10 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The Tale of the Tape for an NFL game: the score in light bulbs between the logos, a lamp for each number a team won, every number down the middle with a bar on each side, each team's four best with their photos, and the win probability along the foot](screenshots/game-stats-football.png) | ![The Tale of the Tape for an NBA game: shooting, where the points came from, rebounds, passing, defense and who was in charge, between each team's four best](screenshots/game-stats-basketball.png) | ![The Tale of the Tape for an NHL game: shots, goaltending, special teams and the puck, each team's three best skaters and goalie, and who was in front goal by goal](screenshots/game-stats-hockey.png) |
 
+| Boxscore: The Lineups, basketball | Boxscore: The Lineups, football | Boxscore: The Scorebook, hockey |
+| --- | --- | --- |
+| ![The Boxscore tab in The Lineups style, an NBA game: both starting fives at their places on the court with their photos, names and numbers, the benches beside them, and along the foot the game's best player in full: every number, when in the game each came, his season and his last ten games](screenshots/boxscore-lineups-basketball.png) | ![The Lineups for an NFL game: each offence against the other team's defence on a field of its own, the players with the best games at their places, and the game's best player in full between the lists of everybody else](screenshots/boxscore-lineups-football.png) | ![The Boxscore tab in The Scorebook style, an NHL game: a page for each team, its lines and pairs with every shift, goal, assist, shot and penalty of each player on a strip of the game beside his numbers, and the goalie's saves under them](screenshots/boxscore-scorebook-hockey.png) |
+
 | Scouting: The Chalkboard | Scouting: The Pregame Show | Scouting: The Scout's Report |
 | --- | --- | --- |
 | ![The Scouting tab in The Chalkboard style, an NFL game: the field in chalk with a plate for each matchup where it is played, in the colour of the team with the edge, over each team's key players, who is out and sportst's call](screenshots/07-scouting-report.png) | ![The Scouting tab in The Pregame Show style, an NBA game: the start in light bulbs, one bar for who is favoured, three keys a team, star against star, each team's last five games and who is out](screenshots/scouting-pregame-show.png) | ![The Scouting tab in The Scout's Report style, an NHL game: a page a team with its letter grades, its numbers on sliders, what it does well, where to hurt it and its season as bars, and the verdict between them](screenshots/scouting-scouts-report.png) |
@@ -240,7 +244,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.27.0
+sportst --version               # sportst 8.28.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -293,7 +297,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.27.0
+py sportst --version            # sportst 8.28.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -308,7 +312,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.26.0 to 8.27.0)
+### Upgrading from an earlier version (for example 8.27.0 to 8.28.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -332,10 +336,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.27.0
+sportst --version               # sportst 8.28.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.27.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.28.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -498,7 +502,16 @@ The scouting report for the picked game (section 7), in one of three styles: The
 
 ### Boxscore (3)
 
-The home team on the left and the away team on the right, scrolling together: batting and pitching, skaters and goalies, or passing, rushing, receiving and defence. Tables too wide for half the screen drop their least useful columns.
+Every player of the game, in one of two styles. Y turns one into the other, as a click on a style's name in the head does, and the one you leave it in is used for every sport and league (Settings → Game day → Boxscore style too).
+
+- **The Lineups**, the one it starts with: who played, where, and what each of them did. Both teams stand at their places, each player with his photo, his name on a plate in his team's colour and his main numbers, gold where one is the game's best. Basketball has the two starting fives on the court, with the benches and who did not play beside it; hockey the first line, the first pair and the goalie of each team on the rink, with everybody else beside it (in the NHL the real lines and pairs, worked out from the league's shift chart, with their time on the ice together); soccer each eleven in its formation, with who came on, when and for whom; football each offence against the other team's defence, the best game at each place, with everybody else, the kicks and the returns under them; baseball the two starting nines on their diamonds, with the bench and the bullpen. Along the foot is one player in full, the game's best until you pick another: every number of his game, when in it each came, his season and his last ten games.
+- **The Scorebook**: every number of every player, on a page for each team with its columns in plain words, the game's best in gold and the team's best in white. A strip beside each name is the game from left to right: when he was on, and a mark for each basket, goal, assist, shot, penalty or gain. In baseball each time at bat stands under its inning instead, a hit on the team's colour and a home run on white, with the pitchers beside the batters; football has both defences, the kicks and the returns under the players with the ball. The game's best three stand along the foot where there is room, and a player you pick takes the score's place.
+
+A game being played is drawn as it stands and follows the play. Picking the player already shown in full (a second click, or enter) opens his card in the tables, which are the second page of both styles (PgDn). College baseball and softball, Minor League Baseball and the Olympics have both styles too, though no cards; Minor League players have their photos, numbers, seasons and last games.
+
+The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. Anywhere else the tab is its tables alone.
+
+**The tables.** The home team on the left and the away team on the right, scrolling together: batting and pitching, skaters and goalies, or passing, rushing, receiving and defence. Tables too wide for half the screen drop their least useful columns.
 
 **A player's card** (NHL, AHL, men's college hockey, NBA, WNBA, men's and women's college basketball, NFL, college football, MLB, MLS, the NWSL and the Premier League). j / k pick a player and his card opens along the bottom: his photo (a picture in Kitty, Ghostty or WezTerm, blocks with Team logos set to drawn, otherwise his number on a badge); who he is (number, position, height, weight, age, shoots or bats and throws, birthplace, draft, season); his line in this game; his season with his league rank where he is in the top 25; his last ten as bars (a soccer player's goals, a keeper's saves); and, with the room, his games this season. Basketball adds **his night** (points by period, every basket and assist) and, on the bigger card (enter), **his shots** on a half court. Football's card opens from any of his rows and lists his other tables in short (rush 9-25 is nine carries for 25 yards). W opens his page on ESPN, theahl.com or College Hockey News and esc lets go. Profiles come from ESPN's player pages (HockeyTech's for the AHL; for college hockey, the team's roster and the player's career page at College Hockey News) and are kept for six hours. An MLS player's photo is MLS's own (its site has one of nearly every player, ESPN of fewer than half), a college hockey player's the one on his team's roster at College Hockey News. An MLS box score adds each player's minutes (MIN) and expected goals (xG); a college hockey one each skater's time on ice (TOI), once College Hockey News has the final box.
 
@@ -1124,7 +1137,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo (or your own photo of it, below) and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo and its track, a golf course drawn from its map in its own pop-up, and **Kim's** original 8-bit portrait;
-- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
@@ -1426,7 +1439,20 @@ In the article card:
 | PgUp, `k` | from the top of a box there, back to the tape (Home from anywhere) |
 | click | a player: his card in the Boxscore |
 
-### Boxscore tab: a player's card (NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS, NWSL, EPL)
+### Boxscore tab: The Lineups and The Scorebook
+
+| Key | Does |
+| --- | --- |
+| `Y` | the other style, for every league (a click on its name too) |
+| `j` `k` | pick the next / previous player, shown in full |
+| enter | his card, in the tables behind the style (leagues with cards, below) |
+| `W` | open his page in the browser |
+| esc | let go of him |
+| PgDn, `J` | on to the tables |
+| PgUp, `K` | from the top of the tables, back to the style (Home from anywhere) |
+| click | pick a player; click him again for his card |
+
+### Boxscore tab: the tables and a player's card (NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS, NWSL, EPL)
 
 | Key | Does |
 | --- | --- |
@@ -1681,6 +1707,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `extra_stat_sources` | `true` | fill the Stats and Scouting tabs from the NHL, MLB, AHL and NCAA stats services as well as ESPN; false uses ESPN alone (no college baseball stats then) |
 | `scouting_news` | `4` | headlines per team on Scouting; 0 hides the news |
 | `scouting_style` | `chalkboard` | how Scouting lays out a game, in every league (section 7): `chalkboard`, `pregame` or `report`; Y on the tab sets it |
+| `boxscore_style` | `lineups` | how the Boxscore lays out a game, in every league (section 6): `lineups` or `scorebook`; Y on the tab sets it |
 | `betting_book` | `avg` | avg (top-3 average), best, or one book: FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada; B sets it in the app |
 | `betting_top_books` | FanDuel, DraftKings, BetMGM | the three books averaged |
 | `betting_min_edge` | `3.0` | the edge (%) a bet needs to be a value pick (one star of five); two a third of the way to `betting_edge_warn`, three two thirds, then up to two more for a record of beating the closing line |
@@ -1833,15 +1860,15 @@ Every source is free and public: no key, no account.
 | Source | Host | Supplies |
 | --- | --- | --- |
 | ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT, MLS, the NWSL and the Premier League; each team's schedule; an F1 weekend's sessions, their running order and TV; tennis's matches, draws and rankings; soccer's season leaders for the Golden Boot; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news; each league's injury report (the NFL's, NBA's, WNBA's, NHL's and MLB's), for the Betting tab's news check |
-| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers (with a team's leaders, their photos and the team's numbers with their league ranks for a team's page in Focus), rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; the NASCAR Cup standings, for its drivers' photos |
-| ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds, MLS's, the NWSL's and the Premier League's team stats, and a match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers; every action's spot and minute, for the Plays tab's momentum, xG race and average positions; the College Football Playoff committee's rankings and its seeds, for college football's bracket; ESPN's predicted margin (and, in the NBA, total) for a game still to start, for the Betting tab's read, in the NFL, CFB, NBA, WNBA, CBB and WCBB |
+| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers (with a team's leaders, their photos and the team's numbers with their league ranks for a team's page in Focus), rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; the NASCAR Cup standings, for its drivers' photos; who a college baseball or softball player is, for the Boxscore |
+| ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds, MLS's, the NWSL's and the Premier League's team stats, and a match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers; every action's spot and minute, for the Plays tab's momentum, xG race and average positions; the College Football Playoff committee's rankings and its seeds, for college football's bracket; ESPN's predicted margin (and, in the NBA, total) for a game still to start, for the Betting tab's read, in the NFL, CFB, NBA, WNBA, CBB and WCBB; a college baseball or softball player's season, for the Boxscore |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
 | ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...), and the photos of NASCAR's Cup drivers, golfers and tennis players |
-| MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings, schedules, rosters, team and player numbers, and each level's postseason; each MLB game's park (where it is, its bearing to centre field, its roof) and the weather the park posts, for the Betting tab's read |
-| MLB's images | img.mlbstatic.com | Minor League team logos |
+| MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings, schedules, rosters, team and player numbers, and each level's postseason; each MLB game's park (where it is, its bearing to centre field, its roof) and the weather the park posts, for the Betting tab's read; and a minor leaguer's number, season and games, for the Boxscore |
+| MLB's images | img.mlbstatic.com | Minor League team logos, and the players' photos for the Boxscore |
 | The NHL's web API | api-web.nhle.com | the playoff bracket; every goal's clip; each game's three stars, coaches, scratches and officials; Canada's TV channels; and the live wire's goals, clock, power plays, empty nets, fights and majors |
-| The NHL's stats API | api.nhle.com | team shots, faceoff %, power play and penalty kill for the Stats and Scouting tabs |
+| The NHL's stats API | api.nhle.com | team shots, faceoff %, power play and penalty kill for the Stats and Scouting tabs; a game's shift chart, for the Boxscore's lines and pairs |
 | The NHL's images | assets.nhle.com | the three stars' headshots |
 | HockeyTech | lscluster.hockeytech.com | everything for the AHL: scores, the clock, box scores, play by play with every shot's spot, standings, stats, rosters, player profiles and photos, game previews, schedules and the Calder Cup bracket; the league's own open stats service, with the public key theahl.com uses (section 21) |
 | LeagueStat | assets.leaguestat.com | AHL team logos |
@@ -1892,6 +1919,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **Real pictures** use the Kitty graphics protocol's Unicode placeholders. A picture is sent once into one of twelve slots (200 to 211) and shows wherever cells hold U+10EEEE with that number as their 256-colour foreground and combining marks for the cell's row and column (past column 64 the mark is left off and the terminal counts on, so a picture can be 400 cells wide). To curses those cells are text, so image_cells() returns them as ordinary Lines and Graphics.flush() sends new pictures after curses draws the frame. Slots are keyed by content; the least recently shown is reused. A list's small logos are one picture per column (logo_strip, shrunk with scale_rgba), and cells on a highlighted row ask for the highlight's background (":s" on their style). title_picture() draws the title in pure Python in a few hundredths of a second.
 - **WezTerm** shows Kitty's pictures but not its placeholder cells, so there TERMINAL["placements"] is set and Graphics lays the pictures itself: App.put writes spaces where a picture goes and notes the cells (note_picture, cover_cells), and after curses draws the frame flush_laid() lays each picture over them with a=p (one placement a picture, cells joined into blocks by join, pictures under text at z -1 by lay_under) and deletes the ones that went. These placements carry no number on purpose: WezTerm copies a numbered placement into every cell another picture is laid on. The CRT glass follows the same rules (CrtGlass with placements=True): its still layers are one picture made once (build_seal, kitty_blend), the only numbered one, laid last; the flicker and hum bar are one picture of frames WezTerm plays itself (build_motion, kitty_loop); and settle() lays the lot again in order when something changed, at most once a second (CRT_MEND). The Windows bundle is that WezTerm with ConPTY 1.25 beside it (which passes the pictures' escape codes through untouched), an embedded Python, and a WezTerm config that sets SPORTST_PICTURES and keeps the cell size in SPORTST_CELL_FILE (read by told_cell()); its build script is attached to the release beside the zip.
 - **The Tale of the Tape** (Game Stats) is TAPE_SHEET: a line a number, with ESPN's key or the name of one worked out, its label, its kind (a count, made and tried, a share ...) and whether lower is better, so a new number is one line there. TapeFacts works a game out once (who won each, each side's best, how the game swung), TapePage lays it out in cells and, where pictures show, as shapes that tape_png draws off the main thread: one picture under the head, one under the rest, at z -2 so that logos and photos lie over them. tape_blocks() gives its second page the boxes with no number on it.
+- **The Boxscore's styles** share one reading of a game: BxNight says who played, when each was on, what each did and when, and each sport's lines, pairs, formation or batting order, from the same summary the tables use. BxLineups and BxScorebook lay it out as cells over shapes, painted off the main thread into a few wide pictures with the players' photos in them, so that twenty-odd photos take no picture slots of their own. A column of The Scorebook is one BxCol (its head, its word in full, its text and what ranks it), so a new number is one line there.
 - **A team's page** is built from season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines() for the plain page. The two styles start from TeamPageFacts (those numbers and the team's leaders, worked out once a frame) and draw on a canvas: tp_guide() the Media guide, its sections in tp_guide_sections() (each a title and a function giving its lines for the rows it is offered), and tp_focus() Focus, one function a view (tp_focus_schedule, tp_focus_season, tp_focus_table, tp_focus_players, tp_focus_outlook). A new section is one entry in tp_guide_sections() and a key in the column stacks of tp_guide().
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
