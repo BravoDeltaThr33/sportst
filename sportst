@@ -81088,15 +81088,19 @@ def bx_numbers(night, person):
 BX_THEM = {"his": "him", "her": "her"}
 
 
+# one of what does not only lose an s, or has none to lose
+BX_ONE = {"passes": "pass", "catches": "catch", "pitches": "pitch", "QB hurries": "QB hurry",
+          "plus/minus": "plus/minus", "for loss": "for loss", "a pass": "a pass"}
+
+
 def bx_unit(word, number):
     """What a number counts, for one of it: '1 block', '1 catch', '1 yard back'."""
-    if str(number) not in ("1", "1.0", "+1", "-1") or word in ("plus/minus", "for loss", "passes",
-                                                              "RBI"):
-        return {"passes": "pass"}.get(word, word) if str(number) == "1" else word
+    if str(number) not in ("1", "1.0", "+1", "-1"):
+        return word
     head, _, tail = word.partition(" ")
-    if tail in ("made", "each", "back"):
+    if tail in ("made", "each", "back", "faced", "pitched"):
         return f"{head[:-1]} {tail}"
-    return {"catches": "catch"}.get(word, word[:-1] if word.endswith("s") else word)
+    return BX_ONE.get(word, word[:-1] if word.endswith("s") else word)
 
 # -- the pictures under the pages: grounds, faces and marks --------------------------
 
@@ -81744,7 +81748,7 @@ def bx_job(night, person, profile=None):
 BX_SEASON = {"PPG": "points", "RPG": "rebounds", "APG": "assists", "FG%": "of shots",
              "3P%": "of threes", "MPG": "minutes", "G": "goals", "A": "assists",
              "PTS": "points", "GP": "games", "SV%": "save rate", "GAA": "goals against",
-             "W-L-OT": "record", "+/-": "plus-minus", "S": "shots", "AVG": "average",
+             "W-L-OT": "record", "+/-": "plus/minus", "S": "shots", "AVG": "average",
              "HR": "home runs", "RBI": "RBI", "OPS": "OPS", "ERA": "ERA", "W-L": "record",
              "K": "strikeouts", "IP": "innings", "WHIP": "WHIP", "SHOT": "shots",
              "SOG": "on target", "START": "starts", "SV": "saves", "GA": "let in",
@@ -81847,6 +81851,12 @@ BX_AT_BATS = {"HR": "home run", "3B": "triple", "2B": "double", "1B": "single", 
               "SF": "sacrifice fly", "SAC": "sacrifice", "GO": "ground out", "FO": "fly out",
               "LO": "line out", "PO": "pop out", "DP": "double play", "FC": "fielder's choice",
               "E": "reached on an error"}
+# ... and in less room, down to six letters
+BX_AT_BATS_SHORT = {"HR": ("homer",), "IBB": ("walk",), "HBP": ("hit batter", "was hit", "HBP"),
+                    "K": ("strikeout", "K"), "SF": ("sac. fly", "sac."), "SAC": ("sac.",),
+                    "GO": ("grounder", "out"), "FO": ("out",), "LO": ("out",), "PO": ("out",),
+                    "DP": ("two outs", "2 outs"), "FC": ("runner out", "one out", "1 out"),
+                    "E": ("on an error", "an error", "error")}
 
 
 def bx_nth(number):
@@ -82315,9 +82325,8 @@ class BxPage(ScoutPage):
         for index, (inning, kind, runs) in enumerate(ups[:h * (2 if each < w else 1)]):
             left, row = x + index // h * (each + 1), y + index % h
             self.put(left, row, bx_nth(inning), "muted")
-            word = BX_AT_BATS.get(kind, kind)
-            if len(word) + 5 > each:
-                word = {"FC": "runner out", "E": "on an error"}.get(kind, word)[:each - 5]
+            word = scout_first(each - 5, BX_AT_BATS.get(kind, kind),
+                               *BX_AT_BATS_SHORT.get(kind, ()))
             if kind in BASEBALL_HITS:
                 ground = self.under("#FFFFFF" if kind == "HR" else facts.lit[side])
                 self.draw("slab", left + 4.8, row + 0.05, len(word) + 0.4, 0.9, ground, 1.5)
@@ -82635,8 +82644,9 @@ class BxLineups(BxPage):
 
     def soccer(self, top, h, foot):
         width, men = self.width, []
-        beside = 20 if width >= 132 else 16 if width >= 124 else 15
-        gap = width >= 124                      # five lines a side of nine columns each
+        gap = width >= 124
+        # room for five lines a side of nine columns each, one free between two of them
+        beside = clamp((width - 101) // 2, 16, 20) if gap else 15
         x, w = beside + 0.5 * gap, width - 2 * beside - gap
         bx_pitch(self, x, top + 0.2, w, h - 0.4)
         self.settle()
@@ -82654,12 +82664,14 @@ class BxLineups(BxPage):
                     row = int(round(top + part * h - tall / 2.0))
                     men.append((person, cx, clamp(row, top, top + h - tall), size, tall))
             self.arrivals(side, top, h, beside)
-        for person, cx, y, size, tall in men:   # a long name gets a wider plate where
+        for index, (person, cx, y, size, tall) in enumerate(men):
+            # a long name gets a wider plate where nobody stands beside it
             last = len(BX_SUFFIX.sub("", person["short"].split(" ", 1)[-1]))
-            if size < last <= 13 and not any(   # nobody stands beside it
-                    other is not person and abs(ox - cx) < (last + ow) / 2.0 + 0.4 and
+            if size < last <= 13 and not any(
+                    other is not person and abs(ox - cx) < (last + ow) / 2.0 + 1 and
                     oy < y + tall and y + tall - 3 < oy + ot for other, ox, oy, ow, ot in men):
                 size = last
+                men[index] = person, cx, y, size, tall
             self.place(cx, y, size, tall, person)
         self.hero(0, top + h, width, foot)
 
@@ -82816,9 +82828,9 @@ class BxLineups(BxPage):
             for index, person in enumerate(others[:rows * 2]):
                 left, row = x + index % 2 * half, at + 1 + index // 2
                 self.row(person, left, row, half)
-                self.put(left + 1, row, bx_fit(person, half - 4), "text", True)
-                self.right(left + half - 1, row,
-                           self.facts.line_of(person, "defensive").get("TOT") or "INT", "dim")
+                made = str(self.facts.line_of(person, "defensive").get("TOT") or "INT")
+                self.put(left + 1, row, bx_fit(person, half - 3 - len(made)), "text", True)
+                self.right(left + half - 1, row, made, "dim")
             at += 1 + min(rows, (len(others) + 1) // 2)
         if kicks and at + 1 < y + h:
             self.band(side, x, at, w, "KICKS AND RETURNS")
@@ -82827,7 +82839,8 @@ class BxLineups(BxPage):
                 spot = self.put(x + 1, row, bx_fit(person, clamp(w - len(words) - 3, 12, 18)),
                                 "text", True)
                 spot = max(spot + 1, x + 16 if len(words) < w - 16 else 0)
-                self.put(spot, row, words[:max(0, x + w - spot)], "dim")
+                self.put(spot, row, scout_first(x + w - spot, words, words.rstrip("."),
+                                                words.split(",")[0]), "dim")
 
     # -- baseball -------------------------------------------------------------------------
 
@@ -101101,12 +101114,17 @@ class App:
             for picture in reversed(coming["page"].parts):      # asked for last, made first
                 if picture.first not in made:
                     key = picture.key() + cell
-                    png = self.sheets.get(key, lambda picture=picture: picture.png(*cell))
+
+                    def make(picture=picture):
+                        return picture.png(*cell)
+                    png = self.sheets.get(key, make)
+                    if not png and self.sheets.ready(key):
+                        png = self.sheets.get(key, make)    # made since it was asked for?
+                        if not png:
+                            kept["coming"] = None
+                            return None
                     if png:
                         made[picture.first] = png
-                    elif self.sheets.ready(key):
-                        kept["coming"] = None
-                        return None
             if len(made) < len(coming["page"].parts):
                 break
             kept["shown"], kept["coming"] = coming, None
