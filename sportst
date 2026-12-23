@@ -761,7 +761,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.44.0"
+VERSION = "8.44.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -115909,41 +115909,21 @@ SKED_LETTERS = {
     "-": (2.4, "0,3 2.4,3"), ".": (0, "0,5.8 0,6"), ":": (0, "0,1.8 0,2;0,4.4 0,4.6"),
     "'": (0, "0,0 0,1.4"), "/": (2.8, "0,6 2.8,0"), "!": (0, "0,0 0,4;0,5.7 0,6"),
     "&": (4, "4,6 0.6,1.8 0.6,0.8 1.4,0 2.4,0 3.1,0.8 3.1,1.6 0,4 0,5.2 1,6 2.2,6 4,3.8")}
-# racing cars from the side, nose to the right, in hundredths of their length from the tail
-# and from the top: their shapes from back to front, each with its colour ("body", "dark",
-# "trim", "tyre"), where the wheels stand and how big they are, and where a number goes
-SKED_RACERS = {
-    "f1": (24.0, (
-        ("dark", ((9, 8), (13, 8), (17, 17), (12, 17))),
-        ("body", ((2, 3), (15, 3.6), (15, 7), (2, 6))),
-        ("trim", ((2, 3), (4.4, 3), (6, 14), (3, 14))),
-        ("body", ((9, 21.6), (9, 15), (16, 13), (30, 9), (40, 3.4), (44.5, 3), (47, 8.4), (57, 10),
-                  (62, 10.4), (76, 14.6), (92, 18.2), (95.5, 20.3), (95.5, 21.6))),
-        ("dark", ((30, 21.6), (33, 15), (48, 13.6), (60, 15.4), (66, 21.6))),
-        ("tyre", ((12, 21.8), (96, 21.8), (92, 23), (15, 23))),
-        ("trim", ((84, 20.6), (99, 21), (99.5, 23), (84, 23))),
-        ("tyre", ((45, 8.4), (47, 4.6), (54.4, 4.8), (60.6, 10), (59.4, 10.4), (53.6, 5.8),
-                  (47.8, 5.6), (46.2, 8.6)))),
-        ((19, 17.2, 6.9), (80, 17.4, 6.7)), None),
-    "stock": (29.2, (
-        ("body", ((1.5, 25), (1.5, 13.4), (4, 10.8), (19, 9.8), (33, 3), (39, 2), (56, 2), (71, 10),
-                  (92, 12.8), (98.4, 16.6), (99, 25))),
-        ("dark", ((1.5, 21), (99, 21), (99, 25.4), (1.5, 25.4))),
-        ("tyre", ((24.5, 9.6), (35.4, 4), (45.6, 3.7), (45.6, 9.9))),
-        ("tyre", ((47.6, 3.7), (55.4, 3.7), (66.6, 9.9), (47.6, 9.9))),
-        ("dark", ((0, 6.6), (5.4, 6.2), (8, 10.4), (2.6, 11))),
-        ("lamp", ((95, 14.6), (98, 16.4), (98.6, 18.6), (94, 17.4)))),
-        ((20, 22.6, 6.4), (80, 22.6, 6.4)), (39, 11.4, 22, 9.6)),
-    "truck": (29.2, (
-        ("body", ((1.5, 25), (1.5, 12.6), (3, 11.2), (36.4, 10.8), (37.4, 3.4), (40, 1.8),
-                  (56, 1.8), (69, 10.4), (92, 12.8), (98.5, 17), (99, 25))),
-        ("dark", ((1.5, 21), (99, 21), (99, 25.4), (1.5, 25.4))),
-        ("tyre", ((40.4, 10.4), (40.8, 4.2), (51.4, 3.8), (51.4, 10.4))),
-        ("tyre", ((53.4, 3.8), (55.8, 3.8), (65.4, 10.4), (53.4, 10.4))),
-        ("dark", ((0, 7.4), (4.6, 7.4), (6.4, 11.2), (1.5, 11.6))),
-        ("dark", ((36.0, 10.8), (37.0, 10.8), (37.0, 21), (36.0, 21))),
-        ("lamp", ((95, 14.6), (98, 16.4), (98.6, 18.6), (94, 17.4)))),
-        ((20, 22.6, 6.4), (80, 22.6, 6.4)), (39, 11.4, 22, 9.6))}
+# an F1 car from the side, nose to the right, in hundredths of its length from the tail and
+# from the top: how tall it is, its shapes from back to front, each with its colour ("body",
+# "dark", "trim", "tyre"), and where the wheels stand and how big they are
+SKED_RACER = (24.0, (
+    ("dark", ((9, 8), (13, 8), (17, 17), (12, 17))),
+    ("body", ((2, 3), (15, 3.6), (15, 7), (2, 6))),
+    ("trim", ((2, 3), (4.4, 3), (6, 14), (3, 14))),
+    ("body", ((9, 21.6), (9, 15), (16, 13), (30, 9), (40, 3.4), (44.5, 3), (47, 8.4), (57, 10),
+              (62, 10.4), (76, 14.6), (92, 18.2), (95.5, 20.3), (95.5, 21.6))),
+    ("dark", ((30, 21.6), (33, 15), (48, 13.6), (60, 15.4), (66, 21.6))),
+    ("tyre", ((12, 21.8), (96, 21.8), (92, 23), (15, 23))),
+    ("trim", ((84, 20.6), (99, 21), (99.5, 23), (84, 23))),
+    ("tyre", ((45, 8.4), (47, 4.6), (54.4, 4.8), (60.6, 10), (59.4, 10.4), (53.6, 5.8),
+              (47.8, 5.6), (46.2, 8.6)))),
+    ((19, 17.2, 6.9), (80, 17.4, 6.7)))
 SKED_STAMPS = {}                # the light round one spot of a tube (sked_stamps)
 SKED_FIELDS = {}                # and along whole tubes, as drawn lately (SkedPaint.field)
 
@@ -116386,28 +116366,21 @@ class SkedPaint(RacePaint):
                      (y + py * h) * self.ch - self.top, (0.8 + size) * self.scale, white,
                      0.35 + 0.6 * part)
 
-    def racer(self, x, foot, w, kind, hue, trim, number=""):
-        """A racing car (SKED_RACERS) from the side, w cells long, on its wheels at row
-        `foot`."""
-        tall, shapes, wheels, plate = SKED_RACERS[kind]
-        size, black = w / 100.0, "#15171B"
-        inks = {"body": hue, "dark": _bet_mix(hue, "#000000", 0.38), "trim": trim, "tyre": black,
-                "lamp": "#FFF3C4"}
+    def racer(self, x, foot, w, hue, trim):
+        """An F1 car (SKED_RACER) from the side, w cells long, on its wheels at row `foot`."""
+        tall, shapes, wheels = SKED_RACER
+        size = w / 100.0
+        inks = {"body": hue, "dark": _bet_mix(hue, "#000000", 0.38), "trim": trim,
+                "tyre": "#15171B"}
 
         def at(along, down):
             return x + along * size, foot - (tall - down) * size * self.cw / self.ch
         for ink, points in shapes:
             self.shape([at(*point) for point in points], inks[ink])
-        if kind == "f1":
-            self.disc(*at(50.5, 7.8), 2.7 * size * self.cw / self.scale, trim)
+        self.disc(*at(50.5, 7.8), 2.7 * size * self.cw / self.scale, trim)
         for along, down, round_ in wheels:
             for part, ink in ((1.0, "#0B0C0F"), (0.62, "#3A3F47"), (0.24, trim)):
                 self.disc(*at(along, down), part * round_ * size * self.cw / self.scale, ink)
-        if number and plate:
-            left, top = at(*plate[:2])
-            ink = "#FFFFFF" if contrast_ratio(hue, "#FFFFFF") > 2.2 else black
-            self.letters(left, top, plate[2] * size, plate[3] * size * self.cw / self.ch,
-                         str(number), ink, ink, 1.5)
 
     def scenery(self, x, y, w, h, kind, seed, tones, night):
         """What stands on the horizon, at the foot of w x h cells: "oval", a speedway's
@@ -117937,8 +117910,8 @@ def sked_poster_name(name):
 
 class ProgramPage(SkedPage):
     """The Race Program: one race in full. On the left its poster, drawn from its own facts:
-    its track in the sun - the moon, where it starts after dark -, its country, its
-    colours, the winner's car; on the right the pages. The season runs along the top."""
+    its track in the sun - the moon, where it starts after dark -, its country, its colours
+    and, in F1, the winner's car; on the right the pages. The season runs along the top."""
 
     def cuts(self, season, width, height):
         self.wide = clamp(min(int(width * 0.41), int((height - 2.75) * 1.38)), 30, 96)
@@ -118048,8 +118021,8 @@ class ProgramPage(SkedPage):
         return "dunes" if land == "desert" or self.f1 and code in SKED_DUNES else "hills"
 
     def straight(self, x, y, w, size, foot, ground, ink):
-        """The road before it: the kerb, the lane's marks and a car at speed, the winner's
-        once the race is run."""
+        """The road before it: the kerb, the lane's marks and, in F1, a car at speed, the
+        winner's once the race is run. NASCAR's road is empty."""
         race, who = self.race, self.race["winner"]
         red = "#C8102E" if self.f1 and race["code"] in ("CAN", "GBR") else \
             _bet_mix(ink, ground, 0.15)
@@ -118058,19 +118031,21 @@ class ProgramPage(SkedPage):
         self.draw("stripes", x, y, w, 0.24, tuple(("#F4F1E8", red)[at % 2] for at in range(count)),
                   1.0)
         marks = max(2, int(round(w / 6.0)))
-        self.draw("stripes", x + 1, y + 2.55 * size, w - 1, 0.13, ("#B9B4A6",) * marks, 0.55)
-        kind = "f1" if self.f1 else "truck" if self.facts.series == 3 else "stock"
+        # under F1's car, or down the middle of an empty road
+        lane = y + 2.55 * size if self.f1 else (y + foot) / 2 + 0.06
+        self.draw("stripes", x + 1, lane, w - 1, 0.13, ("#B9B4A6",) * marks, 0.55)
+        if not self.f1:
+            return
         paint = self.light(who) if who else ink if contrast_ratio(ink, "#23262D") > 3 else "#FFFFFF"
-        wide = w * (0.59 if self.f1 else 0.535)
+        wide = w * 0.59
         left = x + w * 0.55 - wide * 0.36
         for row, (down, long, part) in enumerate(((0.75, 15, 0.7), (1.15, 11, 0.5), (1.5, 17, 0.6),
                                                   (1.95, 9, 0.45))):
             end = left - 0.8 - row % 2 * 1.4
             self.draw("tint", max(x + 0.5, end - long * size), y + down * size,
                       min(long * size, end - x - 0.5), 0.10, "#F4F1E8", part)
-        self.draw("racer", left, y + 2.45 * size, wide, kind, paint,
-                  "#F4F1E8" if who else _bet_mix(ink, "#FFFFFF", 0.2),
-                  who["number"] if who and not self.f1 else "")
+        self.draw("racer", left, y + 2.45 * size, wide, paint,
+                  "#F4F1E8" if who else _bet_mix(ink, "#FFFFFF", 0.2))
 
     # -- the pages --------------------------------------------------------------------------------
 
@@ -118429,7 +118404,8 @@ def info_sked(league, style, more):
         title, rows = "The Race Program", [
             _p("One race: its poster, and its pages."),
             ("the poster", "the track's true shape, under the sky as it is there at the start: "
-                           "day, dusk or night; once it is run, the winner's car"),
+                           "day, dusk or night" + ("; once it is run, the winner's car" if f1
+                                                   else "")),
             ("before the race", "the time left, the weekend in your time and at the track, the "
                                 "track in numbers, the last race here and who wins here"),
             ("after it", "the first three, the race in numbers, the rest of the ten with the "
