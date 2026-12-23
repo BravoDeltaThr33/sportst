@@ -761,7 +761,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.45.0"
+VERSION = "8.46.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -802,6 +802,8 @@ DEFAULT_CONFIG = {
                   "mlb": [], "cbase": [], "owg": [], "osg": [], "wnba": [], "wcbb": [],
                   "milb": [], "csoft": [], "chky": [], "mls": [], "nwsl": [], "epl": [],
                   "f1": [], "nascar": [], "pga": [], "tennis": []},
+    # the order your banners hang in (< and > on Favorites): ["nfl:12", ...]
+    "favorites_order": [],
     "olympic_events": {},
     "team_colors": True,
     "color_floor": 0.62,
@@ -5266,15 +5268,15 @@ def milb_team_schedule(team_id, timeout=15):
     data = milb_get(f"/schedule?teamId={team_id}&sportId={MILB_SPORTS}&season={season}"
                     f"&hydrate={MILB_HYDRATE}", timeout)
     parents = milb_parents(timeout)
-    games, seen = [], set()
+    games = {}
     for day in data.get("dates") or []:
         for game in day.get("games") or []:
             event = milb_event(game, parents)
             built = _season_game(event, str(team_id))
-            if built and built["id"] and built["id"] not in seen:
-                seen.add(built["id"])
-                games.append(built)
-    games.sort(key=lambda g: g["date"])
+            # 8.46.0: one put off is there twice, first on the day it was not played
+            if built and built["id"] and not games.get(built["id"], {}).get("result"):
+                games[built["id"]] = built
+    games = sorted(games.values(), key=lambda g: g["date"])
     done = [g for g in games if g["state"] == "post" and g.get("result") in ("W", "L")]
     wins = sum(1 for g in done if g["result"] == "W")
     return {"games": games, "season": str(season), "standing": "",
@@ -27572,6 +27574,22 @@ def _standings_unplayed(data):
     return year if isinstance(year, int) else None
 
 
+_UNPLAYED_IN = {}    # a league's table -> (its payload, standings_unplayed's answer), 8.46.0
+
+
+def unplayed_table(name, data):
+    """standings_unplayed of a league's table, kept while it is the same one: Favorites goes
+    by every league's at once, more than standings_unplayed itself keeps."""
+    kept = _UNPLAYED_IN.get(name)
+    if kept is None or kept[0] is not data:
+        try:
+            year = standings_unplayed(data)
+        except Exception:  # noqa: BLE001 - an odd row: the table as it is
+            year = None
+        kept = _UNPLAYED_IN[name] = data, year
+    return kept[1]
+
+
 def stat_lookup(entry):
     table = {}
     for stat in entry.get("stats") or []:
@@ -46806,15 +46824,15 @@ def info_team_page(league, style, back="esc goes back to the standings"):
 def info_favorites():
     return [("This screen", [
         _p("Pick the teams you follow in each league; they float to the top of every list "
-           "and are starred everywhere. L switches the league you are picking for, enter "
-           "adds or removes the highlighted team, / searches."),
+           "and are starred everywhere. L switches the league, enter adds or removes the "
+           "highlighted team, / searches. In Kitty or Ghostty, a window of 169x43 hangs "
+           "their banners here instead."),
         ("Your teams", "your favourites in every league, in the order you picked them"),
-        ("▸ SEC  16 teams", "teams by conference (a pro league's conference, the AHL's "
-                            "division), each shut until opened: enter (or l) opens it, "
-                            "enter again (or h inside it) shuts it; ★ 2 counts your teams "
-                            "in it. Your teams come first, always open; teams in no "
-                            "conference sit under Other teams. A search opens every "
-                            "conference it finds teams in"),
+        ("▸ SEC  16 teams", "teams by conference (the AHL's by division), each shut until "
+                            "opened: enter or l opens it, enter again or h shuts it; ★ 2 "
+                            "counts your teams in it. Yours come first, always open; "
+                            "those in no conference are under Other teams. A search opens "
+                            "every conference it finds teams in"),
         ("ARI  #97233F", "the team's abbreviation and the colour sportst draws it in"),
     ])]
 
@@ -46934,6 +46952,8 @@ def screen_info_sections(app):
         return info_settings(app)
     if tab == "Overview":
         return info_overview(LOOK["clubhouse"])
+    if tab == "Favorites" and getattr(app, "_raf_page", None) is not None:
+        return raf_info(app.raf_adding)                                 # 8.46.0
     if is_solo(league):
         drawn = getattr(app, "_sked_drawn", None)          # 8.41.0
         if drawn:
@@ -48838,10 +48858,25 @@ HELP_TEXT = [
     ("shift-drag", "selects text while the mouse is on (Settings turns it off)"),
     ("", ""),
     ("Favorites tab", ""),
-    ("enter or space", "star or unstar the highlighted team or nation"),
-    ("/", "search the list"),
-    ("X", "clear the search"),
-    ("L", "switch which league you are picking for"),
+    ("The Rafters", "in Kitty or Ghostty, in a window of 169x43 or more (172x45 with CRT mode "
+                    "on): a banner for each of your teams, drivers, players and nations in "
+                    "every league, the picked one's season on the scoreboard, everybody's "
+                    "games along the foot (8.46.0)"),
+    ("h j k l, arrows", "pick a banner; < and > hang it a place before / after"),
+    ("enter", "a team's page (esc comes back here), or where a driver, a player or a nation "
+              "stands"),
+    ("Z", "its game in the Game Center: the one on now, today's or the next; a race's or a "
+          "tournament's tab"),
+    ("X, U", "take the picked one down, put it back"),
+    ("PgDn, PgUp", "on to the teams to add and through their pages · back"),
+    ("adding teams", "enter or F stars the picked one or takes it off; [ ] the conference, "
+                     "level or list before / after, c lists them, L the next league (or "
+                     "click it along the foot), esc your teams"),
+    ("/", "find a team, a driver, a player or a nation in every league"),
+    ("Y (golf, tennis)", "The Rafters or one of those sports' own styles, for this tab alone"),
+    ("the list", "in a smaller window or another terminal: enter or space stars the "
+                 "highlighted team or nation, / searches, X clears the search, L switches "
+                 "the league"),
     ("", ""),
     ("Settings tab (O)", ""),
     ("the Control Room", "every setting a control on one desk, lit as it stands, dark where "
@@ -49037,7 +49072,7 @@ HELP_TEXT = [
                                   "from 128 columns: the whole page on one screen at 174 "
                                   "(8.7.0)"),
     ("", ""),
-    ("Favorites", ""),
+    ("Favorites, the list", ""),
     ("enter", "open or shut the conference under the cursor (on a team: star it)"),
     ("h / l", "shut the conference you are in / open the one under the cursor"),
     ("", ""),
@@ -54258,7 +54293,8 @@ def tp_breadcrumb(tp, cv, width):
     """The page's top line: where it is (a click on 'The standings' goes
     back), and at the right the other style (Y) and the roster (M)."""
     ink, app = tp.ink, tp.app
-    x = cv.spans(0, 0, [(" ‹ esc ", bst(ink["muted"])), ("The standings", bst(ink["dim"]))])
+    back = "Your favorites" if raf_opened(app) else "The standings"
+    x = cv.spans(0, 0, [(" ‹ esc ", bst(ink["muted"])), (back, bst(ink["dim"]))])
     tp.hots.append((0, 0, x, app.close_team_page, None))
     x = cv.put(x, 0, "  /  ", bst(ink["rule"]))
     if tp.group:
@@ -125740,6 +125776,67 @@ class GtPaint(ScoutPaint):
 
     # -- courses and courts from above
 
+    def veil(self, x0, y0, x1, y1, tone):
+        """Columns of pixels made darker (`tone`(x) below 0) or lighter (above it)."""
+        y0, y1 = max(self.y0, y0), min(self.y1, y1)
+        if y1 <= y0:
+            return
+        buf, stride = self.pixels, self.stride
+        first, end = (y0 - self.top) * stride, (y1 - self.top) * stride
+        for x in range(max(self.x0, x0), min(self.x1, x1)):
+            part = tone(x)
+            if abs(part) < 0.004:
+                continue
+            wash = self.wash(255 if part > 0 else 0, min(1.0, abs(part)))
+            for at in range(first + x * 4, first + x * 4 + 3):
+                buf[at:end:stride] = buf[at:end:stride].translate(wash)
+
+    def cloth(self, x, y, w, h, folds, seed, depth, hem):
+        """The folds of hanging cloth over what is drawn there, and the shadow under what it
+        hangs from, `hem` pixels of it."""
+        x0, x1 = int(round(x * self.cw)), int(round((x + w) * self.cw))
+        y0, y1 = int(round(y * self.ch)), int(round((y + h) * self.ch))
+        shift, swing = gt_noise(seed) * 6.28, 0.6 + 0.8 * gt_noise(seed + 9)
+
+        def tone(px):
+            t = (px + 0.5 - x0) / max(1, x1 - x0)
+            wave = math.sin(t * folds * 6.2832 + shift + swing * math.sin(t * 5.1 + shift * 2))
+            edge = -0.48 * max(0.0, 1 - min(t, 1 - t) * 14)
+            return (0.62 * wave - 0.18 if wave < 0.3 else 0.30 * wave - 0.08) * depth + \
+                edge * depth
+        self.veil(x0, y0, x1, y1, tone)
+        deep = max(1, int(hem * self.unit))
+        for k in range(deep):
+            self.span(y0 + k, x0, x1, (0, 0, 0), 0.42 * (1 - k / deep))
+
+    def grid(self, x, y, w, h, pitch, alpha):
+        """The dark lattice between a big screen's lamps."""
+        x0, x1 = int(round(x * self.cw)), int(round((x + w) * self.cw))
+        y0, y1 = int(round(y * self.ch)), int(round((y + h) * self.ch))
+        step = max(2, int(round(pitch * self.unit)))
+        for row in range(max(self.y0, y0), min(self.y1, y1)):
+            if (row - y0) % step == step - 1:
+                self.span(row, x0, x1, (0, 0, 0), alpha)
+        self.veil(x0, y0, x1, y1, lambda px: -alpha if (px - x0) % step == step - 1 else 0.0)
+
+    def crowd(self, x, y, w, h, size, seed, colors, alpha):
+        """People in their seats, row by row: heads and shoulders, the nearest the largest."""
+        dice, tones = random.Random(seed), [self.rgb(color) for color in colors]
+        x0, x1, y0, y1 = x * self.cw, (x + w) * self.cw, y * self.ch, (y + h) * self.ch
+        row, lead = y0, False
+        while row < y1:
+            r = size * self.unit * (0.75 + 0.5 * (row - y0) / max(1.0, y1 - y0))
+            at = x0 + (r * 1.2 if lead else 0) + dice.random() * r
+            while at < x1:
+                lift, tone = 0.75 + dice.random() * 0.5, dice.choice(tones)
+                rgb = tuple(clamp(int(part * lift), 0, 255) for part in tone)
+                head = row + (dice.random() - 0.5) * r * 0.7
+                self.fill_disc(at, head + r * 1.7, r * 1.15,
+                               tuple(int(part * 0.72) for part in rgb), alpha, r)
+                self.fill_disc(at, head, r * 0.62, rgb, alpha)
+                at += r * 2.35
+            row, lead = row + r * 1.9, not lead
+
     def course(self, x, y, w, h, key, turn, pad, detail, alpha):
         """A golf course from above, turned to fill its box. `detail` 2: all of it; 1: a small
         one, its holes as ribbons. It is fitted in cells of 11 x 22, as the page that
@@ -126212,6 +126309,18 @@ class GtArt:
     def court(self, x, y, w, h, surface="hard", upright=False, lines=1.6, margin=0.16, alpha=1.0):
         """A tennis court from above, on what it is played on."""
         self.add(y, y + h, "court", x, y, w, h, surface, upright, lines, margin, alpha)
+
+    def cloth(self, x, y, w, h, folds=3.0, seed=1, depth=0.34, hem=26):
+        """What is drawn there hangs as cloth does."""
+        self.add(y, y + h, "cloth", x, y, w, h, folds, seed, depth, hem)
+
+    def grid(self, x, y, w, h, pitch=4, alpha=0.4):
+        """What is drawn there is a big screen's lamps."""
+        self.add(y, y + h, "grid", x, y, w, h, pitch, alpha)
+
+    def crowd(self, x, y, w, h, size=5, seed=1, colors=("20242C",), alpha=1.0):
+        """People in their seats."""
+        self.add(y - 1, y + h + 1, "crowd", x, y, w, h, size, seed, tuple(colors), alpha)
 
     def ball(self, x, y, r=6.0):
         """A golf ball."""
@@ -128956,15 +129065,19 @@ GT_STYLES = (("contenders", "The Contenders", "who is winning, and how"),
              ("skyline", "The Skyline", "a number as a city, on this tab alone"),
              ("cards", "The Card Set", "trading cards of the leaders, on this tab alone"),
              ("select", "Team Select", "one golfer's game in meters, on this tab alone"),
+             ("rafters", "The Rafters", "a banner for each of yours, on this tab alone"),
              ("lists", "The Lists", "a list, and the picked one in full beside it"))
 GT_SETTING = "golf_tennis_style"
 GT_ROOM = (138, 41)         # the columns and rows a page needs inside the tab
 # the styles only some tabs have, each kept for its tab alone (the setting: {tab: style})
-GT_OWN = dict({"cut": ("Standings", "Rankings")}, **{key: ("Stats",) for key in SX_LEAST})
+GT_OWN = dict({"cut": ("Standings", "Rankings"), "rafters": ("Favorites",)},
+              **{key: ("Stats",) for key in SX_LEAST})
 GT_BEHIND = ("lists",) + tuple(GT_OWN)              # drawn by the tab itself, not by draw_gt
 TAB_STYLES[GT_SETTING] = {
     "tab": "Golf and tennis", "title": "Golf and tennis style", "styles": GT_STYLES,
     "first": "contenders", "where": "Golf and tennis", "own": ("golf_tennis_own", GT_OWN),
+    # a tab in a style of its own until another is picked there, for it alone (8.46.0)
+    "alone": {"Favorites": "rafters"},
     "least": dict({key: GT_ROOM for key, *_ in GT_STYLES}, cut=CUT_LEAST, lists=(0, 0),
                   **SX_LEAST)}
 GT_GRIDS = ("Schedule", "Matches", "Draw")          # the arrows go by where things are
@@ -135168,6 +135281,1893 @@ def gg_grounds(page):
     page.right(W - 1, H - 1, right, GG_DIM)
 
 
+# -- Favorites: The Rafters (8.46.0) ---------------------------------------------------------
+#
+# Every league's Favorites tab as one arena: a banner for each of your teams, drivers, players
+# and nations, the picked one's season on the scoreboard, everybody's games along the foot, and
+# a second page to add teams from. raf_team, raf_driver and the others make one kind of record
+# of a favorite whatever its sport, from answers the other tabs ask for too (App.raf_one);
+# RafFacts is all of them as they stand; raf_wall and raf_choose lay the two pages out with
+# golf's and tennis's painter (GtPage).
+
+RAF_LEAST = (138, 41)       # the columns and rows a page needs inside the tab
+TAB_STYLES[GT_SETTING]["least"]["rafters"] = RAF_LEAST          # in golf and tennis it is a style
+RAF_DARK, RAF_LAMP = "07090E", "FFC23A"
+RAF_WALL = 24               # the banners on a page
+RAF_WEEK = timedelta(days=7)
+RAF_MAKES = {"Chevrolet": "B8860B", "Ford": "1F4E9E", "Toyota": "B3202A"}
+RAF_TOURS = {"pga": "1F6B45", "atp": "24508F", "wta": "7A2E63"}
+RAF_NATION = "27477A"
+RAF_LANDS = {"British Virgin Islands": "Br. Virgin Is.", "Dominican Republic": "Dominican Rep.",
+             "Central African Republic": "C. African Rep.", "United Arab Emirates": "UAE",
+             "Individual Neutral Athletes": "Neutral Athletes", "Refugee Olympic Team": "Refugees"}
+RAF_GOLD = "E9C46A"
+# leagues whose season is named for the year it ends in, those for the year it begins in
+RAF_ENDS, RAF_BEGINS = ("nba", "cbb", "wcbb", "nhl", "ahl", "chky"), ("nfl", "cfb", "epl")
+# the rounds of the playoffs as a game's note has them: what to say of who goes out there, and
+# whether it is the one for the title
+RAF_ROUNDS = [(re.compile(said, re.I), name, title) for said, name, title in (
+    (r"^super bowl", "the Super Bowl", True), (r"^nba finals", "the NBA Finals", True),
+    (r"^wnba finals", "the WNBA Finals", True), (r"^mls cup$", "MLS Cup", True),
+    (r"^stanley cup final", "the Stanley Cup Final", True),
+    (r"^world series", "the World Series", True), (r"^playoffs - championship", "the final", True),
+    (r"national championship", "the title game", True),
+    (r"college world series championship", "the title series", True),
+    (r"^(afc|nfc) championship", r"the \1 title game", False),
+    (r"^(east|west)(?:ern conference playoffs -)? finals?", r"the \1 final", False),
+    (r"final four", "the Final Four", False), (r"frozen four", "the Frozen Four", False),
+    (r"elite 8", "the Elite Eight", False), (r"sweet 16", "the Sweet 16", False),
+    (r"(?:2nd|second) round|round two", "the second round", False),
+    (r"(?:1st|first) round|round one", "the first round", False),
+    (r"^(w?nit)\b", r"the \1", False), (r"super regional", "the super regionals", False),
+    (r"regional", "the regionals", False), (r"college world series", "the World Series", False),
+    (r"^([an]l[cd]s)\b", r"the \1", False), (r"quarterfinal", "the quarterfinals", False),
+    (r"semifinal", "the semifinals", False), (r"divisional", "the divisional round", False),
+    (r"wild card|^[an]lwc", "the wild card round", False))]
+
+
+def raf_key(league, entry):
+    """What a favorite, or a team to choose from, goes by on the pages: 'nfl:2'."""
+    return f"{league}:{entry.get('id') or entry.get('abbr') or entry.get('name') or '?'}"
+
+
+def raf_light(color):
+    """How light a color looks, from 0 to 1."""
+    red, green, blue = hex_to_rgb("#" + color) or (0, 0, 0)
+    return (red * 0.299 + green * 0.587 + blue * 0.114) / 255.0
+
+
+def raf_apart(one, two):
+    """How far apart two colors are, from 0 to 1."""
+    a, b = hex_to_rgb("#" + one) or (0, 0, 0), hex_to_rgb("#" + two) or (0, 0, 0)
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b))) / 441.7
+
+
+def raf_season(league, day):
+    """The season ESPN counts a day of a league's in: 2026-27 is 2026 in football and in the
+    Premier League, 2027 in basketball and hockey."""
+    if league in RAF_BEGINS:
+        return day.year if day.month >= 5 else day.year - 1
+    return day.year + (league in RAF_ENDS and day.month >= 7)
+
+
+def raf_when(game):
+    """(when, whether its hour is known) of a game or an event, in the viewer's own clock. A
+    day without an hour (ESPN's midnight in the East, NASCAR's of no zone at all) stays that
+    day, its evening standing in for the hour."""
+    when = game.get("when")
+    if when is not None:                    # a tournament's first day
+        return when, False
+    when = parse_iso(game.get("date"))
+    if when is None:
+        return None, False
+    if game.get("time_tba"):
+        day = when if "Z" not in str(game["date"]) else when - timedelta(
+            hours=4 if when.hour == 4 else 5)
+        return datetime(day.year, day.month, day.day, 18).astimezone(), False
+    return when.astimezone(), True
+
+
+def raf_day(when, now, whole=False):
+    """'Today', 'Tonight', 'Tmrw', 'Sun', or 'Jan 9' (`whole`: 'Tomorrow')."""
+    gap = (when.date() - now.date()).days
+    if gap == 0:
+        return "Tonight" if when.hour >= 17 else "Today"
+    if gap == 1:
+        return "Tomorrow" if whole else "Tmrw"
+    if 1 < gap < 7:
+        return strf(when, "%a")
+    return gt_day(when)
+
+
+# -- one record a favorite ----------------------------------------------------------------------
+
+def raf_record(league, entry, kind, **known):
+    """A favorite as the pages know one: `name`, `nick` for the small places, `abbr`; its two
+    colors and the picture's name (`pic`, App.raf_dress); `record`, `place` and `rank`;
+    `season`, its games or events that are over, and `regular`, those its record counts, the
+    oldest first; `last`, `next` (still to come), `live` (what it is in now); `off`, whether
+    its season is over or has not begun; `champion` and `ended`, how it went out; `waits`,
+    whether an answer about it is still on its way."""
+    name = known.get("name") or entry.get("name") or entry.get("abbr") or "?"
+    one = {"key": raf_key(league, entry), "league": league, "code": LEAGUE_SHORT[league],
+           "kind": kind, "entry": entry, "id": str(entry.get("id") or ""), "name": name,
+           "nick": name, "abbr": entry.get("abbr") or name[:3].upper(), "color": "3A4454",
+           "trim": "FFFFFF", "pic": "", "record": "", "place": "", "rank": 0, "stand": 0,
+           "wins": 0, "season": [], "regular": [], "last": None, "next": [], "live": None,
+           "off": True, "champion": False, "ended": "", "year": 0, "log": [], "medals": None,
+           "flag": "", "waits": False, "dressed": None}
+    one.update({key: value for key, value in known.items() if value is not None})
+    return one
+
+
+def raf_nick(league, team):
+    """What a team's banner says: the school in college, else the name without its town."""
+    name, city = team.get("name") or team.get("abbr") or "?", team.get("location") or ""
+    short = team.get("short") or ""
+    if league in COLLEGE_LEAGUES:
+        short = short or city or name
+        if city and len(city) < len(short) and (len(short) > 16 or short == name):
+            short = city                        # softball's 'Gonzaga Bulldogs'
+        return short if len(short) <= 18 else team.get("abbr") or short
+    bare = re.sub(r"\s+(?:FC|CF|SC)$|^(?:FC|CF|AFC)\s+", "", name)
+    if league == "epl":
+        return short if short and len(short) <= len(bare) else bare
+    nick = bare[len(city) + 1:] if city and bare.startswith(city + " ") else \
+        short if league == "milb" and bare.endswith(" " + short) else bare
+    if len(nick) > 13 and league in SOCCER_LEAGUES and len(nick.split()) > 1:
+        nick = f"{team.get('abbr') or city} {nick.split()[-1]}"
+    return nick
+
+
+def raf_land(name):
+    """What a nation's banner says: 'St. Kitts' for Saint Kitts and Nevis."""
+    return RAF_LANDS.get(name) or re.sub(r" and .*$", "", name).replace("Saint ", "St. ")
+
+
+def raf_find(teams, entry):
+    """A saved favorite among a league's teams (fav_rank's rules); {} where it is not."""
+    ident, abbr, name = (str(entry.get("id") or ""), str(entry.get("abbr") or "").upper(),
+                         norm_name(entry.get("name") or ""))
+    for test in (lambda t: ident and t["id"] == ident, lambda t: abbr and
+                 t["abbr"].upper() == abbr, lambda t: name and norm_name(t["name"]) == name):
+        found = next((team for team in teams if test(team)), None)
+        if found:
+            return found
+    return {}
+
+
+def raf_table(data, league):
+    """What a league's standings say of each team: {id: (record, place, groups)}."""
+    walked, out = [], {}
+    if not isinstance(data, dict):
+        return out
+    walk_standings(dig(data, "content", "standings", default=data) or data, [], walked)
+    for title, entries in walked:
+        path = group_names([part for part in title.split(" — ") if part], league)
+        order = [entry_team(entry)["id"] for entry in group_order(league, entries)]
+        name = raf_place(standings_place({"team": {"id": None}, "entries": [], "title": title},
+                                         league))
+        for entry in entries:
+            ident = entry_team(entry)["id"]
+            if not ident or ident in out:
+                continue
+            table = stat_lookup(entry)
+            record = stat_display(table, ["overall", "total"]).split(",")[0].strip("- ")
+            wins, losses = (stat_display(table, [key]) for key in ("wins", "losses"))
+            if not record and wins != "-":
+                late = sum(_int(stat_display(table, [key]))
+                           for key in ("otLosses", "shootoutLosses"))
+                record = f"{wins}-{losses}" + (f"-{late}" if league == "ahl" and late else "")
+            place = f"{ordinal(order.index(ident) + 1)} in {name}" if ident in order else ""
+            out[ident] = record, place, path
+    return out
+
+
+def raf_place(text):
+    """'NL West' for the standings' 'National League West'."""
+    for long, short in (("American League ", "AL "), ("National League ", "NL "),
+                        (" Division", ""), ("INT East", "the Int. League East"),
+                        ("INT West", "the Int. League West")):
+        text = text.replace(long, short)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def raf_letters(league, games):
+    """How each game ended: W, L, T, or O for one lost after regulation in hockey. The NHL's
+    schedule does not say which those were; the record after each game does."""
+    out, late = [], 0
+    for game in games:
+        letter = _result_kind(game, league)
+        parts = str(game.get("record") or "").split("-")
+        if league == "nhl" and len(parts) == 3:
+            letter = "O" if letter == "L" and _int(parts[2]) > late else letter
+            late = _int(parts[2])
+        out.append(letter)
+    return out
+
+
+def raf_tally(league, letters):
+    """'10-4-1' of how some games ended, as the league counts them."""
+    won, lost, tied, late = (letters.count(letter) for letter in "WLTO")
+    if league in SOCCER_LEAGUES:
+        return f"{won}-{tied}-{lost}"
+    if league not in ("nhl", "ahl"):
+        lost, late = lost + late, 0
+    return f"{won}-{lost}" + (f"-{late or tied}" if late or tied else "")
+
+
+def raf_total(record):
+    """How many games a record counts."""
+    return sum(_int(part) for part in str(record).split("-"))
+
+
+def raf_games(games, today):
+    """A team's schedule with the day's scoreboard laid over it: a game under way or just over
+    is not in the schedule yet, or without its score."""
+    fresh = {game["id"]: game for game in today}
+    out = []
+    for game in games:
+        new = fresh.pop(game["id"], None)
+        ahead = {"pre": 0, "in": 1, "post": 2}
+        if new and ahead.get(new["state"], 0) >= ahead.get(game["state"], 0):
+            more = {key: value for key, value in new.items() if value not in ("", None)}
+            game = dict(game, **more)
+        out.append(game)
+    if fresh:
+        out = sorted(out + list(fresh.values()), key=lambda game: str(game["date"]))
+    return out
+
+
+def raf_team(league, entry, got, now):
+    """A team's record. `got`: `team` its row in the league's list, `table` what the standings
+    say of it (raf_table's), `year` and `past` its schedule this season and the last one's,
+    `rank` its place in the poll, `today` its games on the day's scoreboard."""
+    team = got.get("team") or {}
+    known = {"name": team.get("name"), "abbr": team.get("abbr"), "id": team.get("id")}
+    one = raf_record(league, entry, "team",
+                     **{key: value for key, value in known.items() if value})
+    one["nick"] = raf_nick(league, team) if team else one["nick"]
+    stamp = strf(now.astimezone(timezone.utc), "%Y-%m-%dT%H:%M")
+    record, place, _ = got.get("table") or ("", "", [])
+    games = [game for game in raf_games((got.get("year") or {}).get("games") or [],
+                                        got.get("today") or []) if not game.get("tbd")]
+    one["live"] = next((dict(game, detail=game.get("detail") or "under way")
+                        for game in games if game["state"] == "in"), None)
+    over = [game for game in games if game["state"] == "post" and game.get("result")]
+    todo = [game for game in games if game["state"] == "pre" and
+            (str(game["date"])[:16] >= stamp or game.get("time_tba"))]
+    done = [game for game in over if game.get("kind") != 1]         # the preseason is no season
+    one["off"] = not one["live"] and (not done or not todo)
+    # a few games of next year's are no schedule yet
+    one["next"] = todo if done or one["live"] or len(todo) >= 10 else []
+    season = done or [game for game in (got.get("past") or {}).get("games") or []
+                      if game["state"] == "post" and game.get("result") and game.get("kind") != 1]
+    letters = raf_letters(league, season)
+    season = one["season"] = [dict(game, how=how) for game, how in zip(season, letters)]
+    # a college record counts every game; the pros' leaves out the playoffs and two cups' finals
+    regular = one["regular"] = season if league in COLLEGE_LEAGUES else [
+        game for game in season if game.get("kind") != 3 and
+        not (pro_soccer(league) and soccer_playoff_game(game)) and
+        "Cup Championship" not in str(game.get("note") or "")]
+    one["last"] = season[-1] if season else None
+    if over and (not season or over[-1]["id"] != season[-1]["id"]):     # a preseason game
+        one["last"] = dict(over[-1], how=_result_kind(over[-1], league))
+    counted = raf_tally(league, [game["how"] for game in regular])
+    said = next((game["record"] for game in reversed(regular) if game.get("record")), "")
+    if league == "ahl" and said.count("-") == 3:
+        parts = said.split("-")
+        late = _int(parts[2]) + _int(parts[3])
+        said = "-".join(parts[:2]) + (f"-{late}" if late else "")
+    if regular and not regular[-1].get("record"):       # over a minute ago
+        said = counted if raf_total(counted) > raf_total(said or record) else said or record
+    if not said or one["off"] and record and (
+            league not in COLLEGE_LEAGUES or raf_total(record) >= raf_total(said)):
+        said = record if record else said or (counted if regular else "")
+    one["record"], one["place"], one["rank"] = said, place, got.get("rank") or 0
+    if season:
+        day = raf_when(season[-1])[0]
+        one["year"] = raf_season(league, day.date()) if day else now.year
+    if one["off"] and season:
+        one["champion"], one["ended"] = raf_ending(league, season)
+        if league == "epl":                             # the table's first is the champion
+            one["champion"] = place.startswith("1st ") and raf_total(one["record"]) >= 38
+    return one
+
+
+def raf_before(league, games, now):
+    """The season to look back on while nothing has been played of the one `games` are of:
+    the one before it, or the last one that was where none is out yet."""
+    days = [raf_when(game)[0] for game in games if not game.get("tbd")]
+    days = [day for day in days if day]
+    if days:
+        return raf_season(league, days[-1].date()) - 1
+    if league in RAF_ENDS + RAF_BEGINS:
+        return raf_season(league, now.date()) - 1
+    return now.year - (now.month < 8)
+
+
+def raf_round(league, game):
+    """(a playoff game's round, 'the NLCS', whether it is the one for the title); no round at
+    all in the regular season and in a bowl that is only a bowl."""
+    soccer = pro_soccer(league)
+    if not (soccer_playoff_game(game) if soccer else game.get("kind") == 3):
+        return "", False
+    note = str(game.get("kind_name" if soccer else "note") or "")
+    for said, name, title in RAF_ROUNDS:
+        found = said.search(note)
+        if found:
+            for part in found.groups():
+                name = name.replace(r"\1", part if part.isupper() else part.capitalize())
+            return name, title
+    return "" if league == "cfb" else "the playoffs", False
+
+
+def raf_ending(league, season):
+    """(whether a team won it all, how it went out) from the games of a season that is over. A
+    title takes four wins in the pros' series, two in college's, one where a game decides."""
+    last = season[-1]
+    name, title = raf_round(league, last)
+    if last["how"] != "W":
+        return False, f"out in {name}" if name else ""
+    won = sum(game["how"] == "W" and raf_round(league, game) == (name, title)
+              for game in season) if title else 0
+    needs = 1 if not re.search(r"\bgame \d", str(last.get("note") or ""), re.I) else \
+        2 if league in COLLEGE_LEAGUES else 4
+    return won >= needs, ""
+
+
+def raf_ahead(events, now):
+    """The events still to come, a day's until the day is over."""
+    out = []
+    for event in events:
+        when, known = raf_when(event)
+        if when and (when >= now if known else when.date() >= now.date()):
+            out.append(event)
+    return out
+
+
+def raf_solo(one, now):
+    """What every record of a driver, a player or a nation has from its events."""
+    one["last"] = one["season"][-1] if one["season"] else None
+    one["next"] = raf_ahead(one["next"], now)
+    one["off"] = not one["live"] and not (
+        one["season"] and one["next"] and (raf_when(one["next"][0])[0] - now) < 5 * RAF_WEEK)
+    return one
+
+
+def raf_driver(entry, got, now):
+    """An F1 driver's record. `got`: `table` the championship, `races` the season's results,
+    `calendar` the rounds of this season and the next, `now` the weekend's sessions."""
+    rows, name = (got.get("table") or {}).get("drivers") or [], solo_fold(entry.get("name"))
+    row = next((d for d in rows if entry.get("abbr") and d.get("code") == entry["abbr"]),
+               None) or next((d for d in rows if name and solo_fold(d.get("name")) == name), {})
+    code = row.get("code") or entry.get("abbr") or ""
+    one = raf_record("f1", entry, "solo", name=row.get("name"), id=code)
+    one.update(nick=family_name(one["name"]), abbr=code or one["abbr"], unit="PTS")
+    races = (got.get("races") or {}).get("races") or {}
+    for number in sorted(races, key=_int):
+        order = races[number].get("results") or []
+        hit = next((r for r in order if code and dig(r, "Driver", "code") == code), None)
+        if hit:
+            ran = str(hit.get("positionText") or "").isdigit()      # else retired, or out
+            one["season"].append({"place": _int(hit.get("position")) if ran else 0,
+                                  "of": len(order), "name": races[number]["name"],
+                                  "date": races[number]["date"], "end": "" if ran else "out"})
+    one["next"] = [{"date": r["date"], "name": r["name"], "where": r.get("place") or ""}
+                   for r in got.get("calendar") or []]
+    if row:
+        won = _int(row.get("pos")) == 1 and bool(races) and not raf_ahead(
+            [r for r in one["next"] if str(r["date"])[:4] == str(got["table"].get("season"))], now)
+        one.update(color=(row["team"].get("color") or "4A5560").lstrip("#").upper(),
+                   team=row["team"]["name"], club=row["team"].get("id"),
+                   record=f"{row['points']:g} PTS",
+                   stand=_int(row["pos"]), wins=row["wins"], champion=won,
+                   place=f"{ordinal(_int(row['pos']))} in the championship",
+                   year=_int(got["table"].get("season")))
+    session = next((s for s in (got.get("now") or {}).get("sessions") or []
+                    if s.get("state") == "in"), None)
+    if session:
+        mine = next((o for o in session["order"] if solo_fold(o["name"]).endswith(
+            solo_fold(one["nick"]))), None)
+        if mine:
+            lap = f"lap {session['lap']}" if session["name"] == "Race" and session["lap"] else ""
+            one["live"] = {"us": ordinal(mine["pos"]), "name": got["now"].get("name") or "",
+                           "detail": f"{session['name']} {lap}".strip(), "tv": session["tv"]}
+    return raf_solo(one, now)
+
+
+def raf_racer(entry, got, now):
+    """A NASCAR driver's record, in the series whose points they lead with most of (`got`:
+    `points` a series' table, `series` its number, `races` its calendar, `orders` how each of
+    its races ended, `ahead` the next season's calendar, `now` the live timing)."""
+    ident, name = str(entry.get("id") or ""), solo_fold(entry.get("name"))
+    row = raf_racer_row((got.get("points") or {}).get("drivers") or [], ident, name) or {}
+    ident = str(row.get("driver_id") or ident)
+    one = raf_record("nascar", entry, "solo", id=ident,
+                     name=nascar_name(row["driver_name"])[0] if row else None)
+    make, _ = nascar_make(row.get("manufacturer"))
+    number = clean(row.get("car_no") or "")
+    one.update(nick=family_name(one["name"]), abbr=f"#{number}" if number else one["abbr"],
+               unit="PTS", color=RAF_MAKES.get(make, "4A5560"), series=got.get("series") or 1)
+    races = [race for race in got.get("races") or [] if race.get("kind") == 1]
+    for race in races:
+        order = (got.get("orders") or {}).get(str(race["id"])) or []
+        hit = next((r for r in order if str(r[1]) == ident), None)
+        if hit:
+            one["season"].append({"place": _int(hit[0]), "of": len(order), "name": race["name"],
+                                  "date": race["date"], "short": raf_track(race["track"]),
+                                  "end": "" if str(hit[6]).lower() == "running" else "out"})
+    ahead = races + [race for race in got.get("ahead") or [] if race.get("kind") == 1]
+    one["next"] = [{"date": r["date"], "name": r["name"].strip(), "where": r["track"],
+                    "tv": r.get("tv") or "", "time_tba": str(r["date"])[11:16] == "00:00"}
+                   for r in ahead if not r.get("winner_id")]
+    if row:
+        place = _int(row.get("position"))
+        over = bool(races) and all(race.get("winner_id") for race in races)
+        one.update(team=f"#{number} {make}", record=f"{_int(row.get('points')):,} PTS",
+                   place=f"{ordinal(place)} in {RAF_SERIES.get(one['series'], 'the series')}",
+                   stand=place, wins=_int(row.get("wins")), champion=place == 1 and over,
+                   year=_int(got["points"].get("season")))
+    feed = got.get("now") or {}
+    if (feed.get("race_id") or -1) > 0 and feed.get("run_type") in NASCAR_RUNS:
+        mine = next((car for car in feed.get("vehicles") or []
+                     if str(dig(car, "driver", "driver_id")) == ident), None)
+        if mine:
+            lap = f"lap {feed.get('lap_number')} of {feed.get('laps_in_race')}" \
+                if feed.get("run_type") == 3 and feed.get("laps_in_race") else \
+                NASCAR_RUNS[feed["run_type"]]
+            one["live"] = {"us": ordinal(_int(mine.get("running_position"))), "detail": lap,
+                           "name": clean(feed.get("run_name") or ""), "tv": ""}
+    return raf_solo(one, now)
+
+
+RAF_SERIES = {1: "the Cup Series", 2: "the O'Reilly Series", 3: "the Truck Series"}
+
+
+def raf_series(tables, entry):
+    """Which of NASCAR's series a driver races in: the one with the most points (a driver only
+    has them in one), the Cup where that says nothing. `tables`: {series: its points}."""
+    ident, name, best = str(entry.get("id") or ""), solo_fold(entry.get("name")), (0, 0, 1)
+    for series, table in tables.items():
+        row = raf_racer_row((table or {}).get("drivers") or [], ident, name)
+        if row:
+            best = max(best, (1 + _int(row.get("points")), -series, series))
+    return best[2]
+
+
+def raf_racer_row(rows, ident, name):
+    """A driver's row in a series' points, by NASCAR's number for them or by name."""
+    rows = [row for row in rows if isinstance(row, dict)]
+    return next((row for row in rows if ident and str(row.get("driver_id")) == ident), None) or \
+        next((row for row in rows
+              if name and solo_fold(nascar_name(row.get("driver_name") or "")[0]) == name), None)
+
+
+def raf_track(track):
+    """'Charlotte' for the Charlotte Motor Speedway, 'COTA' for the Circuit of The Americas."""
+    track = str(track or "").replace("Circuit of The Americas", "COTA")
+    return re.sub(r"\s+(?:International|Motor Speedway|Speedway|Superspeedway|Raceway|Street "
+                  r"Course|Technology Raceway|Stadium).*$", "", track).split("-")[0].strip()
+
+
+def raf_player(entry, got, now):
+    """A golfer's or a tennis player's record out of the tour's facts (`facts`, GtFacts)."""
+    facts, tour = got.get("facts"), got.get("tour") or "pga"
+    league, golf = ("pga" if tour == "pga" else "tennis"), tour == "pga"
+    people = (facts.golfers if golf else facts.ranking) if facts else []
+    ident, name = str(entry.get("id") or ""), solo_fold(entry.get("name"))
+    row = next((p for p in people if ident and p["id"] == ident), None) or \
+        next((p for p in people if name and solo_fold(p["name"]) == name), None)
+    one = raf_record(league, entry, "solo", name=(row or {}).get("name"),
+                     id=(row or {}).get("id") or ident, color=RAF_TOURS[tour],
+                     trim=RAF_GOLD if golf else "C9E265", tour=tour)
+    one["nick"] = (row or {}).get("last") or family_name(one["name"])
+    one["abbr"] = one["flag"] = (row or {}).get("code") or ""
+    if not facts:
+        return raf_solo(one, now)
+    one["year"], one["reading"] = facts.played or 0, facts.reading is not None
+    if golf and row:
+        for event, said, place, _ in facts.form(row["id"]):
+            if event["start"].year == facts.played:
+                one["season"].append({"place": place or 0, "of": 70, "name": event["short"],
+                                      "when": raf_noon(event["end"]), "major": event["major"],
+                                      "end": "" if place else str(said or "cut").lower()})
+        one.update(record=gt_money(row["money"]), stand=row["rank"], wins=row["wins"],
+                   place=f"{ordinal(row['rank'])} in the FedExCup")
+    elif row:
+        year = row["year"]
+        for event, far, _ in gt_tn_runs(year):
+            one["season"].append({"place": 1 if far == "W" else 0, "of": 0, "far": far,
+                                  "name": event["call"], "when": raf_noon(event["end"]),
+                                  "major": event["major"], "end": GT_RUNS[far][0]})
+        one.update(record=gt_won_lost(facts, row), stand=row["rank"], wins=len(year["titles"]),
+                   log=[bool(match[3]) for match in year["log"]],
+                   place=f"No. {row['rank']} in the world")
+    # every tournament of the golf tour's; in tennis the majors, which everybody plays
+    one["next"] = [{"when": raf_noon(event["start"]), "name": event.get("call") or event["short"],
+                    "major": event["major"]}
+                   for year in (now.year, now.year + 1) for event in facts.season(year)
+                   if not event["done"] and not event["live"] and (golf or event["major"]) and
+                   not event.get("team")]
+    if row:
+        one["live"] = (raf_golf_now if golf else raf_tennis_now)(row, got.get("now"), tour)
+    return raf_solo(one, now)
+
+
+def raf_noon(day):
+    """A tournament's day as a time."""
+    return datetime(day.year, day.month, day.day, 12).astimezone()
+
+
+def raf_golf_now(row, board, tour="pga"):
+    """What a golfer is doing in the tournament that is on (golf_board); None out of it."""
+    if not board or board.get("state") != "in":
+        return None
+    mine = next((p for p in board.get("players") or []
+                 if row["id"] in [p["id"]] + [mate["id"] for mate in p.get("pair") or []]), None)
+    if not mine or mine.get("status") or not mine.get("pos"):
+        return None
+    thru = _int(mine.get("thru"))
+    return {"us": mine["pos"], "score": mine["score"], "tv": "", "name": gt_event_name(
+        board.get("name") or ""), "detail": f"{mine['score']}, round {board.get('round')}" + (
+            f", thru {thru}" if 0 < thru < 18 else "")}
+
+
+def raf_tennis_now(row, board, tour):
+    """The match a tennis player is in (tennis_board); None while they are in none."""
+    for tournament in (board or {}).get("tournaments") or []:
+        for draw in tournament["draws"]:
+            for match in draw["matches"]:
+                sides = match["sides"]
+                at = next((n for n, side in enumerate(sides) if side.get("id") == row["id"]), None)
+                if match["state"] != "in" or at is None or len(sides) != 2:
+                    continue
+                sets = [(_int(a[0]), _int(b[0])) for a, b in
+                        zip(sides[at].get("sets") or [], sides[1 - at].get("sets") or [])]
+                score = " ".join(f"{a}-{b}" for a, b in sets)
+                return {"us": sets and f"{sets[-1][0]}-{sets[-1][1]}" or "", "detail": score,
+                        "name": f"vs {gt_last(sides[1 - at].get('name') or '?')}",
+                        "tv": match.get("tv") or ""}
+    return None
+
+
+def raf_nation(league, entry, got, now):
+    """A nation's record: its medals at the last Games, or at those that are on (`medals`,
+    medal_rows'), and when the next ones are."""
+    code = noc_code(entry) or entry.get("abbr") or ""
+    name = (NOCS.get(code) or (entry.get("name") or code, ""))[0]
+    one = raf_record(league, entry, "nation", name=name, nick=raf_land(name), id=code, abbr=code,
+                     color=RAF_NATION, trim=RAF_GOLD, flag=code)
+    held = current_games(league, now.date())
+    row = next((row for row in got.get("medals") or [] if row[1] == code), None)
+    one["team"], one["year"] = held["name"], held["year"]
+    one["medals"] = tuple(row[3:7]) if row else (0, 0, 0, 0)
+    if got.get("medals"):
+        one["record"] = gt_many(row[6], "medal") if row else "no medals"
+        one["place"] = f"{ordinal(row[0])} at {held['name']}" if row else f"at {held['name']}"
+        one["stand"] = row[0] if row else 0
+    for games in OLYMPIC_GAMES[league]:
+        first, last = (Date.fromisoformat(games[key]) for key in ("start", "end"))
+        if first <= now.date() <= last:
+            one["live"] = {"us": one["record"], "name": games["name"], "tv": "",
+                           "detail": f"day {(now.date() - first).days + 1}"}
+        elif first > now.date():
+            one["next"].append({"when": raf_noon(first), "name": games["name"], "major": True})
+    return raf_solo(one, now)
+
+
+def raf_make(league, entry, got, now):
+    """The record of a favorite in any league, from the answers about it."""
+    if league in ("owg", "osg"):
+        return raf_nation(league, entry, got, now)
+    if league in GT_LEAGUES:
+        return raf_player(entry, got, now)
+    if league in RACING_LEAGUES:
+        return (raf_driver if league == "f1" else raf_racer)(entry, got, now)
+    return raf_team(league, entry, got, now)
+
+
+class RafFacts:
+    """Your favorites (raf_make's records) as they stand at `now`, in the order they hang."""
+
+    def __init__(self, records, now):
+        self.now = now
+        self.all = [dict(one) for one in records]
+        names = [one["nick"] for one in self.all]
+        for one, name in zip(self.all, names):      # one school in two sports: which is which
+            if names.count(name) > 1:
+                one["nick"] = f"{name} {one['code']}"
+        self.live = [one for one in self.all if one["live"]]
+        self.leagues = len({one["league"] for one in self.all})
+
+    def status(self, one):
+        """What a favorite is up to: 'live', 'final' (over today), 'today' (a game still to
+        come), 'soon' (within a week), 'next', or 'off'."""
+        if one["live"]:
+            return "live"
+        team = one["kind"] == "team"
+        when = raf_when(one["last"])[0] if one["last"] and team else None
+        if when and when.date() == self.now.date():
+            return "final"
+        after = raf_when(one["next"][0])[0] if one["next"] else None
+        if after and team and after - self.now <= RAF_WEEK:
+            return "today" if after.date() == self.now.date() else "soon"
+        return "next" if after and not one["off"] else "off"
+
+    def board(self, most):
+        """What the board along the foot says, `most` rows of it: ('live' or 'final', one, the
+        game, None), then ('next', one, the game, when, whether the hour is known) by day,
+        nobody's more than a fair share."""
+        rows = [("live", one, one["live"], None, True) for one in self.live]
+        rows += [("final", one, one["last"], None, True) for one in self.all
+                 if self.status(one) == "final"]
+        after, seen = [], {}
+        for one in self.all:
+            for game in one["next"][:12]:
+                when, known = raf_when(game)
+                if when:
+                    after.append((when, len(after), one, game, known))
+        after.sort(key=lambda row: row[:2])
+        share = max(2, most // max(1, len(self.all)))
+        for when, _, one, game, known in after:
+            seen[one["key"]] = seen.get(one["key"], 0) + 1
+            if seen[one["key"]] <= share:
+                rows.append(("next", one, game, when, known))
+        return rows[:most]
+
+
+# -- the pages' words and marks ----------------------------------------------------------------
+
+RAF_NETS = {"NBA League Pass": "LEAGUE PASS", "Prime Video": "PRIME", "Conference Network": "",
+            "NBC Sports App": "NBCSN"}
+
+
+def raf_ink(ground):
+    """White or near black, whichever reads on a color."""
+    return "FFFFFF" if raf_light(ground) < 0.60 else "14171B"
+
+
+def raf_lit(color):
+    """A color made light enough to show on black."""
+    part = 0.0
+    while raf_light(gt_mix(color, "FFFFFF", part)) < 0.40 and part < 0.7:
+        part += 0.06
+    return gt_mix(color, "FFFFFF", part)
+
+
+def raf_net(game):
+    """Who shows a game, in capitals."""
+    text = str(game.get("tv") or "")
+    return RAF_NETS.get(text, text.upper())
+
+
+def raf_versus(game, name=False):
+    """'vs DEN', 'at DEN'; `name`: 'at Broncos'."""
+    return f"{'vs' if game.get('home') else 'at'} " \
+           f"{name and game.get('opp_name') or game.get('opp') or '?'}"
+
+
+def raf_group(one):
+    """'AFC East' of '1st in AFC East'."""
+    return one["place"].partition(" in ")[2].replace("the ", "", 1)
+
+
+def raf_shorter(text, room, *ways):
+    """A text in `room` columns: each (long, short) of `ways` in turn until it fits, then cut."""
+    for long, short in ways:
+        if len(text) <= room:
+            break
+        text = text.replace(long, short)
+    return solo_cut(text, room) if len(text) > room else text
+
+
+def raf_place_in(one, room):
+    """'1st in the championship' in as many letters as there are."""
+    return raf_shorter(one["place"], room, ("in the championship", "in the standings"),
+                       ("in the FedExCup", "FedExCup"), ("in the O'Reilly Series", "in O'Reilly"),
+                       (" Series", ""), ("in the Int. League", "in Int."),
+                       ("in the Premier League", "in the Prem"), (f" {one['year']}", ""))
+
+
+def raf_ended(one, room=99):
+    """How a season ended: 'Champions', 'Out in the NLCS'."""
+    if one["champion"]:
+        return {"f1": "World champion", "nascar": "Champion"}.get(one["league"], "Champions")
+    text = one["ended"][:1].upper() + one["ended"][1:]
+    return raf_shorter(text, room, ("in the ", "in "), ("quarterfinals", "quarters"),
+                       ("semifinals", "semis"), ("regionals", "regional"), (" round", " rd"))
+
+
+def raf_event(name, room=99):
+    """An event's name; without its 'Grand Prix' or 'Championship' where it would be cut."""
+    text = str(name)
+    if len(text) > room:
+        text = re.sub(r"^NASCAR \S+(?: \S+)? Series (?=Race|Champ)|^[Tt]he (?=\w+ \w)", "", text)
+    if len(text) > room:
+        text = re.sub(r" Grand Prix in \w+$", " Grand Prix", text).replace(
+            "United States Grand", "USA Grand")
+    if len(text) > room:
+        short = "Tour Champ." if text.lower().startswith("tour ch") else re.sub(
+            r"(?<=\w\w)\s+(?:Grand Prix|Championships?|Classic|Challenge|Invitational|Masters|"
+            r"Open)$", "", text)
+        # 'US' and 'The' say nothing of the US Open and The Masters
+        text = text if text.endswith(("Open", "Masters")) and " " not in short else short
+    return solo_cut(text, room).replace(" …", "…") if len(text) > room else text
+
+
+def raf_result(one, game):
+    """(what a game, a race or a tournament on the scoreboard ended in, its color)."""
+    if one["kind"] == "team":
+        letter = game["how"]
+        if letter == "T" and one["league"] in SOCCER_LEAGUES:
+            letter = "D"
+        return "OT" if letter == "O" else letter, {
+            "W": "5CE08A", "L": "FF8A7A", "O": "FFB86A"}.get(letter, "FFD84A")
+    if game.get("far"):
+        said = {"W": "Won", "R4": "R16"}.get(game["far"], game["far"])
+    else:
+        said = ordinal(game["place"]) if game.get("place") else str(game.get("end") or "out")
+    return said, "FFD84A" if said in ("Won", "1st") else "FFFFFF"
+
+
+def raf_split(one, games):
+    """'12-3-2' of some of a team's games."""
+    return raf_tally(one["league"], [game["how"] for game in games])
+
+
+def raf_numbers(one):
+    """[(what, how many)] for the row of numbers under the big screen; '-' for what there is
+    none of, or not yet."""
+    if one["kind"] == "nation":
+        gold, silver, bronze, _ = one["medals"]
+        return [("GOLD", str(gold)), ("SILVER", str(silver)), ("BRONZE", str(bronze)),
+                ("PLACE", ordinal(one["stand"]) if one["stand"] else "-")]
+    if one["kind"] == "team":
+        games = one["regular"]
+        kind, run = games[-1]["how"] if games else "", 0
+        for game in reversed(games):
+            if game["how"] != kind:
+                break
+            run += 1
+        if kind == "O":
+            kind = "OT" if one["league"] in ("nhl", "ahl") else "L"
+        elif kind == "T" and one["league"] in SOCCER_LEAGUES:
+            kind = "D"
+        cells = [("HOME", raf_split(one, [g for g in games if g.get("home")])),
+                 ("ROAD", raf_split(one, [g for g in games if not g.get("home")])),
+                 ("LAST 10", raf_split(one, games[-10:])), ("STREAK", f"{kind}{run}")]
+        return cells if games else [(name, "-") for name, _ in cells]
+    if one["league"] == "tennis":
+        log, run = one["log"], 0
+        for won in reversed(log):
+            if won != log[-1]:
+                break
+            run += 1
+        ten = log[-10:]
+        cells = [("TITLES", str(one["wins"])), ("RECORD", one["record"] or "-"),
+                 ("LAST 10", f"{sum(ten)}-{len(ten) - sum(ten)}"),
+                 ("STREAK", f"{'W' if log[-1] else 'L'}{run}" if log else "-")]
+        return [(name, "-") for name, _ in cells] if one.get("reading") else cells
+    # some of golf's tournaments are still to be read: no numbers out of the others
+    places = [] if one.get("reading") else [event["place"] for event in one["season"]
+                                            if event.get("place")]
+    top, name = {"f1": (3, "PODIUMS"), "nascar": (5, "TOP 5")}.get(one["league"], (10, "TOP 10"))
+    return [("WINS", str(one["wins"])),
+            (name, str(sum(place <= top for place in places)) if places else "-"),
+            ("BEST", ordinal(min(places)).upper() if places else "-"),
+            ("AVERAGE", f"{sum(places) / len(places):.1f}" if places else "-")]
+
+
+def raf_champion(one):
+    """What a champion's banner says: (the title, the season's year)."""
+    series = {1: "CUP", 2: "O'REILLY", 3: "TRUCK"}.get(one.get("series"), "SERIES")
+    title = {"f1": "WORLD CHAMPION", "nascar": f"{series} CHAMPION"}.get(one["league"],
+                                                                         "CHAMPIONS")
+    year = one["year"]
+    return title, f"{year}-{(year + 1) % 100:02d}" if one["league"] == "epl" else str(year)
+
+
+def raf_heads(one):
+    """The big word of a banner and the small one under it."""
+    if one["kind"] == "team":
+        rank = f"No. {one['rank']}" if one["rank"] else one["place"].partition(" in ")[0]
+        return one["record"], f"{rank} {raf_group(one)}".strip()
+    if one["kind"] == "nation":
+        return str(one["medals"][3]), "medals"
+    small = {"f1": "in the world", "nascar": raf_group(one), "pga": "FedExCup",
+             "tennis": "in the world"}[one["league"]]
+    if not one["stand"]:
+        return "", small
+    return f"No. {one['stand']}" if one["league"] == "tennis" else ordinal(one["stand"]), small
+
+
+def raf_mark(p, one, x, y, w, h, ink, light=0.62, plain=False):
+    """A favorite's picture in a box: a team's logo with a light behind it, or all white on
+    its own color where it is that color itself; a face; a flag; the letters it goes by where
+    there is no picture. `plain`: the logo alone, on a pale ground."""
+    cx, cy, pic = x + w / 2, y + h / 2, one["pic"]
+    if one["kind"] == "solo" and pic:
+        wide, tall = png_size(GT_PICTURES.get(pic)) or (1, 1)       # a tall one keeps its chin
+        room = min(w, h * 2 * wide / tall / 0.7)
+        return p.photo(cx - room / 2, y, room, h, pic, fill=True)
+    if one["kind"] == "nation" and pic:
+        wide = min(w, h * 2 * 1.5)
+        p.rect(cx - wide / 2 + 0.12, cy - wide * 0.17 + 0.1, wide, wide * 0.34, "000000", 0.4)
+        return p.photo(cx - wide / 2, cy - wide * 0.17, wide, wide * 0.34, pic, fill=True,
+                       stand=0.5)
+    if pic:
+        size, white = min(w, h * 2), "" if plain else one.get("white") or ""
+        if not white and not plain and light:
+            p.glow(cx, cy, size * 0.60, size * 0.34, "FFFFFF", light)
+        return p.photo(cx - size / 2, cy - size / 4, size, size / 2, white or pic, stand=0.5)
+    p.type(x + w * 0.08, cy - h * 0.25, w * 0.84, h * 0.5, one["abbr"], ink, align=0.5, brush=22)
+    return False
+
+
+def raf_dress(png, color):
+    """What a logo needs to hang on its team's color: (its second color, the mark all in
+    white where the logo is that color itself and would be lost on it, as on the Dodgers'
+    caps; None where it shows). Off the main thread: a logo takes a while to read."""
+    image = gt_decode(png)
+    image = gt_trim(image) if image else None
+    if not image:
+        return "", None
+    wide, tall, data = image
+    tone, step, seen, near, pale = hex_to_rgb("#" + color), max(1, tall // 60), 0, 0, 0
+    for y in range(0, tall, step):
+        for at in range(y * wide * 4, (y + 1) * wide * 4, step * 4):
+            if data[at + 3] > 128:
+                rgb = data[at:at + 3]
+                seen += 1
+                near += sum(abs(a - b) for a, b in zip(rgb, tone)) < 130
+                pale += min(rgb) > 170
+    white = None
+    if seen and near / seen > 0.84 and pale / seen < 0.07:
+        plain = bytearray(data)
+        for part, light in enumerate((250, 250, 248)):
+            plain[part::4] = bytes((light,)) * (wide * tall)
+        white = gt_png(wide, tall, plain)
+    return sx_logo_second(image, "#" + color), white
+
+
+def raf_color(league, team):
+    """The color of a team's banner: its own, black too (text needs a lighter one there, cloth
+    does not), or the one you have given it."""
+    given = team_color(league, team, THEME.overrides)
+    own = str(team.get("color") or "").lstrip("#").upper()
+    if given != team_color(league, team) or not re.fullmatch(r"[0-9A-F]{6}", own):
+        return team_hex(league, team)
+    return own
+
+
+def raf_trim(color, *others):
+    """What goes with a color on a banner's edge: the first of `others` that can be told from
+    it, else white or near black."""
+    for other in others:
+        other = str(other or "").lstrip("#").upper()
+        if re.fullmatch(r"[0-9A-F]{6}", other) and raf_apart(color, other) >= 0.12:
+            return other
+    return "FFFFFF" if raf_light(color) < 0.62 else "1B1F24"
+
+
+# -- the hall and its banners -------------------------------------------------------------------
+
+def raf_hall(page, foot, beams=()):
+    """The arena down to row `foot`: its roof, its lamps, and the light on whoever is playing
+    (`beams`: where each of them hangs)."""
+    p, W = page.pic, page.W
+    p.shade(0, 0, W, foot, ((0, "05070B"), (0.55, "0D131D"), (1, "141C29")), True)
+    p.glow(W / 2, 4, W * 0.50, 20, "3A5C8C", 0.24)
+    for n in range(int(foot // 3) - 1):         # the far seats
+        y = 6 + n * 3.0
+        p.line([(0, y + 1.2), (W * 0.5, y), (W, y + 1.2)], "FFFFFF", 1.0, 0.035)
+    for x, y, w in beams:
+        for near, wide, alpha in ((0.8, 0.95, 0.085), (0.4, 0.62, 0.10)):
+            p.poly([(x - near, 1.6), (x + near, 1.6), (x + w * wide, y), (x - w * wide, y)],
+                   "FFF3C4", alpha)
+    step = 3.05                                 # the truss from wall to wall
+    for n in range(int(W / step) + 1):
+        p.line([(n * step, 1.5), (n * step + step / 2, 0.15), (n * step + step, 1.5)], "39424F",
+               2.0)
+    p.rect(0, 0.10, W, 0.16, "566170")
+    p.rect(0, 1.45, W, 0.18, "566170")
+    p.rect(0, 1.60, W, 0.07, "000000", 0.6)
+    lamps = max(8, int(W / 12))
+    for n in range(lamps):
+        at = W * (n + 0.5) / lamps
+        p.rect(at - 0.9, 1.35, 1.8, 0.42, "1B2027", 1, 3)
+        p.glow(at, 1.95, 3.2, 1.5, "FFF1C2", 0.42)
+        p.disc(at, 1.78, 3.4, "FFF8E0")
+
+
+def raf_stands(p, x, y, w, h, seed=4):
+    """The crowd at the foot of the hall, a camera's flash here and there."""
+    p.crowd(x, y, w, h, 6.2, seed, ("1C2431", "232D3C", "2B3748", "1A2029", "33404F", "3A3442"),
+            0.95)
+    for n in range(26):
+        at, row = x + w * gt_noise(seed * 13 + n * 7), y + h * gt_noise(seed * 29 + n * 11)
+        p.glow(at, row, 0.9, 0.45, "FFFFFF", 0.55)
+        p.disc(at, row, 1.0, "FFFFFF")
+
+
+def raf_ropes(p, x, y, w):
+    """What a banner's pole hangs from."""
+    for at in (x + w * 0.16, x + w * 0.84):
+        p.line([(at, y - 0.75), (at, y + 0.1)], "9AA3AD", 1.2, 0.8)
+
+
+def raf_pole(p, x, y, w):
+    p.rect(x - 0.35, y - 0.04, w + 0.7, 0.24, "C7CED6", 1, 2)
+    p.rect(x - 0.35, y - 0.04, w + 0.7, 0.09, "FFFFFF", 0.7, 2)
+    p.disc(x - 0.40, y + 0.08, 3.4, "D9B45A")
+    p.disc(x + w + 0.40, y + 0.08, 3.4, "D9B45A")
+
+
+def raf_cloth(p, x, y, w, h, one, gold=False):
+    """A banner's cloth: (its color, its trim's). A champion's is white with gold."""
+    tone, trim = one["color"], one["trim"]
+    ground = "F6F0DF" if gold else tone if raf_light(tone) > 0.05 else \
+        gt_mix(tone, "FFFFFF", 0.09)
+    edge = "C9971F" if gold else trim if raf_apart(trim, ground) > 0.2 else \
+        gt_mix(ground, "FFFFFF" if raf_light(ground) < 0.6 else "000000", 0.45)
+    raf_ropes(p, x, y, w)
+    p.rect(x + 0.45, y + 0.35, w, h - 0.2, "000000", 0.40, 2)
+    p.rect(x, y + 0.12, w, h - 0.12, ground)
+    p.rect(x + 0.42, y + 0.6, 0.24, h - 0.6, edge)
+    p.rect(x + w - 0.66, y + 0.6, 0.24, h - 0.6, edge)
+    p.rect(x, y + 0.12, w, 0.42, gt_mix(ground, "000000", 0.28))
+    return ground, edge
+
+
+def raf_notch(w):
+    """How deep the notch at a banner's foot is."""
+    return min(1.0, w * 0.085)
+
+
+def raf_hem(p, x, y, w, h, edge, dark, seed):
+    """What goes over a banner's face: the notch at its foot, its folds, the dark (`dark`, how
+    much of it: only who plays today hangs in the light) and the pole."""
+    notch = raf_notch(w)
+    p.line([(x + 0.54, y + h - 0.10), (x + w / 2, y + h - notch - 0.10),
+            (x + w - 0.54, y + h - 0.10)], edge, 2.6)
+    p.cloth(x, y + 0.12, w, h - 0.12, 2.6, seed, 0.25, 20)
+    p.poly([(x - 0.05, y + h + 0.06), (x + w / 2, y + h - notch + 0.06),
+            (x + w + 0.05, y + h + 0.06)], "0F1621")
+    if dark:
+        p.poly([(x, y + 0.12), (x + w, y + 0.12), (x + w, y + h), (x + w / 2, y + h - notch),
+                (x, y + h)], "05070B", dark)
+    raf_pole(p, x, y, w)
+
+
+def raf_form(p, cx, y, w, games, ink):
+    """The last ten as lamps, the newest on the right: lit for a win."""
+    pitch = w / 10.0
+    left, r = cx - pitch * len(games) / 2.0, min(3.6, pitch * 11 * 0.36)
+    lit, dull = ("FFE27A", "FFFFFF") if ink == "FFFFFF" else ("3A2A08", "3A2A08")
+    for n, game in enumerate(games):
+        at = left + (n + 0.5) * pitch
+        if game["how"] == "W":
+            p.disc(at, y, r, lit)
+        else:
+            p.ring(at, y, r * 0.86, dull, 1.2, 0.75)
+
+
+def raf_tag(p, cx, y, most, text, tone):
+    """A small lamp board hung under a banner, `most` columns wide at most."""
+    span = min(len(text) * 0.86 + 1.4, most)
+    p.rect(cx - span / 2, y, span, 1.12, "000000", 1, 3)
+    p.frame(cx - span / 2, y, span, 1.12, "5B6572", 1.2, 3)
+    p.type(cx - span / 2 + 0.5, y + 0.25, span - 1.0, 0.62, text, tone, align=0.5, brush=18)
+
+
+def raf_banner(page, x, y, w, h, one, facts, picked, seed):
+    """A favorite's banner: its picture, its name, its record, its place, its last ten; a
+    tall one says what is next too."""
+    p, state, gold = page.pic, facts.status(one), one["champion"]
+    dark = 0.0 if picked or state in ("live", "final", "today") else 0.10 if gold else \
+        0.18 if state in ("soon", "next") else 0.38
+    if picked:
+        p.glow(x + w / 2, y + h / 2, w * 0.92, h * 0.74, "FFD04A", 0.62)
+    ground, edge = raf_cloth(p, x, y, w, h, one, gold)
+    ink = "8A5F10" if gold else raf_ink(ground)
+    soft = gt_mix(ink, ground, 0.22)
+    p.clip(x + 0.7, y + 0.5, w - 1.4, h - 0.6)
+    more = h > 19
+    tall, top, cx = (h - 1.7) * (0.76 if more else 1), y + 0.75, x + w / 2
+    low = h <= 11
+    art, gap = tall * (0.425 if low else 0.46), tall * (0.035 if low else 0.045)
+    if one["kind"] == "solo":
+        p.glow(cx, top + art * 0.5, w * 0.40, art * 0.55, "FFFFFF", 0.45)
+        raf_mark(p, one, x + 0.9, top, w - 1.8, art, ink)
+        p.rect(x + 0.9, top + art - 0.03, w - 1.8, 0.10, edge)
+    else:
+        raf_mark(p, one, x + 0.95, top, w - 1.9, art, ink, plain=gold)
+    line, name = top + art + 0.22, tall * (0.13 if low else 0.105)
+    p.type(x + 0.95, line, w - 1.9, name, one["nick"].upper(), ink, align=0.5, brush=18, most=17)
+    line += name + gap
+    if gold:
+        title, year = raf_champion(one)
+        p.type(x + 0.95, line, w - 1.9, tall * 0.115, title, ink, align=0.5,
+               brush=20 if len(title) < 11 else 13)
+        line += tall * 0.16
+        p.type(x + 0.95, line, w - 1.9, tall * 0.17, year, "B7801A", align=0.5, brush=20)
+    else:
+        head, small = raf_heads(one)
+        head = head or ("…" if one["waits"] else "")
+        p.type(x + 0.9, line, w - 1.8, tall * 0.17, head.upper(), ink, align=0.5, brush=20,
+               shadow=("000000", 1.4) if ink == "FFFFFF" else None)
+        line += tall * 0.17 + gap
+        p.type(x + 0.95, line, w - 1.9, tall * 0.075, small.upper(), soft, align=0.5, brush=16,
+               most=15)
+        line += tall * 0.125
+        if one["regular"]:                      # over the notch, all ten of them
+            raf_form(p, cx, min(line + 0.18, y + h - raf_notch(w) - 0.40), min(w - 2.2, 10.0),
+                     one["regular"][-10:], ink)
+    if more and one["next"]:
+        raf_banner_next(p, x, top + tall + 0.6, w, one, facts.now, ink, soft, edge)
+    p.clip()
+    raf_hem(p, x, y, w, h, edge, dark, seed)
+    if state == "live":
+        game = one["live"]
+        score = f"{game['us']}-{game['them']}" if one["kind"] == "team" else game["us"]
+        raf_tag(p, cx, y + h - 0.62, w + 1.2, f"LIVE {score}".strip().upper(), "FF4A3D")
+    elif state == "final":
+        last = one["last"]
+        said, tone = {"W": ("WON", "5CE08A"), "T": (
+            "DREW" if one["league"] in SOCCER_LEAGUES else "TIED", "FFD84A")}.get(
+                last["how"], ("LOST", "FF9A8A"))
+        raf_tag(p, cx, y + h - 0.62, w + 1.2, f"{said} {last['us']}-{last['them']}", tone)
+
+
+def raf_banner_next(p, x, y, w, one, now, ink, soft, edge):
+    """The next game on a tall banner."""
+    game = one["next"][0]
+    when, known = raf_when(game)
+    day = raf_day(when, now).upper() + (
+        f" {gt_clock(when)}" if known and one["kind"] == "team" and when - now <= RAF_WEEK else "")
+    p.rect(x + 1.6, y - 0.42, w - 3.2, 0.07, edge, 0.8)
+    p.type(x + 1.0, y, w - 2.0, 0.62, "NEXT", soft, align=0.5, brush=16)
+    p.type(x + 1.0, y + 1.0, w - 2.0, 1.0, day, ink, align=0.5, brush=18, most=17)
+    name = raf_versus(game, True) if one["kind"] == "team" else game["name"]
+    p.type(x + 1.0, y + 2.4, w - 2.0, 0.85, name.upper(), ink, align=0.5, brush=17, most=17)
+
+
+def raf_bare(page, x, y, w, h, told):
+    """A pole with nothing on it yet: a click there goes on to the teams to add, as the first
+    one says (`told`)."""
+    p = page.pic
+    page.spot(("add",), x, y, w, h)
+    raf_ropes(p, x, y, w)
+    if not told:
+        return raf_pole(p, x, y, w)
+    p.rect(x, y + 0.2, w, h - 0.2, "FFFFFF", 0.05)
+    p.frame(x, y + 0.2, w, h - 0.2, "FFFFFF", 1.2, 2, None, 0.28)
+    raf_pole(p, x, y, w)
+    cx, cy, r = x + w / 2, y + h * 0.40, min(w, h) * 2.2
+    p.rect(cx - r / 11, cy - r * 0.26 / 22, 2 * r / 11, r * 0.52 / 22, "FFD84A")
+    p.rect(cx - r * 0.26 / 11, cy - r / 22, r * 0.52 / 11, 2 * r / 22, "FFD84A")
+    for n, text in enumerate(("add a team",) if w >= 11 else ("add", "a team")):
+        page.mid(int(round(x)), int(round(y + h * 0.62)) + n, int(round(w)), text, "C9D1DA")
+    return None
+
+
+# -- the scoreboard ------------------------------------------------------------------------------
+
+def raf_climb(p, x, y, w, h, one):
+    """The season as a climb: a win a step up, a loss a step down; or where each race and
+    tournament ended, the first place at the top; or a nation's medals."""
+    lit = raf_lit(one["color"])
+    if one["kind"] == "nation":
+        most, step = max(one["medals"][:3] + (1,)), h / 3.2
+        for n, (many, tone) in enumerate(zip(one["medals"], ("F2C94C", "C9D1DA", "D08A4E"))):
+            p.rect(x + 1, y + 0.4 + n * step, (w - 2) * many / most, step * 0.62, tone, 1, 2)
+        return
+    if one["kind"] == "solo" and one["league"] != "tennis":
+        pts, many = [], max(2, len(one["season"]))
+        for n, event in enumerate(one["season"]):
+            at, place = x + (n + 0.5) * w / many, event.get("place") or 0
+            if place:
+                far = (place - 1) / max(1.0, max(place, event.get("of") or 40) - 1.0)
+                pts.append((at, y + h * (0.06 + 0.88 * far), place))
+            else:
+                p.type(at - 0.6, y + h - 0.62, 1.2, 0.5, "x", "8A95A3", align=0.5)
+        p.line([(x, y + h * 0.06), (x + w, y + h * 0.06)], "FFFFFF", 1.0, 0.22)
+        p.line([(a, b) for a, b, _ in pts], lit, 2.0, 0.65)
+        for a, b, place in pts:
+            p.disc(a, b, 4.2 if place == 1 else 3.0, "FFD84A" if place == 1 else lit, RAF_DARK,
+                   edge=1.2)
+        return
+    if one["kind"] == "solo":
+        steps = [1 if won else -1 for won in one["log"]]
+    else:                                       # a point of the two for losing in overtime
+        late = 0 if one["league"] in ("nhl", "ahl") else -1
+        steps = [{"W": 1, "L": -1, "O": late}.get(game["how"], 0) for game in one["regular"]]
+    if not steps:
+        return
+    total, path = 0, [0]
+    for step in steps:
+        total += step
+        path.append(total)
+    high, low = max(max(path), 2), min(min(path), 0)
+
+    def spot(n, value):
+        return x + w * n / (len(path) - 1), y + h * (high + 0.5 - value) / (high - low + 1.0)
+    level, pts = spot(0, 0)[1], [spot(n, value) for n, value in enumerate(path)]
+    p.poly([(x, level)] + pts + [(x + w, level)], lit, 0.30)
+    p.line([(x, level), (x + w, level)], "FFFFFF", 1.2, 0.45)
+    p.line(pts, lit, 3.0)
+    p.disc(*pts[-1], 4.4, "FFFFFF", lit)
+    p.type(x + w + 0.7, y + h * 0.5 - 0.55, 3.0, 1.0, f"{total:+d}" if total else "0", "FFFFFF",
+           brush=19, align=1.0)
+
+
+def raf_scoreboard(page, x, y, w, h, one, facts, words=""):
+    """The big scoreboard: the picked one's season in full. `words`: what enter does to it on
+    the page to add teams from."""
+    p, color = page.pic, one["color"]
+    for at in (0.12, 0.35, 0.65, 0.88):
+        p.line([(x + w * at, 1.5), (x + w * at, y + 0.2)], "9AA3AD", 1.6, 0.8)
+    p.glow(x + w / 2, y + h / 2, w * 0.72, h * 0.66,
+           color if raf_light(color) > 0.10 else one["trim"], 0.45)
+    for near, far in ((x, x - 1.5), (x + w, x + w + 1.5)):      # its two sides, turned away
+        p.poly([(near, y + 0.2), (far, y + 0.9), (far, y + h - 1.0), (near, y + h - 0.2)],
+               "1A212C")
+        p.poly([(near, y + 3.2), (far, y + 3.7), (far, y + h - 6.2), (near, y + h - 5.8)],
+               gt_mix(color, "000000", 0.35), 0.9)
+    p.rect(x, y, w, h, "1D2530", 1, 4)
+    p.frame(x, y, w, h, "6E7A89", 1.8, 4)
+    p.rect(x + 0.7, y + 0.40, w - 1.4, 2.25, "030406", 1, 3)
+    p.type(x + 1.6, y + 0.72, w - 3.2, 1.50, one["name"].upper(), "FFF4D6", align=0.5, brush=20)
+    after = 5 if h < 33 else 6                  # the rows for what is next
+    left, wide, tall = x + 0.7, w - 1.4, h - 11.35 - after
+    raf_screen(page, left, y + 3.0, wide, tall, one, facts, words)
+    row = y + 3.0 + tall + 0.45                 # the season's climb
+    p.rect(left, row, wide, 3.35, "030406", 1, 3)
+    dots = one["kind"] == "solo" and one["league"] != "tennis"
+    year = one["year"] or facts.now.year
+    head = one.get("team") or "" if one["kind"] == "nation" else \
+        f"WHERE EACH ONE ENDED, {year}" if dots else "WINS OVER LOSSES" + (
+            f", {year}" if one["kind"] == "solo" else ", LAST SEASON" if one["off"] else "")
+    raf_climb(p, left + 1.0, row + (0.86 if dots else 0.62),
+              wide - (2.0 if one["kind"] == "nation" or dots else 6.0), 2.20 if dots else 2.42,
+              one)
+    p.grid(left, row, wide, 3.35, 3, 0.16)
+    p.type(left + 0.8, row + 0.20, 20, 0.42, head.upper(), "8FA0B3", brush=16, most=15)
+    row += 3.7
+    cells = raf_numbers(one)
+    for n, (what, value) in enumerate(cells):
+        at, room = left + n * wide / len(cells), wide / len(cells)
+        p.rect(at + 0.12, row, room - 0.24, 2.35, "030406", 1, 3)
+        p.type(at + 0.6, row + 0.28, room - 1.2, 0.46, what, "8FA0B3", align=0.5, brush=16)
+        p.type(at + 0.6, row + 0.95, room - 1.2, 1.05, "…" if one["waits"] and value == "-" else
+               value, RAF_LAMP, align=0.5, brush=20)
+    raf_after(page, left, row + 2.6, wide, y + h - 0.35, one, facts.now, after)
+
+
+def raf_screen(page, x, y, w, h, one, facts, words):
+    """The big screen: the picture, the record, what is on now, the last results."""
+    p, color = page.pic, one["color"]
+    tone = color if raf_light(color) > 0.05 else gt_mix(color, "FFFFFF", 0.10)
+    p.clip(x, y, w, h)
+    p.shade(x, y, w, h, ((0, gt_mix(tone, "FFFFFF", 0.10)), (1, gt_mix(tone, "000000", 0.62))),
+            True)
+    solo = one["kind"] == "solo"
+    half = w * (0.36 if solo else 0.40)
+    cx, cy, far = x + half / 2 + 0.4, y + h * 0.5, w * 2
+    for n in range(0, 24, 2):                   # rays from behind the picture
+        a, b = math.radians(n * 15), math.radians(n * 15 + 15)
+        p.poly([(cx, cy), (cx + math.cos(a) * far, cy + math.sin(a) * far / 2),
+                (cx + math.cos(b) * far, cy + math.sin(b) * far / 2)], "FFFFFF", 0.05)
+    if solo:
+        raf_mark(p, one, x + 0.2, y + h * 0.06, half + 1.0, h * 0.94, "FFFFFF")
+    else:
+        size = min(half * (0.86 if one["kind"] == "nation" else 0.98), h * 0.86 * 2)
+        raf_mark(p, one, cx - size / 2, cy - size / 4, size, size / 2, "FFFFFF", 0.65)
+    p.clip()
+    p.grid(x, y, w, h, 3, 0.20)
+    rx, rw = (x + half + 0.5, w - half - 1.1) if solo else (x + half + 1.2, w - half - 2.0)
+    p.rect(rx - 0.5, y + 0.45, rw + 0.7, h - 0.9, "05070B", 0.72, 4)
+    big = min(3.0, h * 0.22)
+    text = f"{one['medals'][3]} MEDALS" if one["kind"] == "nation" else one["record"]
+    p.type(rx + 0.4, y + 0.95, rw - 1.1, big, text or ("…" if one["waits"] else "0-0"),
+           "FFFFFF", align=0.5, brush=21, shadow=("000000", 1.6))
+    line, left, room = int(math.ceil(y + 1.3 + big)), int(math.ceil(rx + 0.2)), int(rw - 0.8)
+    place = raf_place_in(one, room)
+    if one["rank"] and one["kind"] == "team":
+        place = f"No. {one['rank']}" + (f", {one['place']}" if one["place"] else "")
+        place = solo_cut(place, room)
+    page.mid(left, line, room, place, "FFD84A", True)
+    line += 1
+    if one["live"]:
+        game = one["live"]
+        what = game["name"] if one["kind"] != "team" else ""
+        page.mid(left, line, room, "ON NOW", "FF6A5A", True)
+        page.mid(left, line + 1, room, solo_cut(
+            f"{game['us']} {what}" if what else f"{game['us']}-{game['them']} " +
+            raf_versus(game, True), room), "FFFFFF", True)
+        page.mid(left, line + 2, room, solo_cut(f"{game['detail']}  {raf_net(game)}".strip(),
+                                                room), "C9D1DA")
+        line += 3
+    elif one["champion"] or one["ended"]:
+        page.mid(left, line, room, raf_ended(one, room),
+                 "FFD84A" if one["champion"] else "C9D1DA", one["champion"])
+        line += 1
+    last = int(y + h - 1.35)
+    if words:
+        page.mid(left, last, room, solo_cut(words, room), "7CE0A8", True)
+    raf_results(page, left, line + 1, room, last - bool(words) - line, one)
+
+
+def raf_results(page, x, y, w, rows, one):
+    """The last results, the newest first, one a row."""
+    if one["kind"] == "nation":
+        for many, name, tone in list(zip(one["medals"], ("gold", "silver", "bronze"),
+                                         ("F2C94C", "C9D1DA", "D08A4E")))[:max(0, rows)]:
+            page.mid(x, y, w, f"{many} {name}", tone, True)
+            y += 1
+        return
+    if not one["season"] and rows > 0:
+        page.mid(x, y, w, "…" if one["waits"] else "Nothing played yet.", "C9D1DA")
+    for game in one["season"][::-1][:max(0, rows)]:
+        when, (said, tone) = raf_when(game)[0], raf_result(one, game)
+        page.put(x, y, gt_day(when) if when else "", "8FA0B3")
+        page.put(x + 7, y, said[:4], tone, True)
+        if one["kind"] == "team":
+            score, at = f"{game['us']}-{game['them']}", 8 + len(said)
+            page.put(x + at, y, score, "FFFFFF", True)
+            rest, versus = w - at - 1 - len(score), raf_versus(game)
+            page.right(x + w, y, versus if len(versus) <= rest else game["opp"][:max(0, rest)],
+                       "C9D1DA")
+        else:
+            page.put(x + 12, y, raf_event(game.get("short") or game["name"], w - 12), "C9D1DA")
+        y += 1
+
+
+def raf_after(page, x, y, w, foot, one, now, most):
+    """What is next; one thing a long way off is counted down to."""
+    p = page.pic
+    p.rect(x, y, w, foot - y, "030406", 1, 3)
+    row, left = int(math.ceil(y + 0.22)), int(math.ceil(x + 0.7))
+    many, room = max(1, min(most, int(foot + 0.05 - row))), int(w - 8)
+    head = {"pga": "TOUR", "tennis": "SLAM"}.get(one["league"], "NEXT")
+    page.put(left, row, head, "8FA0B3", True)
+    if not one["next"]:
+        page.put(left + 5, row, "…" if one["waits"] else "The schedule isn't out yet." if
+                 one["off"] or not one["season"] else "No more games.", "C9D1DA")
+        return
+    for n, game in enumerate(one["next"][:many]):
+        when, known = raf_when(game)
+        day = raf_day(when, now) + (f" {when.year}" if when.year > now.year + 1 else "")
+        page.put(left + 5, row + n, day, "FFD84A", True)
+        if one["kind"] == "team":
+            page.put(left + 13, row + n, (gt_clock(when) if known else "").rjust(8), "C9D1DA")
+            name, net = raf_versus(game, True), raf_net(game)
+            page.put(left + 22, row + n, solo_cut(name, room - 16), "FFFFFF", True)
+            if net and len(name) + len(net) + 1 <= room - 16:
+                page.right(int(x + w - 1), row + n, net, "8FA0B3")
+        else:
+            at = max(6, len(day))
+            page.put(left + 7 + at, row + n, raf_event(game["name"], room - at - 2), "FFFFFF",
+                     True)
+    if len(one["next"]) == 1 and foot - row > 3.4:
+        days = (raf_when(one["next"][0])[0].date() - now.date()).days
+        p.lights(x + 2, row + 1.25, w - 4, foot - row - 2.35, f"{days:,}", RAF_LAMP, 0.5,
+                 "17130B")
+        p.type(x + 2, foot - 0.88, w - 4, 0.62, "DAYS TO GO" if days != 1 else "DAY TO GO",
+               "C9D1DA", align=0.5, brush=17)
+
+
+# -- the board along the foot -------------------------------------------------------------------
+
+def raf_board(page, x, y, w, h, facts, chosen):
+    """The out-of-town board: who is playing now, how today's games ended, then what is next
+    for everybody."""
+    p, now = page.pic, facts.now
+    p.rect(x, y, w, h, "0A0D12", 1, 4)
+    p.frame(x, y, w, h, "5B6572", 1.8, 4)
+    top, deep = int(math.ceil(y + 0.15)), int(h - 1.6)
+    page.put(int(x + 2), top, "AROUND THE LEAGUES", RAF_LAMP, True)
+    page.right(int(x + w - 2), top, f"{strf(now, '%a')} {gt_day(now)}  {gt_clock(now)}", RAF_LAMP,
+               True)
+    many = max(3, int(w // 35))
+    wide, spots, rows = (w - 1.6) / many, [], facts.board(deep * many)
+    page.games = [(one, game) for _, one, game, *_ in rows]         # a click on one opens it
+    if not rows:
+        page.put(int(x + 2), top + 2, "…" if any(one["waits"] for one in facts.all) else
+                 "Nothing on the calendar yet.", "AEB8C4")
+    for n, (kind, one, game, when, known) in enumerate(rows):
+        at, line, room = int(round(x + 1.2 + n // deep * wide)), top + 1 + n % deep, int(wide) - 2
+        raf_mark(p, one, at, line + 0.06, 2.0, 0.88, "FFFFFF", 0)
+        spots.append((one["key"], at, line))
+        page.spot(("row", one["key"], n), at, line, wide, 1)
+        if kind != "next" and one["kind"] == "team":
+            page.put(at + 3, line, f"{one['abbr']} {game['us']}", "FFFFFF", True)
+            page.put(at + 11, line, f"{game['opp']} {game['them']}", "C9D1DA")
+            level = "drew" if one["league"] in SOCCER_LEAGUES else "tied"
+            said, tone = (solo_cut(game["detail"], room - 20), "FF6A5A") if kind == "live" else \
+                {"W": ("won", "5CE08A"), "T": (level, "FFD84A")}.get(game["how"],
+                                                                    ("lost", "FF9A8A"))
+            page.right(at + room, line, said, tone, True)
+            continue
+        if kind == "live":
+            page.right(at + room, line, "live", "FF6A5A", True)
+            page.put(at + 3, line, solo_cut(f"{one['nick']} {game['us']} {game['detail']}",
+                                            room - 8), "FFFFFF", True)
+            continue
+        soon = when - now <= RAF_WEEK
+        clock = str(when.year) if when.year > now.year + 1 else raf_day(when, now) + (
+            f" {gt_clock(when)}" if soon and known and one["kind"] == "team" else "")
+        fits = room - 4 - len(clock)
+        if one["kind"] == "team":
+            name = solo_cut(f"{one['abbr']} {raf_versus(game)}", fits)
+        else:
+            called = re.sub(rf"^The (?=\w+ \w)| {clock}$", "", game["name"])
+            for who in (one["nick"], one["abbr"] if one["league"] == "f1" else "", ""):
+                lead = f"{who}: " if who else ""        # their picture is beside it
+                name = lead + raf_event(called, max(4, fits - len(lead)))
+                if "…" not in name:
+                    break
+        page.right(at + room, line, clock, "FFD84A")
+        page.put(at + 3, line, name, "FFFFFF" if soon else "AEB8C4", soon)
+    return [(key, at - 0.4, line + 0.04, wide - 0.6, 0.92) for key, at, line in spots]
+
+
+# -- your teams ---------------------------------------------------------------------------------
+
+def raf_places(W, middle, many, top, foot):
+    """Where `many` banners hang, row by row over both sides of a scoreboard `middle` wide:
+    [(x, y, w, h)], with a pole or more left over but where they fill the last row."""
+    across, down = (3, 1) if many < 6 else (3, 2) if many < 12 else (4, 2) if many < 17 else (4, 3)
+    side = (W - middle) / 2.0
+    pitch, room = (side - 3.2) / across, (foot - top) / down
+    w = min(15.0 if W < 170 else 19.0, pitch - 1.5)
+    h = min(room - 1.35, w * 1.9)
+    return [((1.4 if not half else W - side + 1.8) + n * pitch + (pitch - w) / 2.0,
+             top + row * room, w, h) for row in range(down) for half in (0, 1)
+            for n in range(across)]
+
+
+def raf_wall(page, facts):
+    """Your teams' banners, the picked one's season on the scoreboard, everybody's games on
+    the board along the foot."""
+    p, W, H = page.pic, page.W, page.H
+    board = 9.4 if H < 52 else 12.4
+    foot, middle = H - board - 0.6, clamp(W * 0.335, 48.0, 62.0)
+    chosen = page.choose(facts.all, "key")
+    at = next((n for n, one in enumerate(facts.all) if one is chosen), 0) // RAF_WALL * RAF_WALL
+    shown = facts.all[at:at + RAF_WALL]
+    places = raf_places(W, middle, len(facts.all), 3.1, foot - 2.6)
+    raf_hall(page, foot, [(x + w / 2, y + h, w * 0.75) for (x, y, w, h), one in
+                          zip(places, shown) if one["live"]])
+    raf_stands(p, 0, foot - 2.2, W, 2.8)
+    for n, (place, one) in enumerate(zip(places, shown)):
+        raf_banner(page, *place, one, facts, False, n + 1)
+        page.spot(one["key"], *place)
+    for n, place in enumerate(places[len(shown):]):
+        raf_bare(page, *place, not n)
+    rows = raf_board(page, 0.8, foot + 0.15, W - 1.6, board, facts, chosen)
+    p.mark()
+    if not chosen:
+        return
+    for key, x, y, w, h in rows:                # what is the picked one's on the board
+        if key == chosen["key"]:
+            p.rect(x, y, w, h, "FFC23A", 0.20, 2)
+    n = facts.all.index(chosen) - at
+    raf_banner(page, *places[n], chosen, facts, True, n + 1)
+    box = (W - middle) / 2 + 2.6, 2.6, middle - 5.2, foot - 5.0
+    raf_scoreboard(page, *box, chosen, facts)
+    page.spot(("open",), *box)
+
+
+# -- a league to choose from ---------------------------------------------------------------------
+
+RAF_LEADS = ("SEC", "Big Ten", "Big 12", "ACC")     # the conferences the college pages begin with
+RAF_LETTERS = 48            # how many of a list by letter go on a page
+RAF_HEADINGS = {"American League": "AL", "National League": "NL", "Eastern Conference": "East",
+                "Western Conference": "West", "Southeastern Conference": "SEC",
+                "Atlantic Coast Conference": "ACC", "NWSL Regular Season": "NWSL",
+                "Southwestern Athletic Conference": "SWAC", "Mid-Eastern Athletic Conference":
+                "MEAC", "Metro Atlantic Athletic Conference": "MAAC",
+                "Atlantic Hockey America": "Atlantic Hockey"}
+
+
+def raf_heading(name):
+    """A division's or a conference's name over its banners: 'AFC East', 'SEC'."""
+    name = re.sub(r"^\d{4}-\d\d (?:English )?", "", name)
+    for long in ("American League", "National League"):
+        if name.startswith(long + " "):
+            name = name.replace(long, RAF_HEADINGS[long])
+    return re.sub(r" (?:Division|Conference)$", "", RAF_HEADINGS.get(name, name))
+
+
+def raf_span(first, last):
+    """'Al to Br': what the names on a page by letter begin with."""
+    return " to ".join(gt_plain(name)[:2].capitalize() for name in (first, last))
+
+
+def raf_by_letter(people, name, most=RAF_LETTERS):
+    """A long list in pages of its own by name: [(the page's name, [(heading, members)])]."""
+    people = sorted(people, key=lambda one: gt_plain(one["name"]).lower())
+    many = math.ceil(len(people) / most)
+    parts = [people[n * len(people) // many:(n + 1) * len(people) // many] for n in range(many)]
+    return [(title, [(title, part)]) for part in parts for title in
+            [f"{name}, {raf_span(part[0]['name'], part[-1]['name'])}" if len(parts) > 1 else name]]
+
+
+def raf_teams(league, teams, paths, table):
+    """The teams of a league as its pages show them: [(the page's name, [(heading,
+    [record])])], a conference a page in college and a league a page in the minors. Teams in
+    none (college football's smaller schools) come after the rest, by letter. `paths`:
+    {team id: [conference, division]}, `table`: raf_table's."""
+    left, pages = {team["id"]: team for team in teams if team.get("id")}, {}
+    many = league in COLLEGE_LEAGUES or league == "milb"
+    for ident, path in paths.items():
+        if ident not in left or not path:
+            continue
+        part = path[-1]
+        page = "" if not many else path[0] if league == "milb" or " - " in part else part
+        if page and page != part:               # 'Sun Belt - East', 'INT East'
+            part = part.partition(" - " if " - " in part else " ")[2] if page != part else part
+        pages.setdefault(page, {}).setdefault(part, []).append(left.pop(ident))
+    out = [(raf_heading(page), [(raf_heading(part), [raf_choice(league, team, table) for team in
+                                                    sorted(some, key=lambda t: t["name"].lower())])
+                                for part, some in parts.items()]) for page, parts in pages.items()]
+    if league in COLLEGE_LEAGUES:
+        out.sort(key=lambda page: (RAF_LEADS.index(page[0]) if page[0] in RAF_LEADS else 9,
+                                   page[0]))
+    rest = [raf_choice(league, team, table) for team in left.values()]
+    if len(out) == 1 and len(rest) <= 8:        # the few that a pros' table leaves out
+        out[0][1].extend(group for _, groups in raf_by_letter(rest, "Others") for group in groups)
+        return out
+    return out + raf_by_letter(rest, "Other schools" if out and many else "Others" if out else
+                               "All teams")
+
+
+def raf_choice(league, team, table):
+    """A team on the page to add teams from, as raf_record has it before it is picked (the
+    others there `waits` too until then)."""
+    record, place, _ = table.get(team["id"]) or ("", "", [])
+    return raf_record(league, team, "team", nick=raf_nick(league, team), record=record,
+                      place=place, off=False, waits=True)
+
+
+def raf_people(people):
+    """Two of one family name told apart by their first letter."""
+    names = [one["nick"] for one in people]
+    for one, name in zip(people, names):
+        if names.count(name) > 1:
+            one["nick"] = f"{one['name'][0]}. {name}"
+    return people
+
+
+def raf_drivers(table):
+    """F1's drivers by team, as the championship has them."""
+    teams = {}
+    for row in (table or {}).get("drivers") or []:
+        one = raf_record("f1", f1_fav(row), "solo", id=row.get("code") or "")
+        one.update(nick=family_name(one["name"]), abbr=row.get("code") or one["abbr"],
+                   color=(row["team"].get("color") or "4A5560").lstrip("#").upper(), waits=True,
+                   club=row["team"].get("id"),
+                   stand=_int(row.get("pos")), place=f"{ordinal(_int(row.get('pos')))} in the "
+                                                     "championship")
+        teams.setdefault(row["team"].get("name") or "?", []).append(one)
+    raf_people([one for some in teams.values() for one in some])
+    return [("", list(teams.items()))] if teams else []
+
+
+def raf_racers(points, series, most=36):
+    """The drivers of a NASCAR series by points, `most` to a page."""
+    out = []
+    for row in (points or {}).get("drivers") or []:
+        if not isinstance(row, dict) or not row.get("driver_name"):
+            continue
+        one = raf_record("nascar", nascar_fav(clean(row["driver_name"]), row.get("driver_id")),
+                         "solo", id=str(row.get("driver_id") or ""))
+        number, place = clean(row.get("car_no") or ""), _int(row.get("position"))
+        one.update(nick=family_name(one["name"]), abbr=f"#{number}" if number else one["abbr"],
+                   color=RAF_MAKES.get(nascar_make(row.get("manufacturer"))[0], "4A5560"),
+                   series=series, stand=place, waits=True,
+                   place=f"{ordinal(place)} in {RAF_SERIES.get(series, 'the series')}")
+        out.append(one)
+    return raf_ranked(raf_people(out), f"{dict(NASCAR_SERIES).get(series, 'NASCAR')}, by points",
+                      most, NASCAR_SERIES_SHORT.get(series, ""))
+
+
+def raf_ranked(people, name, most, lead=""):
+    """A list by rank in pages, '1-36' (after its `lead`, where it is one of several)."""
+    parts = [people[n:n + most] for n in range(0, len(people), most)]
+    return [(f"{lead} {n * most + 1}-{n * most + len(part)}".strip() if len(parts) > 1 else lead,
+             [(name, part)]) for n, part in enumerate(parts)]
+
+
+def raf_players(facts, most):
+    """The golfers or the tennis players of one of the tours (GtFacts) by rank, `most` to a
+    page."""
+    golf, out = facts.tour == "pga", []
+    for row in facts.golfers if golf else facts.ranking:
+        league, fav = ("pga", golf_fav) if golf else ("tennis", tennis_fav)
+        one = raf_record(league, fav(row), "solo", tour=facts.tour, color=RAF_TOURS[facts.tour],
+                         trim=RAF_GOLD if golf else "C9E265", stand=row["rank"],
+                         flag=row.get("code"), waits=True)
+        one.update(nick=row.get("last") or family_name(one["name"]),
+                   abbr=row.get("code") or one["abbr"],
+                   place=f"{ordinal(row['rank'])} in the FedExCup" if golf else
+                   f"No. {row['rank']} in the world")
+        out.append(one)
+    return raf_ranked(out, {"pga": "PGA Tour, by FedExCup points", "atp": "Men, by ranking",
+                            "wta": "Women, by ranking"}[facts.tour], most)
+
+
+def raf_nations(league, medals):
+    """Every nation of the Games by letter, with its medals at the last ones."""
+    table, out = {row[1]: row for row in medals or []}, []
+    for code, (name, _) in NOCS.items():
+        row = table.get(code)
+        out.append(raf_record(league, {"abbr": code, "name": name, "id": ""}, "nation", id=code,
+                              nick=raf_land(name), abbr=code, color=RAF_NATION, trim=RAF_GOLD,
+                              flag=code, waits=True,
+                              medals=tuple(row[3:7]) if row else (0, 0, 0, 0),
+                              place=gt_many(row[6], "medal") if row else "no medals"))
+    return [(name.partition(", ")[2], groups) for name, groups in raf_by_letter(out, "Nations")]
+
+
+def raf_beside(pages, more):
+    """Two lists' pages as pages of both, the men's on the left and the women's on the
+    right."""
+    return [((one or two)[0], (one[1] if one else []) + (two[1] if two else [])) for one, two in
+            itertools.zip_longest(pages, more)]
+
+
+def raf_match(words, team):
+    """How well a team fits what was typed, the best the lowest; None where it does not."""
+    abbr, name = str(team.get("abbr") or "").lower(), " ".join(fold_name(
+        f"{team.get('name') or ''} {team.get('short') or ''}").split())
+    if words == abbr:
+        return 0
+    if name.startswith(words):
+        return 1
+    if f" {words}" in name:
+        return 2
+    return 3 if len(words) > 2 and words in name else None
+
+
+# -- the page to add teams from ------------------------------------------------------------------
+
+def raf_halves(groups):
+    """The groups for the left of the scoreboard and those for the right, about as many
+    banners on either side."""
+    many = [len(some) for _, some in groups]
+    cut = min(range(1, len(many)), key=lambda n: (abs(sum(many[:n]) - sum(many[n:])), -n))
+    return groups[:cut], groups[cut:]
+
+
+def raf_even(one, two):
+    """Two halves of a page made as long as each other with empty places, so that the banners
+    of both are of one size."""
+    pairs = list(itertools.zip_longest(one, two, fillvalue=("", [])))
+    return tuple([(pair[half][0], list(pair[half][1]) + [None] * (
+        max(len(some) for _, some in pair) - len(pair[half][1]))) for pair in pairs]
+        for half in (0, 1))
+
+
+def raf_shelves(groups, width, height, across, least=1):
+    """How groups of banners go on a wall `width` x `height` cells: the largest that fit, each
+    group under its heading, in `across` (the ways to try) groups beside each other, `least`
+    banners to a row or more. (a place's width, its height, [(heading, x, y, [(member, x,
+    y)])])."""
+    shape, head, gap, best = 0.66, 1.0, 1.2, None
+    level = len({len(some) for _, some in groups}) == 1
+    for blocks in across:
+        wide, columns = (width - gap * (blocks - 1)) / blocks, [[] for _ in range(blocks)]
+        for n, group in enumerate(groups):      # as long as each other: read across, then down
+            columns[n % blocks if level else n * blocks // len(groups) if len(groups) >= blocks
+                    else n].append(group)
+        heads = max(len(one) for one in columns)
+        for many in range(least, 25):
+            rows = max(sum(math.ceil(max(1, len(some)) / many) for _, some in one)
+                       for one in columns)
+            size = min(wide / many, (height - heads * head) / rows / shape)
+            if size > 0 and (best is None or size - blocks * 0.01 > best[0] + 1e-6):
+                best = size - blocks * 0.01, many, wide, columns, (height - heads * head) / rows
+    if not best:
+        return 0, 0, []
+    _, many, wide, columns, tall = best
+    w = wide / many
+    tall, out = min(tall, w * shape * 1.75), []
+    for n, one in enumerate(columns):
+        used = sum(head + tall * math.ceil(max(1, len(some)) / many) for _, some in one)
+        y, lead = 0.0, min((height - used) / max(1, len(one)), 1.2)
+        for name, some in one:
+            left = n * (wide + gap)
+            out.append((name, left, y, [(who, left + k % many * w, y + head + k // many * tall)
+                                        for k, who in enumerate(some)]))
+            y += head + tall * math.ceil(max(1, len(some)) / many) + lead
+    return w, tall, out
+
+
+def raf_small(page, x, y, w, h, one, mine, here, seed, found=False):
+    """A banner to choose: unlit until it is yours. `found`: it says its league, among what a
+    search found."""
+    p = page.pic
+    if here:
+        p.glow(x + w / 2, y + h / 2, w * 0.95, h * 0.85, "FFD04A", 0.75)
+    ground, edge = raf_cloth(p, x, y, w, h, one)
+    ink = raf_ink(ground)
+    p.clip(x + 0.7, y + 0.5, w - 1.4, h - 0.5)
+    name = min(0.95, h * 0.15)
+    foot = LEAGUE_SHORT[one["league"]].upper() if found else one["record"] if \
+        one["kind"] == "team" and h > w * 0.92 else ""
+    art = h - name - 1.75 - (1.35 if foot else 0)
+    if foot:
+        p.type(x + 0.95, y + 0.87 + art + name, w - 1.9, 0.95, foot, ink, align=0.5, brush=19,
+               most=19)
+    if one["kind"] == "solo":
+        raf_mark(p, one, x + 0.9, y + 0.65, w - 1.8, art, ink)
+    else:
+        raf_mark(p, one, x + 1.0, y + 0.65, w - 2.0, art, ink)
+    p.type(x + 0.95, y + 0.75 + art, w - 1.9, name * 0.82, one["nick"].upper(), ink, align=0.5,
+           brush=18, most=17)
+    p.clip()
+    raf_hem(p, x, y, w, h, edge, 0.0 if mine or here else 0.46, seed)
+    if mine:
+        p.rect(x + w - 2.35, y + 0.55, 1.75, 0.86, "FFD84A", 1, 3)
+        p.type(x + w - 2.25, y + 0.62, 1.55, 0.72, "★", "3A2A08", align=0.5)
+
+
+def raf_ribbon(page, x, y, w, h, count, league):
+    """The ribbon of lamps round the hall, a league each with how many of yours are in it."""
+    p, half = page.pic, (len(LEAGUE_ORDER) + 1) // 2
+    wide, tall = (w - 1.0) / half, (h - 0.7) / 2.0
+    p.rect(x, y, w, h, "030406", 1, 4)
+    p.frame(x, y, w, h, "5B6572", 1.8, 4)
+    for n, key in enumerate(LEAGUE_ORDER):
+        left, top = x + 0.5 + n % half * wide, y + 0.35 + n // half * tall
+        many, on = count.get(key, 0), key == league
+        name = {"owg": "WINTER GAMES", "osg": "SUMMER GAMES"}.get(key, LEAGUE_SHORT[key].upper())
+        p.rect(left + 0.15, top + 0.08, wide - 0.3, tall - 0.16, RAF_LAMP if on else "141B26", 1,
+               3)
+        p.type(left + 0.8, top + tall * 0.24, wide - (4.4 if many else 1.6), tall * 0.42, name,
+               "14171B" if on else "FFE9B0" if many else "6F7C8C", brush=18,
+               align=0.0 if many else 0.5)
+        if many:
+            p.type(left + wide - 3.7, top + tall * 0.24, 2.9, tall * 0.42, f"★{many}",
+                   "8A2A12" if on else RAF_LAMP, align=1.0, brush=18)
+        page.spot(("league", key), left, top, wide, tall)
+    p.grid(x + 0.2, y + 0.1, w - 0.4, h - 0.2, 3, 0.14)
+
+
+def raf_choose(page, facts, held):
+    """The page to add teams from: the banners of a league's teams, the one picked on the
+    scoreboard. `held`: its `league`, `groups` [(heading, [record])], `mine` (the keys of the
+    ones that are yours), `count` ({league: how many of yours}), `say` (which page of how
+    many), `found` (whether they are what a search found), `full` (the picked one's record),
+    `note` (what to say where there is nobody)."""
+    p, W, H = page.pic, page.W, page.H
+    ribbon, middle = 5.2, clamp(W * 0.335, 48.0, 62.0)
+    foot, side = H - ribbon - 0.6, (W - middle) / 2.0
+    groups = held["groups"]
+    people = [one for _, some in groups for one in some]
+    here = page.choose(people, "key")
+    raf_hall(page, foot)
+    raf_stands(p, 0, foot - 2.0, W, 2.6)
+    if len(groups) == 1:
+        name, some = groups[0]
+        across = 3 if held["found"] else 1      # a search's few: no larger than a league's
+        cut = max((len(some) + 1) // 2, min(len(some), across * 2))
+        halves = [(name, some[:cut])], [("", some[cut:])]
+    else:
+        halves = raf_halves(groups)
+    halves, top, low, seed, spots = raf_even(*halves), 2.3, foot - 2.3, 0, {}
+    for half, part in enumerate(halves):
+        left = 1.2 if not half else W - side + 1.6
+        wide, tall, blocks = raf_shelves(part, side - 2.8, low - top,
+                                         (1, 2) if len(part) > 4 else (1,),
+                                         3 if len(people) < 13 else 1)
+        for name, gx, gy, places in blocks:
+            if name:
+                p.type(left + gx + 0.6, top + gy + 0.22, side - 4, 0.52, name.upper(), RAF_LAMP,
+                       brush=18)
+            for one, x, y in places:
+                if one:
+                    seed += 1
+                    box = left + x + 0.55, top + y + 0.35, wide - 1.1, tall - 0.65
+                    raf_small(page, *box, one, one["key"] in held["mine"], False, seed,
+                              held["found"])
+                    page.spot(one["key"], *box)
+                    spots[one["key"]] = one, box, seed
+    if held["say"]:
+        page.right(int(W - 2), int(top), held["say"], RAF_LAMP, True)
+    raf_ribbon(page, 0.8, foot + 0.15, W - 1.6, ribbon, held["count"], held["league"])
+    if not people:
+        page.mid(0, int(foot / 2), int(side), held["note"], "C9D1DA")
+    p.mark()
+    if not here:
+        return
+    one, box, seed = spots[here["key"]]
+    mine = here["key"] in held["mine"]
+    raf_small(page, *box, one, mine, True, seed, held["found"])
+    box = side + 2.6, 2.6, middle - 5.2, foot - 4.8
+    raf_scoreboard(page, *box, held["full"] or one, facts,
+                   "enter takes it down" if mine else "enter hangs it up")
+    page.spot(("open",), *box)
+
+
+# -- what is kept between two frames ------------------------------------------------------------
+
+RAF_PAUSE = 1.5             # seconds between two looks of a page whose answers are coming in
+RAF_FIRST = 0.8             # how long a page's first look waits for its logos, your teams' the
+RAF_HUNG = 2.0              # longer: which teams they are has to come in first
+RAF_REST = 0.35             # how long the pick rests on a team before its season is asked for
+RAF_RETRY = 90              # when what could not be had is asked for again
+RAF_FOUND = 40              # how many of the teams found go on the page
+RAF_FACE = 300              # an F1 driver's photo, in pixels across
+RAF_FLAG = "https://a.espncdn.com/i/teamlogos/countries/500/{}.png"
+RAF_FLAGS = {"ANT": "atg", "TTO": "tri"}        # ESPN's "ant" is the Netherlands Antilles
+# where a sport without teams plays: the tab Z goes to, and the one with everybody's season
+RAF_STAGE = {"f1": "Race", "nascar": "Race", "pga": "Leaderboard", "tennis": "Matches"}
+RAF_TABLE = {"tennis": "Rankings", "owg": "Medals", "osg": "Medals"}
+RAF_WHO = {"f1": "driver", "nascar": "driver", "pga": "golfer", "tennis": "player",
+           "owg": "nation", "osg": "nation"}
+
+
+def raf_same(one, two):
+    """Whether two answers are the same one: the answer itself, or a number or some words that
+    are equal."""
+    return one is two or type(one) is type(two) and isinstance(one, (int, str, tuple)) and \
+        one == two
+
+
+def raf_coming(result):
+    """Whether an answer is on its way for the first time."""
+    return result.data is None and bool(result.loading)
+
+
+def raf_on_board(events, league, ident):
+    """A team's games on the day's scoreboard, as its schedule has them, the clock in
+    `detail`."""
+    out = []
+    for event in events:
+        if event.get("void") or ident not in (event["away"].get("id"), event["home"].get("id")):
+            continue
+        game = _season_game(event.get("raw") or {}, ident, draw_letter(league))
+        if game and game["id"]:
+            game["detail"] = short_clock(event)
+            game["tv"] = game["tv"] or (event.get("broadcast") or "").split(",")[0].strip()
+            out.append(game)
+    return out
+
+
+def raf_yours(mine, people):
+    """Which of the people on a page are among your favorites (App.raf_mine's), whatever name
+    or number each was saved by: {key on the page: (league, the entry)}."""
+    keys, out = {raf_key(league, team or entry): (league, entry) for league, entry, team in
+                 mine}, {}
+    for one in people:
+        found = keys.get(one["key"]) or one["kind"] != "team" and next(
+            ((league, entry) for league, entry, _ in mine if league == one["league"] and
+             solo_is_fav({league: [entry]}, league, one["entry"])), None)
+        if found:
+            out[one["key"]] = found
+    return out
+
+
+def raf_espn_id(ids, name):
+    """ESPN's number for a NASCAR driver (espn_racing_ids), who may have a middle name there."""
+    name = solo_fold(name)
+    if name in ids or not name:
+        return ids.get(name) or ""
+    first, last = name.split(" ")[0], name.split(" ")[-1]
+    alike = [ident for other, ident in ids.items()
+             if (other.split(" ")[0], other.split(" ")[-1]) == (first, last)]
+    return alike[0] if len(alike) == 1 else ""
+
+
+class RafHeld:
+    """What the App keeps for The Rafters from one frame to the next: what is picked, everybody's
+    records with the answers they were made from, and the pages as they were last laid out."""
+
+    def __init__(self, on_ready):
+        self.league, self.pick = "", None   # whose tab it was, and who is picked on the wall
+        self.picks, self.at = {}, {}        # to add from, by league: who is picked, which page
+        self.many = 0                       # how many pages there are to add from
+        self.find, self.started = "", False     # what is searched for, and whether from there
+        self.yours, self.gone = {}, None    # {who is on the page: (league, your entry)}; the
+        self.moved = 0.0                    # last one taken off; when the pick last moved
+        self.records, self.made, self.count = {}, {}, 0
+        self.odd = 0                        # how many answers could not be read
+        self.frame, self.looks = {}, {}     # a league's answers, asked for once a frame
+        self.laid, self.facts, self.title = None, None, ""
+        self.full = None                    # the record of the one picked among those to add
+        self.pages, self.before = {}, None  # App.lay_page's, and the last one seen whole
+        self.failed = False
+        self.dresser = SheetMaker(on_ready, keep=2000)
+        self.dresser.WAITING = 1000
+
+    def once(self, name, answers, build, none):
+        """What `build` makes of some answers, made again only when one of them is new; `none`
+        where they cannot be read: one league's odd answer must not cost the others the page."""
+        kept = self.made.get(name)
+        if not kept or not all(map(raf_same, kept[0], answers)):
+            try:
+                made = build()
+            except Exception:  # noqa: BLE001 - as good as no answer
+                made, self.odd = none, self.odd + 1
+            kept = self.made[name] = answers, made
+        return kept[1]
+
+    def record(self, key, answers, waits, now, build):
+        """A favorite's record out of its answers, made anew when one of them is new, when
+        its next game was to begin, and with the day."""
+        kept = self.records.get(key)
+        answers += (waits,)
+        if not kept or len(kept[0]) != len(answers) or \
+                not all(map(raf_same, kept[0], answers)) or now >= kept[1]:
+            one = build()
+            self.count += 1
+            one.update(number=self.count, waits=waits)
+            until = datetime(now.year, now.month, now.day).astimezone() + timedelta(days=1)
+            if one["next"] and one["kind"] == "team":
+                starts = raf_when(one["next"][0])[0]
+                until = min(until, starts) if starts > now else until
+            self.records.pop(key, None)
+            while len(self.records) > 400:
+                self.records.pop(next(iter(self.records)))
+            kept = self.records[key] = answers, until, one
+        return kept[2]
+
+    def look(self, name, look, coming, bare, wait=RAF_FIRST):
+        """The number of how a page looks, a new one when that is new: at once when nothing
+        more is on its way, else every RAF_PAUSE seconds at most. (number, when to look again):
+        None for the number while the logos of its first look are awaited (`bare`), for `wait`
+        seconds."""
+        now, kept = time.monotonic(), self.looks.get(name)
+        if kept is None:
+            while len(self.looks) > 40:
+                self.looks.pop(next(iter(self.looks)))
+            kept = self.looks[name] = {"look": None, "at": now, "number": 0}
+        first = kept["look"] is None
+        due = kept["at"] + (wait if first else RAF_PAUSE)
+        if not first and look == kept["look"]:
+            return kept["number"], None
+        if now < due and (bare if first else coming):
+            return (None if first else kept["number"]), due
+        self.count += 1
+        kept.update(look=look, at=now, number=self.count)
+        return kept["number"], None
+
+
+def raf_opened(app):
+    """Whether the team's page on Standings was opened from a banner: esc there goes back."""
+    team = getattr(app, "standings_team", None)
+    return bool(team) and team is getattr(app, "_raf_from", None)
+
+
+# -- the i pop-up over a page -------------------------------------------------------------------
+
+def raf_info(adding):
+    """What the i pop-up says of the page on screen."""
+    if adding:
+        return [("Add teams", [
+            _p("A banner for everybody in the league; the lit ones with a star are yours."),
+            ("enter", "star the one picked, or take it off"),
+            ("PgUp PgDn", "other conferences, levels or lists; c names them all"),
+            ("L", "the next league (or click one on the ribbon)"),
+            ("/", "find anybody in every league"),
+            ("esc", "back to yours")])]
+    return [("The Rafters", [
+        _p("A banner for each of your teams, drivers, players and nations. The one picked has "
+           "its season on the scoreboard."),
+        ("the lamps", "the last ten games: lit for a win"),
+        ("white and gold", "a champion"),
+        ("a bright banner", "plays today; a dark one's season is over"),
+        ("enter", "its page"),
+        ("Z", "its game"),
+        ("X", "take it off; U puts it back"),
+        ("< >", "hang it a place before or after"),
+        ("PgDn", "add teams")])]
+
+
 # the keys a solo sport's tab leaves to the rest of sportst: help, info, the
 # league picker, the tabs, the next league, refresh and the refresh timer,
 # stopping a clip (8.3.0)
@@ -136047,9 +138047,9 @@ SETTING_GROUPS = [
         {"key": "golf_tennis_style", "label": "Golf and tennis style", "kind": "choice",
          "say": "How all of golf's and tennis's tabs are drawn.",
          "choices": lambda: [(key, name) for key, name, _ in GT_STYLES if key not in GT_OWN],
-         "help": "Golf and tennis: The Contenders (who is winning), The Old Club (a club's "
-                 "boards) or The Grounds (the course, the courts). Without pictures and a "
-                 "169x43 window, The Lists. Y picks one too."},
+         "help": "Golf and tennis, but not Favorites: The Contenders (who's winning), The "
+                 "Old Club (a club's boards) or The Grounds (course and courts). Without "
+                 "pictures and a 169x43 window, The Lists. Y picks one too."},
         {"key": "team_focus", "label": "Focus team page", "kind": "bool",
          "say": "A team's own page, opened from Standings.",
          "help": "A team's page in Standings (enter on a team). Off: the Media guide - a "
@@ -167689,10 +169689,12 @@ class App:
 
     # -- favourites ------------------------------------------------------
 
-    def load_teams(self):
-        url, fallbacks = self.api.teams(self.league)
-        return self.fetcher.get(("teams", self.league), url, ttl=86400,
-                                fallbacks=fallbacks)
+    def load_teams(self, league=None, **how):
+        """A league's teams: the one on screen's, or (8.46.0) another's, asked for as
+        Fetcher.get is told by `how`."""
+        league = league or self.league
+        url, fallbacks = self.api.teams(league)
+        return self.fetcher.get(("teams", league), url, ttl=86400, fallbacks=fallbacks, **how)
 
     def toggle_favorite(self, team):
         if not team:
@@ -167929,20 +169931,21 @@ class App:
         except Exception:  # noqa: BLE001 - a nicety, never a crash
             return
 
-    def load_standings(self):
-        primary, fallbacks = self.api.standings(self.league)
-        ttl = 6 * 3600 if is_olympic(self.league) and not games_live(self.league) else 900
-        result = self.fetcher.get(("st", self.league), primary, ttl=ttl, fallbacks=fallbacks)
+    def load_standings(self, league=None, **how):
+        """The standings, of the league on screen or (8.46.0) as load_teams has another's."""
+        league = league or self.league
+        primary, fallbacks = self.api.standings(league)
+        ttl = 6 * 3600 if is_olympic(league) and not games_live(league) else 900
+        result = self.fetcher.get(("st", league), primary, ttl=ttl, fallbacks=fallbacks, **how)
         # before a new season's first game ESPN's table is all zeros; last
         # season's final one is the useful thing to show until then
-        year = standings_unplayed(result.data) if LEAGUES[self.league].get("source",
-                                                                           "espn") == "espn" \
-            and not is_olympic(self.league) else None
+        year = unplayed_table(league, result.data) if LEAGUES[league].get(
+            "source", "espn") == "espn" and not is_olympic(league) else None
         if year:
-            primary, fallbacks = self.api.standings(self.league, season=year - 1)
-            previous = self.fetcher.get(("st", self.league, year - 1), primary, ttl=86400,
-                                        fallbacks=fallbacks)
-            if previous.data and not standings_unplayed(previous.data):
+            primary, fallbacks = self.api.standings(league, season=year - 1)
+            previous = self.fetcher.get(("st", league, year - 1), primary, ttl=86400,
+                                        fallbacks=fallbacks, **how)
+            if previous.data and not unplayed_table((league, year - 1), previous.data):
                 return previous
         return result
 
@@ -170040,8 +172043,10 @@ class App:
         y = 0
         self.put(y, 0, " " * width, self.palette("normal"))
         name = "Game Center" if self.center else self.tab_name
-        meta = LEAGUES[self.league]
-        if self.tab_name == "Overview" and not self.center:
+        meta, raf = LEAGUES[self.league], self._raf_page is not None and not self.center
+        if raf:
+            where = self._raf.title                                     # 8.46.0
+        elif self.tab_name == "Overview" and not self.center:
             where = "every league · " + strf(Date.today(), "%A, %B %-d")
         elif self._room and not self.center:
             where = self.room_header()                              # 8.45.0
@@ -170049,9 +172054,9 @@ class App:
             where = f"{meta['games']} · {meta['label']}"
         else:
             where = f"{meta['name']} · {self.period_caption()}"
-        if self.filter_text:
+        if self.filter_text and not raf:
             where += f" · /{self.filter_text}"
-        if self.group_filter.get(family(self.league)):
+        if self.group_filter.get(family(self.league)) and not raf:
             where += f" · {short_group(self.group_filter[family(self.league)], self.league)}"
         live = sum(self.live_counts().values())
         clock = strf(datetime.now(), "%a %b %-d · %-I:%M %p")
@@ -171523,7 +173528,7 @@ class App:
         self.erase(height, width)
         self.hotspots, self.wheel_zones = [], []
         self._split_drawn = self._tape_drawn = self._scout_drawn = self.style_shown = None
-        self._race_drawn = self._rc_drawn = self._sked_drawn = None
+        self._race_drawn = self._rc_drawn = self._sked_drawn = self._raf_page = None
         self._sx_drawn = self._sx_awaits = self.sx_due = None
         self._cut_drawn, self._cut_ready = None, False
         self._room = None
@@ -171532,6 +173537,10 @@ class App:
             self.box_more = None            # 8.28.0: the tab opens on its style
         if self.tab_name != "Plays":
             self.plays_more = None          # 8.43.0
+        if self.tab_name != "Favorites":
+            self.raf_adding = False         # 8.46.0
+        if self.tab_name != "Standings":
+            self._raf_from = None
         self.wire["row"] = None
         if height < 10 or width < 50:
             self.put(0, 0, "Terminal too small — 50x10 minimum.", self.palette("warn"))
@@ -171550,7 +173559,7 @@ class App:
         # THE LEAGUES whatever league is on screen
         wire = self.wire_shown(height, width)
         marquee = wire and rail
-        self._slate_all = ticker or rail or self.tab_name == "Overview"
+        self._slate_all = ticker or rail or self.tab_name in ("Overview", "Favorites")
         body_height = height - body_top - 1 - (1 if ticker else 0) - (1 if wire else 0)
 
         # The body draws first: fetching the scoreboard is what tells us which
@@ -171558,6 +173567,8 @@ class App:
         self.tab = clamp(self.tab, 0, len(self.tabs) - 1)
         if self.tab_name == "Overview":
             self.draw_overview(body_top, body_height, layout_width)
+        elif self.tab_name == "Favorites" and self.draw_raf(body_top, body_height, layout_width):
+            pass                            # 8.46.0: the lists where it cannot be
         elif is_solo(self.league) and self.tab_name == "Settings":
             self.draw_settings(body_top, body_height, layout_width)
         elif is_solo(self.league):
@@ -172287,9 +174298,10 @@ class App:
             caption = Line().add(" ", "border")
             caption.add(team.get("name") or team.get("abbr") or "?",
                         THEME.style(self.league, team, bold=True, fallback="accent"))
-            caption.add("  team page", "accent").add(" · esc back to the standings ", "muted")
+            back = "your favorites" if raf_opened(self) else "the standings"
+            caption.add("  team page", "accent").add(f" · esc back to {back} ", "muted")
             self.draw_team_page(top, height, width, team, caption,
-                                back="esc goes back to the standings.")
+                                back=f"esc goes back to {back}.")
             return
         if title == "Standings" and self.draw_cut(top, height, width):
             return                      # 8.33.0: the tables are its second page
@@ -172853,6 +174865,10 @@ class App:
             return trying[1]
         held = self.config.get(kept)
         key = str(held.get(self.tab_name)) if isinstance(held, dict) else ""
+        alone = TAB_STYLES[setting].get("alone", {}).get(self.tab_name)
+        if alone:                                                       # 8.46.0
+            return key if key == tab_style_key(setting, key) and self.tab_name in own.get(
+                key, (self.tab_name,)) else alone
         return key if self.tab_name in own.get(key, ()) else \
             tab_style_key(setting, self.config.get(setting))
 
@@ -172923,12 +174939,13 @@ class App:
         key = tab_style_key(setting, key)
         self.style_trial = None
         kept, own = TAB_STYLES[setting].get("own", ("", {}))
+        apart = key in own or self.tab_name in TAB_STYLES[setting].get("alone", {})  # 8.46.0
         if kept:                                                    # 8.44.0
             held = self.config.get(kept)
             held = {tab: one for tab, one in (held if isinstance(held, dict) else {}).items()
                     if tab != self.tab_name}
-            self.config[kept] = dict(held, **{self.tab_name: key}) if key in own else held
-        if key not in own:
+            self.config[kept] = dict(held, **{self.tab_name: key}) if apart else held
+        if not apart:
             self.config[setting] = key
         try:
             save_config(self.config, self.args.config)
@@ -172938,7 +174955,7 @@ class App:
         spec = TAB_STYLES[setting]
         tab, where = spec["tab"], spec.get("where", "every league")
         self.status_message = f"{name} {note}." if note else f"{self.tab_name}: {name}." \
-            if key in own else f"{tab}: {name}" + ("." if tab == where else f", in {where}.")
+            if apart else f"{tab}: {name}" + ("." if tab == where else f", in {where}.")
 
     def style_chip(self, room=None):
         """The style's name for the row over the screen, and what it needs where
@@ -182827,14 +184844,15 @@ class App:
 
     # -- a team's last game (Stats tab, player view) -----------------------
 
-    def load_team_schedule(self, team):
-        if self.league == "ahl":
+    def load_team_schedule(self, team, league=None, **how):
+        league = league or self.league
+        if league == "ahl":
             source = Loader("lscluster.hockeytech.com", ahl_team_schedule, team["id"])
-        elif self.league == "milb":
+        elif league == "milb":
             source = Loader(MILB_HOST, milb_team_schedule, team["id"])
         else:
-            source = Loader(SITE_HOSTS[0], espn_team_schedule, self.league, team["id"])
-        return self.fetcher.get(("schedule", self.league, team["id"]), source, ttl=600)
+            source = Loader(SITE_HOSTS[0], espn_team_schedule, league, team["id"])
+        return self.fetcher.get(("schedule", league, team["id"]), source, ttl=600, **how)
 
     def draw_team_schedule(self, top, height, width, team, caption,
                            back="g goes on to the season · esc to the team table."):
@@ -183056,7 +185074,9 @@ class App:
 
     def close_team_page(self):
         """Back to the standings from a team's page (a click on 'The
-        standings', top left)."""
+        standings', top left), or to the banners it was opened from."""
+        if raf_opened(self):
+            self.tab = self.tabs.index("Favorites")
         self.standings_team = None
         self.dirty = True
         return True
@@ -183257,8 +185277,7 @@ class App:
         schedule; there, esc or backspace come back."""
         if self.standings_team and self.standings_team[0] == self.league:
             if key in (27, curses.KEY_BACKSPACE, 127, 8):
-                self.standings_team = None
-                return True
+                return self.close_team_page()
             if self.handle_team_style_key(key):         # 8.24.0
                 return True
             return self.handle_schedule_key(key, self.standings_team[1])
@@ -183454,6 +185473,8 @@ class App:
                 [("y", "style"), ("r", "refresh"), ("esc", "close"), ("i", "info"),
                  ("?", "help")]
         tail = [("i", "info"), ("?", "help")]
+        if self._raf_page is not None:
+            return self.raf_hints() + tail                              # 8.46.0
         if is_solo(league) and tab not in ("Overview", "Settings"):
             return self.solo_hints() + tail
         if tab == "Overview":
@@ -183597,7 +185618,8 @@ class App:
             if not team_schedules(league):
                 return [("esc", "standings"), ("1", "games")] + \
                     ([] if is_olympic(league) else [("C", "calendar")]) + tail
-            return self.team_page_hints([("esc", "standings")]) + tail
+            return self.team_page_hints([
+                ("esc", "favorites" if raf_opened(self) else "standings")]) + tail
         if tab == "Standings" and self._cut_drawn:
             hints = [("j/k", "team")]
             if not is_olympic(league) and len(self._cut_drawn.columns) > 1:
@@ -184403,6 +186425,8 @@ class App:
             self.crt.lost()
             self.graphics.wiped()
             return True
+        if self._raf_page is not None and self.tab_name == "Favorites" and self.raf_press(key):
+            return True                                                 # 8.46.0
         # 8.3.0: F1, NASCAR, golf and tennis have keys of their own; the team
         # sports' tab keys never reach them
         solo = is_solo(self.league) and self.tab_name not in ("Overview", "Settings")
@@ -184882,7 +186906,8 @@ class App:
 
     def solo_get(self, key, source, ttl=300, retry=90):
         """A solo sport's data through the shared cache."""
-        return self.fetcher.get(key, source, ttl=ttl, retry=retry)
+        behind = {"background": True} if self._solo_behind else {}      # 8.46.0
+        return self.fetcher.get(key, source, ttl=ttl, retry=retry, **behind)
 
     def solo_build(self, width):
         """The page for the solo tab on screen."""
@@ -191342,10 +193367,11 @@ class App:
 
     # -- what a page draws from
 
-    def gt_facts(self):
+    def gt_facts(self, place=None):
         """The tour's GtFacts with the answers as they are now; None while the tab's
-        main one is on its way, or where it did not come (its list says so)."""
-        tour, tab = self.gt_place()
+        main one is on its way, or where it did not come (its list says so). `place`: a
+        tour and a tab other than those on screen (8.46.0)."""
+        tour, tab = place or self.gt_place()
         facts = self._gt_facts.get(tour)
         if facts is None:
             facts = self._gt_facts[tour] = GtFacts(tour)
@@ -191353,7 +193379,7 @@ class App:
         if data is None:
             return None
         stars = []
-        for entry in self.favorites.get(self.league) or []:
+        for entry in self.favorites.get("pga" if tour == "pga" else "tennis") or []:
             stars += [str(entry.get("id") or ""), fold_name(entry.get("name") or "")]
         facts.take(data, datetime.now().astimezone(), tuple(star for star in stars if star))
         if tour != "pga":
@@ -191850,6 +193876,828 @@ class App:
             hints.append(("f", "star"))
         hints += [] if golf else [("c", "ATP/WTA")]
         return hints + [("y", "style"), ("/", "find"), ("t", "now")]
+
+    # -- Favorites: The Rafters (8.46.0) ---------------------------------------------
+
+    _raf = None             # what the pages keep from frame to frame (RafHeld)
+    _raf_page = None        # the page on screen; False while its first look is on its way
+    _raf_from = None        # the team page opened from a banner: esc there comes back
+    raf_adding = False      # whether the page to add teams from is the one on screen
+    _solo_behind = False    # solo_get asks behind the screen's own requests
+
+    def draw_raf(self, top, height, width):
+        """Every league's Favorites tab as The Rafters: True once drawn. False where the list
+        is drawn instead: golf's and tennis's other styles, a terminal that shows no
+        pictures, a window too small, a pop-up where pictures go up whole or not at all -
+        or a page that cannot be drawn, which the bottom line says once."""
+        across, apart = width - 2, self.league in GT_LEAGUES
+        if apart:
+            self.tab_room = across, height
+            if self.tab_style(GT_SETTING) != "rafters":
+                return False
+        if not self.graphics.enabled or across < RAF_LEAST[0] or height < RAF_LEAST[1] or \
+                self.graphics.placing and self.over_tab():
+            return False
+        held = self._raf = self._raf or RafHeld(self.logo_ready)
+        try:
+            self.palette.logo_begin(("raf", self.raf_adding, family(self.league)))
+            newest, spots, lines = self.raf_lay(held, across, height)
+        except Exception as error:  # noqa: BLE001 - never crash the TUI: the list
+            if not held.failed:
+                held.failed = True
+                self.status_message = "The Rafters could not be drawn " \
+                                      f"({type(error).__name__}): the list instead."
+            return False
+        self._raf_page = newest or False
+        self._solo_page, self.solo_open, self.fav_rows = None, False, []
+        self.style_shown = (GT_SETTING, "") if apart else None
+        if lines is None:
+            self.draw_lines_box(top, height, width, "Favorites",
+                                [Line().add("Hanging the banners…", "dim")])
+            return True
+        self.under_stays = True
+        self.draw_lines(lines, top, 1, height, across, 0)
+        self.wheel(top, top + height, 0, width, lambda: self.raf_turn(1),
+                   lambda: self.raf_turn(-1), times=1)
+        for what, x, y, w, h in spots:
+            for row in range(max(0, y), min(height, y + h)):
+                self.hot(top + row, 1 + x, 1 + x + w, lambda what=what: self.raf_click(what),
+                         lambda what=what: self.raf_click(what, True))
+        return True
+
+    def raf_lay(self, held, W, H):
+        """(the newest page, what the mouse can take hold of on the one that is drawn, its
+        lines). The page is laid out again when what it says or its size changes; the one
+        before goes on, words and pictures, until the next one's pictures are made. None
+        for a page whose first look awaits its logos, and for the lines until there is a
+        whole page to draw."""
+        now, league, size = datetime.now().astimezone(), family(self.league), (
+            W, H, self.crt_phosphor)
+        held.frame, mine = {}, self.raf_mine(held)
+        if held.league != league:                   # yours in the league now on screen
+            held.league, held.find = league, ""
+            first = next((raf_key(one, entry) for one, entry, _ in mine if one == league), None)
+            if first and not str(held.pick).startswith(league + ":"):
+                held.pick = first
+        self.raf_adding = self.raf_adding or not mine
+        if not self.raf_adding:
+            held.find = ""
+        name, sign, lay, held.title = (self.raf_add if self.raf_adding else
+                                       self.raf_hang)(held, mine, now)
+        newest = None
+        if sign is not None:
+            sign = name, size, strf(now, "%d%H%M"), sign
+            if not held.laid or held.laid[0] != sign:
+                page = GtPage(W, H, None, self.crt_phosphor, RAF_DARK, now)
+                lay(page)
+                held.laid = sign, page, page.close()
+            newest, words = held.laid[1:]
+            found = self.lay_page(held.pages, name, size, newest, words)
+            if not found:
+                raise ValueError("a picture of the page")
+            for old in [old for old in held.pages if old not in (name, held.before)][:-7]:
+                del held.pages[old]
+            if held.pages[name]["shown"]:
+                held.before = name
+                return newest, found[0].picks, found[1]
+        kept = held.pages.get(held.before)
+        if kept and kept["shown"] and kept["size"] == (size, self.cell):
+            shown = kept["shown"]
+            return newest, [], self.lay_page(held.pages, held.before, size, shown["page"],
+                                             shown["lines"])[1]
+        return None, [], None
+
+    def raf_hang(self, held, mine, now):
+        """Your teams' page: (its name, how it looks now - None while the logos of its first
+        look are awaited -, what lays it out, what the header says of it)."""
+        people, coming, bare = [], False, False
+        held.yours = {raf_key(league, entry): (league, entry) for league, entry, _ in mine}
+        if held.pick not in held.yours:
+            held.pick = next(iter(held.yours))
+        for league, entry, team in mine:
+            one = self.raf_one(held, league, entry, team, now,
+                               raf_key(league, entry) == held.pick)
+            there = self.raf_dress_up(held, one, team)
+            coming, bare = coming or one["waits"] or not there, bare or not there
+            people.append(one)
+        number, due = held.look("wall", tuple((one["number"], one["dressed"]) for one in people),
+                                coming, bare, RAF_HUNG)
+        if due:
+            self.sx_again(due)
+        many, leagues = len(mine), len({league for league, *_ in mine})
+        title = f"{gt_many(many, 'favorite')} in {gt_many(leagues, 'league')}"
+        if many > RAF_WALL:
+            first = list(held.yours).index(held.pick) // RAF_WALL * RAF_WALL
+            title = f"favorites {first + 1}-{min(many, first + RAF_WALL)} of {many}"
+
+        def lay(page):
+            page.pick, held.facts = held.pick, RafFacts(people, now)
+            raf_wall(page, held.facts)
+        return "wall", number and (number, held.pick), lay, title
+
+    def raf_add(self, held, mine, now):
+        """The page to add teams from, as raf_hang has yours: a league's, or everybody a
+        search found."""
+        league, find = held.league, held.find
+        title = f"add {RAF_WHO.get(league, 'team')}s · {LEAGUE_SHORT[league]}"
+        if find:
+            people, many, waits = self.raf_search(held)
+            pages, note, title = [("", [("", people)])], f"Nobody goes by '{find}'.", \
+                f"/{find} · {many} found" + (" so far" if waits else "")
+            waits = waits and not people
+            say = f"the first {len(people)} of {many}" if many > len(people) else f"{many} found"
+        else:
+            pages, answers = self.raf_pages(held, league)
+            waits = any(raf_coming(answer) for answer in answers)
+            error = next((answer.error for answer in answers if answer.error), None)
+            note = f"The list did not load: {error}." if error else "Nobody to add yet."
+        where = "find " + find if find else league
+        at, held.many = clamp(held.at.get(where, 0), 0, max(0, len(pages) - 1)), len(pages)
+        if waits:
+            return ("add", where, at), None, None, title + " …"
+        if not find:
+            say = f"[ ]  {at + 1} of {len(pages)}" if len(pages) > 1 else ""
+            part = pages[at][0] if pages else ""
+            title += (f" · {part}" if part else "") + (
+                f" · {at + 1} of {len(pages)}" if len(pages) > 1 else "")
+        groups = pages[at][1] if pages else [("", [])]
+        people = [one for _, some in groups for one in some]
+        here = next((one for one in people if one["key"] == held.picks.get(where)),
+                    people[0] if people else None)
+        held.picks[where] = here and here["key"]
+        held.yours = held.once(("yours", where, at), (tuple(
+            raf_key(*one[:2]) for one in mine), groups), lambda: raf_yours(mine, people), {})
+        dressed = [self.raf_dress_up(held, one, one["entry"], False) for one in people]
+        if all(dressed) and at + 1 < len(pages):    # the next page's logos, while this one is read
+            for _, some in pages[at + 1][1]:
+                for one in some:
+                    self.raf_dress_up(held, one, one["entry"], False)
+        number, due = held.look(("add", where, at), tuple(one["dressed"] for one in people),
+                                not all(dressed), not all(dressed))
+        if due:
+            self.sx_again(due)
+        full = held.full = here and self.raf_full(held, here, now)
+        count = {}
+        for one, *_ in mine:
+            count[one] = count.get(one, 0) + 1
+
+        def lay(page):
+            page.pick, held.facts = here and here["key"], RafFacts([], now)
+            raf_choose(page, held.facts, {
+                "league": league, "groups": groups, "mine": held.yours, "count": count, "say": say,
+                "found": bool(find), "full": full, "note": note})
+        return ("add", where, at), number and (
+            number, here and here["key"], full and (full["number"], full["dressed"]),
+            tuple(held.yours), tuple(count.items()), say, note), lay, title
+
+    # -- what the records are made of
+
+    def raf_mine(self, held):
+        """Your favorites in the order they hang: [(league, the entry, its team in the league's
+        list)]: as `<` and `>` have left them, anybody new after the others, the leagues in
+        their own order. A few letters nobody in the league goes by are left out: sportst's
+        first versions kept one list for every league."""
+        kept, out, seen = self.config.get("favorites_order"), [], set()
+        places = {key: n for n, key in enumerate(kept if isinstance(kept, list) else [])
+                  if isinstance(key, str)}
+        every = [(league, entry) for league in LEAGUE_ORDER
+                 for entry in self.favorites.get(league) or []]
+        for league, entry in sorted(every, key=lambda one: places.get(raf_key(*one), len(places))):
+            key, team = raf_key(league, entry), {}
+            if is_olympic(league):
+                known = bool(noc_code(entry))
+            elif is_solo(league):
+                known = bool(entry["id"]) or entry["name"].upper() not in ("", entry["abbr"])
+            else:
+                teams = self.raf_list(held, league)[0]
+                team = held.once(("team", key), (teams,), lambda: raf_find(teams, entry), {})
+                if teams and entry["id"]:           # a club that went down hangs on
+                    team = team or entry
+                known = bool(team or entry["id"] or not teams)
+            if known and key not in seen:
+                seen.add(key)
+                out.append((league, entry, team))
+        return out
+
+    def raf_list(self, held, league, front=False):
+        """(a league's teams, whether they are on their way)."""
+        answer = self.load_teams(league, background=not front, retry=RAF_RETRY)
+        return held.once(("teams", league), (answer.data,), lambda: parse_teams(
+            answer.data) if answer.data else [], []), raf_coming(answer)
+
+    def raf_league(self, held, league, front=False):
+        """What the teams of a league share: (raf_table's answer, {team id: its rank in the
+        poll}, whether the standings are on their way). Asked for once a frame; for the
+        picked team (`front`) ahead of what the others need."""
+        kept = held.frame.get(league)
+        if kept and (kept[0] or not front):
+            return kept[1]
+        how = {"background": not front, "retry": RAF_RETRY}
+        teams, _ = self.raf_list(held, league, front)
+        standings = self.load_standings(league, **how)
+        table = held.once(("table", league), (standings.data,), lambda: raf_table(
+            standings.data, league), {})
+        poll, slate = None, self._slate.get(league)
+        if league == "csoft":                       # no poll: the ranks on the day's games
+            poll = slate and slate[1]
+        elif league == "cbase":
+            poll = self.fetcher.get(("ncaapoll",), Loader(
+                "ncaa-api.henrygd.me", ncaa_baseball_poll), ttl=6 * 3600, **how).data
+        elif league in COLLEGE_LEAGUES:
+            url, spare = self.api.rankings(league)
+            poll = self.fetcher.get(("rankings", league), url, ttl=1800, fallbacks=spare,
+                                    **how).data
+
+        def rank():
+            if league == "csoft":
+                return {event[side]["id"]: event[side]["rank"] for event in poll or []
+                        for side in ("away", "home") if event[side].get("rank")}
+            return self.top25_ranks(league=league) or {} if poll else {}
+        ranks = held.once(("ranks", league), (poll, teams), rank, {})
+        out = table, ranks, raf_coming(standings)
+        held.frame[league] = front, out
+        return out
+
+    def raf_one(self, held, league, entry, team, now, front=False):
+        """A favorite's record from the answers as they stand, those that are not here asked
+        for: the picked one's (`front`) ahead of the others'."""
+        ask = {"f1": self.raf_of_driver, "nascar": self.raf_of_racer, "pga": self.raf_of_player,
+               "tennis": self.raf_of_player, "owg": self.raf_of_nation,
+               "osg": self.raf_of_nation}.get(league, self.raf_of_team)
+        behind, self._solo_behind = self._solo_behind, not front
+        answers, waits, got = (), False, None
+        try:
+            answers, waits, got = ask(held, league, team or entry, now, front)
+        except Exception:  # noqa: BLE001 - an odd answer: the name alone hangs, and the others
+            held.odd += 1
+        finally:
+            self._solo_behind = behind
+
+        def build():
+            try:
+                return raf_make(league, entry, got or {"team": team}, now)
+            except Exception:  # noqa: BLE001 - the same
+                held.odd += 1
+                return raf_make(league, entry, {"team": team}, now)
+        return held.record(raf_key(league, entry), answers, waits, now, build)
+
+    def raf_of_team(self, held, league, team, now, front):
+        """What a team's record is made of: (the answers, whether one is on its way, all of
+        them by name as raf_team takes them)."""
+        table, ranks, waits = self.raf_league(held, league, front)
+        ident, how = team.get("id"), {"background": not front, "retry": RAF_RETRY}
+        year = past = Result(None, None, waits, 0.0)
+        if ident:
+            year = self.load_team_schedule(team, league, **how)
+            games = (year.data or {}).get("games") or []
+            if year.data and league not in ("ahl", "milb") and not any(
+                    game["state"] == "post" and game.get("kind") != 1 for game in games):
+                season = raf_before(league, games, now)     # nothing played yet: the last one
+                past = self.fetcher.get(
+                    ("schedule", league, ident, season),
+                    Loader(SITE_HOSTS[0], espn_team_schedule, league, ident, past=season),
+                    ttl=6 * 3600, **how)
+        slate, name = self._slate.get(league), ("today", league, ident)
+        if slate:
+            today = held.once(name, (slate[1],), lambda: raf_on_board(slate[1], league, ident), ())
+        else:                                       # being put together again: as it was
+            today = held.made[name][1] if name in held.made else ()
+        got = {"team": team, "table": table.get(ident), "rank": ranks.get(ident), "today": today,
+               "year": year.data, "past": past.data}
+        return tuple(got.values()), waits or raf_coming(year) or raf_coming(past), got
+
+    def raf_of_driver(self, held, league, entry, now, front):
+        """raf_of_team for an F1 driver."""
+        weekend, schedule, season, table = self.f1_loads()
+        year, calendar = f1_season(), (schedule.data or {}).get("rounds") or []
+        after = None
+        if calendar and not raf_ahead(calendar, now):       # the next season's
+            after = self.solo_get(("f1", "calendar", year + 1), Loader(
+                "api.jolpi.ca", f1_calendar, year + 1), ttl=6 * 3600, retry=300).data
+            calendar = calendar + ((after or {}).get("rounds") or [])
+        got = {"table": table.data, "races": season.data, "now": weekend.data,
+               "calendar": calendar}
+        return ((table.data, season.data, weekend.data, schedule.data, after),
+                raf_coming(table) or raf_coming(season), got)
+
+    def raf_points(self):
+        """NASCAR's points: {series: the answer}."""
+        year = nascar_season()
+        return {series: self.solo_get(("nascar", "points", year, series), Loader(
+            "cf.nascar.com", nascar_points, year, series), ttl=1800)
+            for series, _ in NASCAR_SERIES}
+
+    def raf_of_racer(self, held, league, entry, now, front):
+        """raf_of_team for a NASCAR driver."""
+        year, host, points = nascar_season(), "cf.nascar.com", self.raf_points()
+        tables = {series: answer.data for series, answer in points.items()}
+        series = held.once(("series", raf_key(league, entry)), tuple(tables.values()),
+                           lambda: raf_series(tables, entry), 1)
+        races = self.solo_get(("nascar", "races", year), Loader(host, nascar_races, year),
+                              ttl=1800)
+        rows = ((races.data or {}).get("series") or {}).get(series) or []
+        run = tuple((race["id"], race["date"]) for race in rows if race["winner_id"])
+        orders = self.solo_get(("nascar", "orders", year, series, len(run)), Loader(
+            host, nascar_orders, year, series, run), ttl=3 * 3600, retry=300) if run else \
+            Result(None, None, False, 0.0)
+        over = rows and all(race["winner_id"] for race in rows if race.get("kind") == 1)
+        after = self.solo_get(("nascar", "races", year + 1), Loader(
+            host, nascar_calendar, year + 1), ttl=6 * 3600, retry=300).data if over else None
+        on = self.fetcher.peek(("nascar", "live")) or {}
+        live = self.solo_get(("nascar", "live"), Loader(host, nascar_live),
+                             ttl=15 if (on.get("race_id") or -1) > 0 else 120).data
+        got = {"points": tables[series], "series": series, "races": rows, "now": live,
+               "orders": orders.data,
+               "ahead": ((after or {}).get("series") or {}).get(series)}
+        return (tuple(tables.values()) + (races.data, orders.data, after, live),
+                any(map(raf_coming, [races, orders, *points.values()])), got)
+
+    def raf_of_player(self, held, league, entry, now, front):
+        """raf_of_team for a golfer or a tennis player, whose tour is the one that ranks them."""
+        tour, answers = "pga", [self.golf_stats_result()] if league == "pga" else [
+            self.solo_get(("tennis", "rankings", one), Loader(
+                "site.api.espn.com", tennis_rankings, one), ttl=6 * 3600)
+            for one, _ in TENNIS_TOURS]
+        if league == "tennis":
+            ident, name = entry.get("id"), solo_fold(entry.get("name"))
+            tour = next((one for (one, _), answer in zip(TENNIS_TOURS, answers) if any(
+                ident and row["id"] == ident or name and solo_fold(row["name"]) == name
+                for row in (answer.data or {}).get("players") or [])), "atp")
+        facts, board = self.gt_facts((tour, "Favorites")), None
+        if facts and facts.next and facts.next["live"]:
+            host, load, where = ("site.web.api.espn.com", golf_board, ()) if tour == "pga" else \
+                ("site.api.espn.com", tennis_board, (tour,))
+            board = self.solo_get((league, "board") + where + (None,),
+                                  Loader(host, load, *where, None), ttl=60).data
+        waits = facts is None and any(map(raf_coming, answers)) or \
+            facts is not None and facts.reading is not None
+        got = {"facts": facts, "tour": tour, "now": board}
+        return (facts, facts and facts.version, tour, board), waits, got
+
+    def raf_medals(self, held, league):
+        """(the medal table of the last Games, or of those that are on, the answer it is out
+        of)."""
+        games = olympic_default(league)
+        source, spare = self.api.wiki.medals(games)
+        page = self.fetcher.get(("wikimedals", games), source, ttl=600 if games_live(games) else
+                                86400, fallbacks=spare, background=self._solo_behind,
+                                retry=RAF_RETRY)
+        return held.once(("medals", league), (page.data,), lambda: medal_rows(page.data), []), page
+
+    def raf_of_nation(self, held, league, entry, now, front):
+        """raf_of_team for a nation."""
+        rows, page = self.raf_medals(held, league)
+        return (rows,), raf_coming(page), {"medals": rows}
+
+    def raf_full(self, held, one, now):
+        """The record of the one picked among those to add: None for a team until the pick has
+        rested on it, so that nobody's season is asked for in passing."""
+        team = one["entry"] if one["kind"] == "team" else {}
+        if team and one["key"] not in held.records and one["key"] not in held.yours and \
+                time.monotonic() < held.moved + RAF_REST:
+            self.sx_again(held.moved + RAF_REST)
+            return None
+        full = self.raf_one(held, one["league"], one["entry"], team, now, True)
+        self.raf_dress_up(held, full, team)
+        return full
+
+    def raf_pages(self, held, league, front=True):
+        """The pages to add from in a league, and the answers they are made of: [(the page's
+        name, [(heading, [record])])], [Result]."""
+        behind, self._solo_behind = self._solo_behind, not front
+        try:
+            if is_olympic(league):
+                rows, page = self.raf_medals(held, league)
+                answers, needs, build = [page], (rows,), lambda: raf_nations(league, rows)
+            elif league == "f1":
+                answers = [self.f1_loads()[3]]
+                needs, build = (answers[0].data,), lambda: raf_drivers(answers[0].data)
+            elif league == "nascar":
+                points = self.raf_points()
+                answers, needs = list(points.values()), tuple(one.data for one in points.values())
+
+                def build():
+                    return [page for series, one in points.items()
+                            for page in raf_racers(one.data, series)]
+            elif league in GT_LEAGUES:
+                tours = ["pga"] if league == "pga" else ["atp", "wta"]
+                facts = [self.gt_facts((tour, "Favorites")) for tour in tours]
+                answers = [self.golf_stats_result()] if league == "pga" else [
+                    self.solo_get(("tennis", "rankings", tour), Loader(
+                        "site.api.espn.com", tennis_rankings, tour), ttl=6 * 3600)
+                    for tour in tours]
+                needs = tuple(one and one.data.get("stats" if league == "pga" else "ranking")
+                              for one in facts)
+
+                def build():
+                    lists = [raf_players(one, 36 // len(tours)) if one else [] for one in facts]
+                    return lists[0] if len(tours) == 1 else raf_beside(*lists)
+            else:
+                return self.raf_team_pages(held, league)
+            return held.once(("pages", league), needs, build, []), answers
+        finally:
+            self._solo_behind = behind
+
+    def raf_team_pages(self, held, league):
+        """raf_pages for the league on screen, one of teams."""
+        listed, standings = self.load_teams(league, retry=RAF_RETRY), self.load_standings(
+            league, retry=RAF_RETRY)
+        teams, table = self.raf_list(held, league, True)[0], self.raf_league(held, league, True)[0]
+        try:
+            groups = self.team_groups()
+        except Exception:  # noqa: BLE001 - everybody by letter
+            groups = {}
+        answers = [listed, standings]
+        if league in ("cbase", "csoft"):            # their conferences are basketball's
+            hoops = ("st", "cbb" if league == "cbase" else "wcbb")
+            answers.append(Result(self.fetcher.peek(hoops), None, hoops in self.fetcher.inflight,
+                                  0.0))
+        return held.once(("pages", league), (teams, groups, table), lambda: raf_teams(
+            league, teams, groups, table) if teams else [], []), answers
+
+    def raf_lists(self, held):
+        """Everybody a search looks through, asked for behind what the screen needs: a league's
+        teams, or its pages to add from, and whether one of them is still on its way."""
+        lists, waits = [], False
+        for league in LEAGUE_ORDER:
+            try:
+                if is_solo(league) or is_olympic(league):
+                    some, answers = self.raf_pages(held, league, False)
+                    coming = any(map(raf_coming, answers))
+                else:
+                    some, coming = self.raf_list(held, league)
+            except Exception:  # noqa: BLE001 - the other leagues are searched all the same
+                some, coming, held.odd = [], False, held.odd + 1
+            lists.append(some)
+            waits = waits or coming
+        return lists, waits
+
+    def raf_search(self, held):
+        """Everybody in every league whom what was typed could mean, the best fits first:
+        (the records of the first RAF_FOUND, how many there are, whether a list is still on
+        its way)."""
+        lists, waits = self.raf_lists(held)
+
+        def build():
+            words, fits = " ".join(fold_name(held.find).split()), []
+            for league, some in zip(LEAGUE_ORDER, lists):
+                if is_solo(league) or is_olympic(league):
+                    people = [one for _, groups in some for _, part in groups for one in part]
+                    once = {}                       # a driver may be in two of NASCAR's series
+                    for one in people:
+                        once.setdefault(one["key"], one)
+                    some = once.values()
+                for who in some:
+                    fit = raf_match(words, who["entry"] if "entry" in who else who)
+                    if fit is not None:
+                        fits.append((fit, len(fits), league, who))
+            fits.sort(key=lambda row: row[:2])
+            return [who if "entry" in who else raf_choice(league, who, {})
+                    for _, _, league, who in fits[:RAF_FOUND]], len(fits)
+        return held.once("found", (held.find, *lists), build, ([], 0)) + (waits,)
+
+    # -- logos, photos and flags
+
+    def raf_dress_up(self, held, one, team, big=True):
+        """Give a record its picture (a photo as large as the scoreboard needs it, where it is
+        `big`) and its banner's colors, as far as they are here; whether that is all there is
+        to come."""
+        if one["kind"] != "team":
+            one["pic"], there = self.raf_photo(one, big)
+            one["dressed"] = one["pic"]
+            return there
+        league, png, made, there = one["league"], None, None, True
+        if not team.get("name"):
+            return False                            # its league's list is not here yet
+        color = raf_color(league, team)
+        if "off" not in (self.team_logos, self.logo_style):
+            png = self.logos.get(league, team, raw=True)
+            there = bool(png) or self.logos.missing(league, team, raw=True)
+        if png:
+            sign = league, team["id"], color
+            made = held.dresser.get(sign, lambda: raf_dress(png, color))
+            there = bool(made) or held.dresser.ready(sign)
+        second, white = made or ("", None)
+        name = f"raf-{league}-{team['id']}"
+        one["pic"] = gt_hold(name, png) if made else ""
+        one["white"] = gt_hold(name + "-white", white) if white else ""
+        one["color"], one["trim"] = color, raf_trim(color, team.get("alt_color"), second)
+        one["dressed"] = one["pic"], one["white"], color, one["trim"]
+        return there
+
+    def raf_photo(self, one, big):
+        """(the name of the picture held of a driver, a player or a nation, '' for none, whether
+        that is all there is to come)."""
+        league, ident, store = one["league"], str(one["id"] or ""), self.gt_pictures
+        if one["kind"] == "nation":
+            code = RAF_FLAGS.get(ident, ident.lower())
+            ways = [("flag500-" + code, RAF_FLAG.format(code))]
+        elif league in GT_LEAGUES:
+            sport = "golf" if league == "pga" else "tennis"
+            name = store.face(sport, {"id": ident}, big)
+            return name, bool(name) or not ident.isdigit() or any(
+                f"{sport}-{ident}-{size}" in store.none for size in ("w1", GT_FACE_SIZES[0][0]))
+        elif league == "f1":
+            answer = self.fetcher.get(("f1", "openf1", "drivers"), Loader(
+                "api.openf1.org", openf1_drivers), ttl=6 * 3600, background=True, retry=600)
+            if raf_coming(answer):
+                return "", False
+            spare, name = dig(answer.data, ident, "photo") or "", f"f1-{ident}-{f1_season()}"
+            ways = [(name, sx_f1_photo({"club_id": one.get("club"), "name": one["name"],
+                                        "headshot": spare}, f1_season(), RAF_FACE)),
+                    (name + "-o", spare)]
+        else:
+            answer = self.fetcher.get(("nascar", "espn-ids"), Loader(
+                "site.web.api.espn.com", espn_racing_ids), ttl=7 * 86400, background=True,
+                retry=600)
+            if raf_coming(answer):
+                return "", False
+            number = raf_espn_id(answer.data or {}, one["name"])
+            ways = [(f"rpm-{number}-420", number and GT_FACES.format("rpm", number, 420, 306))]
+        for name, url in ways:                      # the first there is
+            if url and name not in store.none:
+                found = store.want(name, url)
+                return found, bool(found)
+        return "", True
+
+    # -- the keys and the mouse on The Rafters
+
+    def raf_picked(self):
+        """The record of the one picked on the page on screen; None while there is none."""
+        page, full = self._raf_page, self._raf.full
+        if not page:
+            return None
+        if self.raf_adding and full and full["key"] == page.pick:
+            return full
+        return next((one for one in page.order_rows if one["key"] == page.pick), None)
+
+    def raf_pick(self, key):
+        """The pick moved: to one of yours, or to somebody to add."""
+        held = self._raf
+        if self.raf_adding:
+            held.picks["find " + held.find if held.find else held.league] = key
+        else:
+            held.pick = key
+        self._raf_page.pick, held.moved, self.dirty = key, time.monotonic(), True
+
+    def raf_turn(self, step):
+        """The pick `step` places on in the page's order."""
+        page = self._raf_page
+        if page and page.order:
+            at = page.order.index(page.pick) if page.pick in page.order else 0
+            self.raf_pick(page.order[clamp(at + step, 0, len(page.order) - 1)])
+
+    def raf_leaf(self, step):
+        """The page of banners before or after: of yours where they fill more than one, or of
+        those to add. Whether there is one."""
+        held, page = self._raf, self._raf_page
+        if self.raf_adding:
+            at = held.at.get(held.league, 0) + step
+            if held.find or not 0 <= at < held.many:
+                return False
+            self.raf_open_leaf(at)
+            return True
+        if not page or len(page.order) <= RAF_WALL:
+            return False
+        at, last = page.order.index(page.pick), len(page.order) - 1
+        if not 0 <= at // RAF_WALL + step <= last // RAF_WALL:
+            return False
+        self.raf_pick(page.order[min(at + step * RAF_WALL, last)])
+        return True
+
+    def raf_open_leaf(self, at):
+        """One of the pages to add from."""
+        held = self._raf
+        held.at[held.league], self.dirty = at, True
+        held.picks.pop(held.league, None)
+
+    def raf_leaves(self):
+        """c: the pages to add from in a list."""
+        held = self._raf
+        pages = held.made[("pages", held.league)][1]
+        self.popup = Popup(
+            f"{LEAGUE_SHORT[held.league]} · {RAF_WHO.get(held.league, 'team')}s to add",
+            [{"label": name, "action": at + 1, "detail": gt_many(
+                sum(len(some) for _, some in groups), RAF_WHO.get(held.league, "team"))}
+             for at, (name, groups) in enumerate(pages)],
+            lambda at: self.raf_open_leaf(at - 1), held.at.get(held.league, 0),
+            "enter picks · type / to search · esc closes")
+
+    def raf_back(self):
+        """From what a search found to where it began, from the teams to add to yours."""
+        held, self.dirty = self._raf, True
+        if held.find:
+            held.find, self.raf_adding = "", held.started
+        elif any(self.favorites.values()):
+            self.raf_adding = False
+        else:
+            self.status_message = f"Star a {RAF_WHO.get(held.league, 'team')} first."
+
+    def raf_ask(self):
+        """/ finds a team, a driver, a player or a nation in every league."""
+        held = self._raf
+        self.raf_lists(held)                        # here by the time a name is typed
+        text = self.prompt("find in every league: ", held.find)
+        if text is None:
+            return
+        if not held.find:
+            held.started = self.raf_adding
+        held.find = " ".join(text.split())
+        self.raf_adding = bool(held.find) or held.started
+
+    def raf_enter(self):
+        """enter: the picked one's own page or, among those to add, its star given or taken."""
+        one = self.raf_picked()
+        if not one:
+            return
+        if not self.raf_adding:
+            return self.raf_open(one)
+        yours = self._raf.yours.get(one["key"])
+        if yours:
+            return self.raf_drop(*yours)
+        league, entry = one["league"], {key: str(one["entry"].get(key) or "")
+                                        for key in ("abbr", "name", "id")}
+        self.favorites.setdefault(league, []).append(entry)
+        self._raf.pick = raf_key(league, entry)
+        self.status_message = f"Added {entry['name'] or entry['abbr']}."
+        self.persist_favorites()
+
+    def raf_drop(self, league, entry):
+        """Take a favorite down; U puts it back."""
+        held, saved = self._raf, self.favorites.get(league) or []
+        place = next((n for n, kept in enumerate(saved) if kept is entry), None)
+        if place is None:
+            return
+        keys, key = [raf_key(*one[:2]) for one in self.raf_mine(held)], raf_key(league, entry)
+        if held.pick == key and len(keys) > 1:      # the one after it is picked, or the last
+            at = keys.index(key)
+            held.pick = (keys[at + 1:] or keys[at - 1:])[0]
+        held.gone = league, place, saved.pop(place)
+        self.status_message = f"Removed {entry['name'] or entry['abbr']}: U puts it back."
+        self.persist_favorites()
+
+    def raf_undo(self):
+        """U: the one last taken down, back where it hung."""
+        held = self._raf
+        (league, place, entry), held.gone = held.gone, None
+        self.favorites.setdefault(league, []).insert(place, entry)
+        held.pick = raf_key(league, entry)
+        self.status_message = f"Put back {entry['name'] or entry['abbr']}."
+        self.persist_favorites()
+
+    def raf_move(self, step):
+        """< and >: the picked banner hung a place back or on; its league's lists follow."""
+        held = self._raf
+        keys = [raf_key(*one[:2]) for one in self.raf_mine(held)]
+        at = keys.index(held.pick) if held.pick in keys else -1
+        if at < 0 or not 0 <= at + step < len(keys):
+            return
+        keys[at], keys[at + step] = keys[at + step], keys[at]
+        places = {key: n for n, key in enumerate(keys)}
+        for league, saved in self.favorites.items():
+            saved.sort(key=lambda entry: places.get(raf_key(league, entry), len(keys)))
+        self.config["favorites_order"] = keys
+        self.status_message = f"{self.raf_picked()['nick']}: {ordinal(at + step + 1)} of " \
+                              f"{len(keys)}."
+        self.persist_favorites()
+
+    def raf_go(self, league, tab):
+        """Another tab, of the league a favorite is in."""
+        if family(self.league) != league:
+            self.switch_league(league)
+        self.tab, self.dirty = self.tabs.index(tab), True
+
+    def raf_open(self, one):
+        """A favorite's own page: a team's (esc there comes back), or where a driver, a player
+        or a nation stands."""
+        league, held = one["league"], self._raf
+        if one["kind"] == "team":
+            entry = held.yours[one["key"]][1]
+            team = raf_find(self.raf_list(held, league)[0], entry) or entry
+            if not team.get("id"):
+                self.status_message = "Still loading that league's teams."
+                return
+            self.raf_go(league, "Standings")
+            self.standings_sel[league], self.standings_team = team["id"], None
+            if team_schedules(league):
+                self.open_standings_schedule(team)
+                self._raf_from = self.standings_team
+            return
+        if one["kind"] == "solo":
+            if league == "nascar":
+                self.nascar_series = one["series"]
+            elif league == "tennis":
+                self.tennis_tour = one["tour"]
+        self.raf_go(league, RAF_TABLE.get(league, "Standings"))
+        if one["kind"] == "solo":
+            where = self.solo_key()
+            self.solo_sel[where] = one["id"]
+            self._solo_auto.pop(where, None)
+
+    def raf_see(self, one, game=None):
+        """Z, or a second click on the board along the foot: a team's game in the Game Center
+        (the one on now, today's, the next, the last), the tab a race or a tournament is on."""
+        if one["kind"] != "team":
+            return self.raf_go(one["league"], RAF_STAGE.get(one["league"]) or
+                               tabs_for(olympic_default(one["league"]))[1])
+        today = self._raf.facts.status(one) == "final" if not game else False
+        game = game or one["live"] or today and one["last"] or (one["next"] or [one["last"]])[0]
+        if game:
+            self.peek_center(one["league"], game)
+        else:
+            self.status_message = "No game of theirs is known yet."
+
+    def raf_click(self, what, opens=False):
+        """A click picks what is there; on what is picked, or a double click, it opens it as
+        enter does. A bare pole goes on to the teams to add, the ribbon to another league."""
+        page = self._raf_page
+        if not page:
+            return False
+        kind = what[0] if isinstance(what, tuple) else ""
+        if kind == "add":
+            self.raf_adding = True
+        elif kind == "open":
+            self.raf_enter()
+            return True
+        elif kind == "league":
+            self._raf.find = ""
+            self.switch_league(what[1])
+        else:
+            again = self.clicked_again("rafters", what) or opens
+            self.raf_pick(what[1] if kind else what)
+            if again and kind:
+                self.raf_see(*page.games[what[2]])
+            elif again:
+                self.raf_enter()
+            return again
+        return False
+
+    def raf_press(self, key):
+        """The keys on The Rafters. True when the key was one of its own; the rest go on to
+        sportst's, the list behind the page left out."""
+        held, page = self._raf, self._raf_page
+        arrows = {ord("h"): (-1, 0), curses.KEY_LEFT: (-1, 0), ord("l"): (1, 0),
+                  curses.KEY_RIGHT: (1, 0), ord("k"): (0, -1), curses.KEY_UP: (0, -1),
+                  ord("j"): (0, 1), curses.KEY_DOWN: (0, 1)}
+        ends = {curses.KEY_HOME: -10 ** 6, curses.KEY_END: 10 ** 6, ord("G"): 10 ** 6}
+        if key == ord("y") and self.league in GT_LEAGUES:
+            self.open_tab_styles(GT_SETTING)
+        elif key == ord("/"):
+            self.raf_ask()
+        elif key == ord("u") and held.gone:
+            self.raf_undo()
+        elif key in (ord("J"), curses.KEY_NPAGE):
+            if not self.raf_leaf(1):
+                self.raf_adding = True              # after the last of yours, those to add
+        elif key in (ord("K"), curses.KEY_PPAGE):
+            if not self.raf_leaf(-1) and self.raf_adding:
+                self.raf_back()
+        elif key in (27, curses.KEY_BACKSPACE, 127, 8):
+            if self.raf_adding:
+                self.raf_back()
+        elif key in (ord("["), ord("]")):
+            self.raf_leaf(1 if key == ord("]") else -1)
+        elif key == ord("c"):
+            if self.raf_adding and held.many > 1 and not held.find:
+                self.raf_leaves()
+        elif key in arrows:
+            there = page.beside(*arrows[key]) if page else None
+            if there is not None:
+                self.raf_pick(there)
+        elif key in ends:
+            self.raf_turn(ends[key])
+        elif key in (10, 13, curses.KEY_ENTER, ord(" ")):
+            self.raf_enter()
+        elif key in (ord("x"), ord("f"), ord("z"), ord("<"), ord(">")):
+            one = self.raf_picked()
+            yours = one and held.yours.get(one["key"])
+            if key == ord("z"):
+                if one:
+                    self.raf_see(one)
+            elif key in (ord("<"), ord(">")):
+                if yours and not self.raf_adding:
+                    self.raf_move(1 if key == ord(">") else -1)
+            elif key == ord("f") and self.raf_adding:
+                self.raf_enter()
+            elif yours:
+                self.raf_drop(*yours)
+        else:
+            return is_solo(self.league) and key not in SOLO_PASS_KEYS
+        return True
+
+    def raf_hints(self):
+        """The bottom line's keys on The Rafters."""
+        held, league = self._raf, family(self.league)
+        more = [("u", "put it back")] if held.gone else []
+        style = [("y", "style")] if self.league in GT_LEAGUES else []
+        if self.raf_adding:
+            leaf = {"milb": "level", "nascar": "ranks", "pga": "ranks", "tennis": "ranks",
+                    "owg": "letters", "osg": "letters"}.get(league, "conference")
+            leaves = [("[ ]", leaf)] if held.many > 1 and not held.find else []
+            return [("h/j/k/l", "pick"), ("enter", "star")] + leaves + [
+                ("L", "league"), ("/", "find"), ("esc", "your teams")] + more + style
+        return [("h/j/k/l", "pick"), ("enter", "open"), ("z", "game"), ("PgDn", "add teams"),
+                ("x", "take off"), ("< >", "move")] + more + [("/", "find")] + style
 
     def solo_hints(self):
         """The bottom line's keys on a solo sport's tab."""
