@@ -137605,9 +137605,9 @@ class InsetScreen:
 # pictures and a window with the room (RM_LEAST): every setting a control on one
 # desk, lit as it stands, dark where it does nothing in the league on screen. Over
 # the desk two monitors show the picked one: ON THE AIR as it is, PREVIEW as the
-# next press makes it. RmFacts says how everything is set, RmDesk, rm_monitor and
-# rm_words draw it, the App's room_ methods run it (draw_room, room_key). Without
-# pictures or in a smaller window the tab is the titles and cards it was.
+# next press makes it. RmFacts says how everything is set, RmDesk, RmWall and RmSide
+# draw it, the App's room_ methods run it (draw_room, room_key). Without pictures or
+# in a smaller window the tab is the titles and cards it was.
 
 RM_LEAST = (139, 39)        # the columns and rows the room needs inside the tab
 RM_DESK_ROWS = 22           # the desk over the tube's faders
@@ -138592,7 +138592,7 @@ class RmScene:
 
     def draw(self):
         key, said = self.key, str(self.value).lower()
-        if key in RM_STYLES:
+        if key in RM_STYLES and rm_has(rm_style_shot(self.facts.league, key, said)):
             return self.shot(rm_style_shot(self.facts.league, key, said))
         if self.row.kind == "door":
             return self.card(int(key.rpartition("-")[2]))
