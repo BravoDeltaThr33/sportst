@@ -59,7 +59,11 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The Scouting tab in The Chalkboard style, an NFL game: the field in chalk with a plate for each matchup where it is played, in the colour of the team with the edge, over each team's key players, who is out and sportst's call](screenshots/07-scouting-report.png) | ![The Scouting tab in The Pregame Show style, an NBA game: the start in light bulbs, one bar for who is favoured, three keys a team, star against star, each team's last five games and who is out](screenshots/scouting-pregame-show.png) | ![The Scouting tab in The Scout's Report style, an NHL game: a page a team with its letter grades, its numbers on sliders, what it does well, where to hurt it and its season as bars, and the verdict between them](screenshots/scouting-scouts-report.png) |
 
-| Scouting: every number (PgDn) | Plays: shot chart | Plays: pitch by pitch |
+| Plays: The Film Room, football | Plays: The Timeline, basketball | Plays: The Notebook, baseball |
+| --- | --- | --- |
+| ![The Plays tab in The Film Room style, an NFL game: every play of the game in a list by drive, the picked touchdown pass named in block letters and drawn on the field with the drive so far, the photos of the players in it, the chance to win before and after it, and the whole game as a strip of film along the foot](screenshots/plays-film-room-football.png) | ![The Plays tab in The Timeline style, an NBA game: a wall of lights for the chance to win from left to right, the plays that moved it most as cards with the players' photos hung on strings to their moments, and every minute's points along the foot](screenshots/plays-timeline-basketball.png) | ![The Plays tab in The Notebook style, an MLB game: a spiral notebook with a page for each team, a true scorecard in pencil with every time at bat, the pitchers beside it and the picked play marked in yellow and told on a card at the foot](screenshots/plays-notebook-baseball.png) |
+
+| Scouting: every number (PgDn) | Plays: shot chart (PgDn) | Plays: pitch by pitch (PgDn) |
 | --- | --- | --- |
 | ![The second page of the Scouting styles, a college basketball game: each attack against the defence it meets, every number side by side with its rank, the headlines, how the teams come in and their last games](screenshots/scouting-every-number.png) | ![The Plays tab: scoring plays with clips beside the basketball shot chart](screenshots/08-plays-shot-chart.png) | ![The Plays tab: an MLB at-bat pitch by pitch with the strike zone](screenshots/09-plays-pitch-by-pitch.png) |
 
@@ -141,7 +145,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 - **Twenty-two leagues and sports:** NFL, college football, NBA, WNBA, men's and women's college basketball, NHL, AHL, men's college hockey, MLB, Minor League Baseball (Triple-A to Single-A), college baseball, college softball, Major League Soccer, the NWSL, the Premier League, F1, NASCAR (the Cup, O'Reilly Auto Parts and Truck Series), PGA Tour golf, ATP and WTA tennis, and the Winter and Summer Olympics (section 3).
 - **Your teams first.** The Overview opens on a card for each favorite with a game within three weeks: the game it is playing now or its next one, and its latest result; when more of them have one than fit across, the cards take turns. Under them, every league's games today: live now, coming up, final.
-- **Every game.** Live scores and clocks, line scores, box scores with a card for any player, a Tale of the Tape (every number side by side, a lamp for whoever won it, each side's four best with their photos and how the game swung), and a Plays screen: drives and scoring plays in football, goals and every shot on the rink in hockey, pitch by pitch with the strike zone in baseball, a to-scale shot chart in basketball. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
+- **Every game.** Live scores and clocks, line scores, box scores with a card for any player, a Tale of the Tape (every number side by side, a lamp for whoever won it, each side's four best with their photos and how the game swung), and every play of the game, drawn on its own field, set out from left to right or kept by hand in a notebook, with the drives, every shot on the rink, the pitches in the strike zone and a to-scale shot chart behind them. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
 - **The Game Center (Z).** Any game full screen and live, drawn for its sport: the drive chart, the diamond, the court, the rink, a soccer timeline, with the score and clock in light bulbs like an old stadium scoreboard. A scoring team's logo glows, a leader's new numbers blink, hockey's shots on goal and new shots blink, and basketball's possession P pulses. Four styles to pick from (Y) for every sport and league: Standard, Broadcast, Square cards and Focus. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a sortable Stats tab of every team's numbers and each team's players, standings that open on who would get in if the season ended today, the playoff bracket (or the playoff picture) with championship odds, and filters by conference, division and the Top 25.
@@ -244,7 +248,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.33.0
+sportst --version               # sportst 8.39.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -297,7 +301,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.33.0
+py sportst --version            # sportst 8.39.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -312,7 +316,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.28.0 to 8.33.0)
+### Upgrading from an earlier version (for example 8.33.0 to 8.39.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -336,10 +340,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.33.0
+sportst --version               # sportst 8.39.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.33.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.39.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -555,7 +559,17 @@ The tape takes a window of about 155x40. In a smaller one, before a game starts,
 
 ### Plays (5)
 
-A line for the score, status, venue, crowd and weather, then two panes of titled boxes:
+Every play of the game, in one of three styles. Y lists them, each drawn behind the list as the cursor comes to it (enter keeps it, esc puts the one before back), and the one you keep is used for every sport and league (Settings → Game day → Plays style too).
+
+- **The Film Room**, the one it starts with: how did that play happen? Down the left side is every play of the game, by drive, period or half inning: its clock, the play in a few words, ▶ where there is a clip, then the score it made or how far it moved the chance to win. The picked one is on the screen, named in block letters, told in a sentence and drawn the way it went: a pass down the field with the yards after the catch, the line to gain and the drive so far; a shot on the court among the ones the player took before it; a goal on the rink; a ball into the ballpark, who handled it and every pitch of the at-bat in the strike zone; a shot on the soccer pitch and the goal from behind the ball, with how good a chance it was (xG). Under it are the players in it with their photos, what each did in the play and in the game, and the chance to win before and after it. Along the foot the whole game is a strip of film: who was ahead, a tick for every play and each score where it came; a click goes to that moment. It opens on the play that mattered most, and in a game being played on the newest.
+- **The Timeline**: how did the game go? The whole game from left to right. A wall of lights shows the chance to win, moment by moment, the visitors above the line and the home team under it; the plays that moved it most are cards with the players' photos, each hung on a string to its moment; and along the foot runs a lane made for the sport: every drive from where it started to where it ended, the points minute by minute with the timeouts, the shots on goal with the goals and the power plays, every batter and the pitchers they faced, or who was pressing with every shot, card and change.
+- **The Notebook**: who did what? The game kept by hand in a spiral notebook, a page for each team. Baseball's is a true scorecard. Football has a line a drive with every play drawn on it; basketball, hockey and soccer have a line a player with a pencil mark for each basket, miss, goal, assist, shot, foul or penalty where it came, shaded in basketball and soccer while the player was on. The picked play is marked, and told on a card at the foot.
+
+j / k go to the next and the previous play, . and , to the next and the previous score, n / N to the next and the previous play with a clip, and enter plays it; a click picks a play too. The one you pick stays picked from one style to the next, and esc lets go of it. A game being played is followed play by play. Where there is no win probability (the NHL, the AHL, the minors, college baseball and softball, the Olympics) the lead takes its place, and a shootout is kept apart from the goals, a row of lamps for each side.
+
+The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. PgDn opens the plain lists behind them (drives, shot charts, the flow, every at-bat), which are all the tab has anywhere else.
+
+**The plain lists.** A line for the score, status, venue, crowd and weather, then two panes of titled boxes:
 
 - **Football:** the game's flow (the margin as columns), every score, every drive, the **biggest swings** (the plays that moved win probability most) and the officials; the win probability chart is on Game Stats. j / k pick a score and **its drive** fills the bottom, play by play on the field with the down, distance and result.
 - **Hockey:** the goals with strength and assists, the three stars, shots by period, penalties and officials; the **shot map** (every shot on goal on the rink) beside the **game flow** (each team's running count of shot attempts, the goals marked; shots on goal in the AHL). j / k pick a goal for its card: where it came from on the rink, when, what it did to the score, the scorer (with his photo and his goals this season), the assists, the shot's type, distance and strength, and the goalie it beat. College hockey has the shot map once College Hockey News has the final box (no game flow: its chart has no times), in a box of its own under the left pane's lists, the rink as wide as the pane, and rings a goal on the rink where it was its team's only one in the period.
@@ -567,7 +581,7 @@ In Kitty and Ghostty the rink, court, diamond, strike zone, game flow, win proba
 
 ### The game's highlights (on Plays)
 
-At the foot of the scoring summary, a line holds the whole game's highlights: ESPN's "Game Highlights" video (college football, NBA, WNBA, college basketball, NHL; posted soon after the final, not for every game), MLB's recap and condensed game, and the NFL's own on YouTube. Y picks it and enter plays it in a card over the screen; until there are any, the line offers a YouTube search. sportst decodes no video itself; an installed player does:
+M plays the whole game's highlights in a card over the screen: ESPN's "Game Highlights" video (college football, NBA, WNBA, college basketball, NHL; posted soon after the final, not for every game), MLB's recap and condensed game, and the NFL's own on YouTube. Until there are any, it searches YouTube for them. On the plain lists they have a line of their own at the foot of the scoring summary, which M picks and enter plays. sportst decodes no video itself; an installed player does:
 
 | You have | The highlights play |
 | --- | --- |
@@ -580,7 +594,7 @@ At the foot of the scoring summary, a line holds the whole game's highlights: ES
 
 ### Scoring-play clips (on Plays)
 
-j / k pick a scoring play and enter plays its clip; n / N jump to the next or previous play with one. The mark beside each play says what enter will do:
+In the styles ▶ marks a play with a clip of its own: n / N jump to the next or previous one, and enter plays it. On the plain lists j / k pick a scoring play, and the mark beside each says what enter will do:
 
 | Mark | |
 | --- | --- |
@@ -977,7 +991,7 @@ These are statistical estimates for entertainment, not guarantees and not bettin
 
 ## 10. Baseball: the Plays screen
 
-Pick an MLB, Minor League, college baseball or college softball game and press 5. The screen splits in two.
+Pick an MLB, Minor League, college baseball or college softball game, press 5, then PgDn for the plain lists behind the tab's styles (section 6). The screen splits in two.
 
 **Left, the live picture:** the inning and score; the diamond, each runner's name beside his base; the count and outs; the pitcher and the batter; and **this at-bat**, pitch by pitch:
 
@@ -1006,7 +1020,7 @@ Set `"mlb_statcast": false` to skip MLB's feed and use ESPN's numbers alone: you
 
 ## 11. Basketball: the shot chart
 
-Press 5 (Plays) on any NBA, WNBA or men's or women's college game. The right pane is the shot chart: every field-goal attempt where ESPN recorded it, ● made and ○ missed in the team's colours, both teams on one half court drawn to regulation (the NBA's 23-foot-9 arc and 16-foot lane, college's 22-foot-1¾ arc and 12-foot lane, FIBA's for the Olympics). Free throws have no location and are left out; heaves from beyond 31 feet are counted under the chart. Where two shots share a character cell a make wins over a miss. V shows both teams, the away team or the home team, which helps when their colours are close.
+Press 5 (Plays), then V, on any NBA, WNBA or men's or women's college game: the plain lists behind the tab's styles (section 6). The right pane is the shot chart: every field-goal attempt where ESPN recorded it, ● made and ○ missed in the team's colours, both teams on one half court drawn to regulation (the NBA's 23-foot-9 arc and 16-foot lane, college's 22-foot-1¾ arc and 12-foot lane, FIBA's for the Olympics). Free throws have no location and are left out; heaves from beyond 31 feet are counted under the chart. Where two shots share a character cell a make wins over a miss. V shows both teams, the away team or the home team, which helps when their colours are close.
 
 Under the chart, shooting by zone: **Rim** (within 4 feet), **Paint** (the rest of the lane), **Mid** (every other two), **Corner 3** and **Arc 3** (every other three).
 
@@ -1167,7 +1181,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **the Game Center's bulbs,** drawn by sportst at the terminal's own pixel size, **and its football,** a photo of a real ball (the NFL's; in college the home team's conference's);
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo (or your own photo of it, below) and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo and its track, a golf course drawn from its map in its own pop-up, and **Kim's** original 8-bit portrait;
-- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **pictures under the text:** the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the Plays styles' fields, lights and notebook, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
@@ -1493,7 +1507,23 @@ In the article card:
 | `J` `K`, PgDn PgUp | scroll the box score |
 | click | pick a player; click him again for a bigger card |
 
-### Plays tab
+### Plays tab: The Film Room, The Timeline and The Notebook
+
+| Key | Does |
+| --- | --- |
+| `Y` | the tab's style, for every league (a click on its name over the tab too) |
+| `j` `k`, ↓ ↑ | the next / previous play |
+| `.` `,`, `J` `K` | the next / previous play that scored |
+| `n` `N` | the next / previous play with a clip |
+| Home, End | the first / the last play |
+| enter | play its clip (again, to stop); for a score without one, look on YouTube |
+| `M` | the whole game's highlights, in their card |
+| esc | let go of the play: back to the one that mattered most, or to the newest while the game is on |
+| PgDn | the plain lists (basketball: `V` goes to the shot chart there, `s` to the scoring plays) |
+| PgUp, `K` | from the top of the plain lists, back to the style (Home or esc from anywhere) |
+| click, wheel | a click picks a play, a second one plays its clip; the wheel goes through the plays |
+
+### Plays tab: the plain lists
 
 | Key | Does |
 | --- | --- |
@@ -1501,7 +1531,7 @@ In the article card:
 | enter | play its clip (again, to stop) |
 | `n` `N` | next / previous play that has a clip |
 | esc | hockey and football: let go of the score |
-| `Y` | pick the whole game's highlights at the foot of the scoring summary (j k run on to them too); enter, or a second click, plays them in their card |
+| `M` | pick the whole game's highlights at the foot of the scoring summary (j k run on to them too); enter, or a second click, plays them in their card |
 | `X` | stop the clip that is playing (on any tab but Favorites, where X clears the search) |
 | `J` `K` | scroll the screen |
 | `,` `.` | baseball: step back / forward through the at-bats |
@@ -1740,6 +1770,7 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `scouting_news` | `4` | headlines per team on Scouting; 0 hides the news |
 | `scouting_style` | `chalkboard` | how Scouting lays out a game, in every league (section 7): `chalkboard`, `pregame` or `report`; Y on the tab sets it |
 | `boxscore_style` | `lineups` | how the Boxscore lays out a game, in every league (section 6): `lineups` or `scorebook`; Y on the tab sets it |
+| `plays_style` | `film` | how Plays tells a game, in every league (section 6): `film`, `timeline` or `notebook`; Y on the tab sets it |
 | `betting_book` | `avg` | avg (top-3 average), best, or one book: FanDuel, DraftKings, BetMGM, Caesars, bet365, BetRivers, Bovada; B sets it in the app |
 | `betting_top_books` | FanDuel, DraftKings, BetMGM | the three books averaged |
 | `betting_min_edge` | `3.0` | the edge (%) a bet needs to be a value pick (one star of five); two a third of the way to `betting_edge_warn`, three two thirds, then up to two more for a record of beating the closing line |
@@ -1898,7 +1929,7 @@ Every source is free and public: no key, no account.
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
 | ESPN's image CDN | a.espncdn.com | team logos, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...), and the photos of NASCAR's Cup drivers, golfers and tennis players |
 | MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings (each half's too), schedules, rosters, team and player numbers, and each level's postseason; each MLB game's park (where it is, its bearing to centre field, its roof) and the weather the park posts, for the Betting tab's read; and a minor leaguer's number, season and games, for the Boxscore |
-| MLB's images | img.mlbstatic.com | Minor League team logos, and the players' photos for the Boxscore |
+| MLB's images | img.mlbstatic.com | Minor League team logos, and the players' photos for the Boxscore and Plays |
 | The NHL's web API | api-web.nhle.com | the playoff bracket; every goal's clip; each game's three stars, coaches, scratches and officials; Canada's TV channels; and the live wire's goals, clock, power plays, empty nets, fights and majors |
 | The NHL's stats API | api.nhle.com | team shots, faceoff %, power play and penalty kill for the Stats and Scouting tabs; a game's shift chart, for the Boxscore's lines and pairs |
 | The NHL's images | assets.nhle.com | the three stars' headshots |
@@ -1953,6 +1984,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The Tale of the Tape** (Game Stats) is TAPE_SHEET: a line a number, with ESPN's key or the name of one worked out, its label, its kind (a count, made and tried, a share ...) and whether lower is better, so a new number is one line there. TapeFacts works a game out once (who won each, each side's best, how the game swung), TapePage lays it out in cells and, where pictures show, as shapes that tape_png draws off the main thread: one picture under the head, one under the rest, at z -2 so that logos and photos lie over them. tape_blocks() gives its second page the boxes with no number on it.
 - **The Boxscore's styles** share one reading of a game: BxNight says who played, when each was on, what each did and when, and each sport's lines, pairs, formation or batting order, from the same summary the tables use. BxLineups and BxScorebook lay it out as cells over shapes, painted off the main thread into a few wide pictures with the players' photos in them, so that twenty-odd photos take no picture slots of their own. A column of The Scorebook is one BxCol (its head, its word in full, its text and what ranks it), so a new number is one line there.
 - **The Cut Line** (Standings) is CutFacts: a method a league that puts its teams in the order the places are given out (place(), with its lines) and pairs them (meet()), and from there how far each is from the line, who is in or out for certain and what the foot says. CutF1, CutNascar, CutGolf and CutTennis do the same for drivers and players. CutPage lays it out in cells and draws the bands, bars, logos and lines on CutPaint, off the main thread, as pictures under the text. Where it cannot be drawn the tab is the tables.
+- **The Plays styles** share one reading of a game. PlFacts turns a league's play by play into plays (what each was in a word, in a few and in a sentence, who was in it, where, the score after it and the chance to win), grouped by drive, period or half inning. PlFilm, PlTimeline and PlNotebook lay a game out as cells over shapes, painted off the main thread as the Boxscore styles are; a field is painted once, and the pen over it for each play. A sport is one reader (pl_football and its like), one PlScreen (its field, and how a play is drawn on it), one PlLane (its lane along the Timeline's foot) and one PlSheet (its page of the Notebook).
 - **A team's page** is built from season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines() for the plain page. The two styles start from TeamPageFacts (those numbers and the team's leaders, worked out once a frame) and draw on a canvas: tp_guide() the Media guide, its sections in tp_guide_sections() (each a title and a function giving its lines for the rows it is offered), and tp_focus() Focus, one function a view (tp_focus_schedule, tp_focus_season, tp_focus_table, tp_focus_players, tp_focus_outlook). A new section is one entry in tp_guide_sections() and a key in the column stacks of tp_guide().
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
