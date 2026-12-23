@@ -47066,10 +47066,11 @@ def screen_info_sections(app):
         if page and page[0] == league:
             drawn, back = getattr(app, "_team_drawn", None), "esc goes back to the rankings"
             return info_team_page(league, drawn, back) if drawn else info_schedule(league, back)
-        if getattr(app, "_rk_drawn", None):
+        shown = getattr(app, "_rk_shown", None) or ("", False)
+        if shown == (league, True):
             return info_rk(league)
         lists = info_rankings(league)
-        if getattr(app, "_rk_ready", False):
+        if shown[0] == league:
             lists[0][1].append(("PgUp", "back to Five by Five"))
         return lists
     if tab == "Betting":
@@ -170583,9 +170584,9 @@ class RkWall(RkPage):
         """What is ranked, by whom and when; the polls as tabs, the one that is shown lit."""
         poll, tall = self.poll, self.top == 3
         words, high = f"THE TOP {poll['size']}", 2.60 if tall else 1.80
-        self.pic.type(0.4, 0.12, 34, high, words, RK_GILT, brush=19, shadow=("000000", 3),
-                      tight=0.80)
         x = int(math.ceil(0.4 + min(34, gt_width(gt_text(words), 19) * high * 0.02))) + 2
+        self.pic.type(0.4, 0.12, x - 1.6, high, words, RK_GILT, brush=19, shadow=("000000", 3),
+                      tight=0.80)               # narrower where a cell is taller than two to one
         week = poll["weeks"][-1]
         self.put(x, 0, RK_TITLES[self.facts.league], "FFFFFF", True)
         said = " · ".join(one for one in (poll["name"], week["label"], rk_day(week["when"]))
@@ -171554,12 +171555,13 @@ class App:
         # open over it; what is drawn this frame (facts, poll, pick), whether it
         # can be, a league it could not be for; its facts, what is made of an
         # answer by its name, its two pages and their pictures, kept while they hold;
-        # which way the pick went last, and the poster made ahead for the next key
+        # which way the pick went last, and the poster made ahead for the next key;
+        # what was on screen before a pop-up: (league, whether it was the page)
         self.rk_poll, self.rk_sel, self.rk_more, self.rankings_team = {}, {}, None, None
         self._rk_drawn = self._rk_failed = self._rk_facts = self._rk_stars = None
         self._rk_ready, self._rk_since, self._rk_rest = False, None, None
         self._rk_kept, self._rk_pages, self._rk_held = {}, {}, {}
-        self.rk_way, self._rk_next = 1, None
+        self.rk_way, self._rk_next, self._rk_shown = 1, None, None
         self._rk_logos = RkLogos(self.logo_ready)
         # 8.42.0: the Stats styles: what is picked in each league (sx_state);
         # the page drawn this frame, None for today's table; the league one
@@ -177337,8 +177339,10 @@ class App:
             self.draw_team_page(top, height, width, team, caption,
                                 back="esc goes back to the rankings.")
             return True
-        if not self.graphics.enabled or across < RK_LEAST[0] or height < RK_LEAST[1] or \
-                (self.graphics.placing and self.over_tab()):
+        if self.graphics.placing and self.over_tab():
+            return False                        # what the pop-up hides is still _rk_shown
+        self._rk_shown = None
+        if not self.graphics.enabled or across < RK_LEAST[0] or height < RK_LEAST[1]:
             return False
         try:
             facts, waiting = self.rk_facts()
@@ -177350,6 +177354,7 @@ class App:
                 return False
             self._rk_ready = True
             if self.rk_more == league:
+                self._rk_shown = league, False
                 return False
             self.palette.logo_begin(("rk", league))
             poll = facts.poll(self.rk_poll.get(league))
@@ -177378,7 +177383,8 @@ class App:
                 self.status_message = ("Five by Five could not be drawn "
                                        f"({type(error).__name__}).")
             return False
-        self._rk_drawn, self.under_stays = (facts, poll, pick), True
+        self._rk_drawn, self._rk_shown = (facts, poll, pick), (league, True)
+        self.under_stays = True
         self.draw_lines(cards, top, 1, height, edge + 1, 0)
         self.draw_lines(words, top, 2 + edge, height, wide, 0)
         self.wheel(top, top + height, 0, width, lambda: self.rk_turn(True), lambda: None,
