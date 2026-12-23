@@ -761,7 +761,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.46.0"
+VERSION = "8.46.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -138045,7 +138045,7 @@ SETTING_GROUPS = [
                  "game) or The Notebook (kept by hand). Without pictures and a 155x40 "
                  "window, the plain lists. Y switches."},
         {"key": "golf_tennis_style", "label": "Golf and tennis style", "kind": "choice",
-         "say": "How all of golf's and tennis's tabs are drawn.",
+         "say": "How golf's and tennis's tabs are drawn, all but Favorites.",
          "choices": lambda: [(key, name) for key, name, _ in GT_STYLES if key not in GT_OWN],
          "help": "Golf and tennis, but not Favorites: The Contenders (who's winning), The "
                  "Old Club (a club's boards) or The Grounds (course and courts). Without "
@@ -140119,7 +140119,8 @@ _RM_SHOTS, _RM_SCREENS = {}, {}     # photographs as they were read, and as moni
 
 def rm_shot(name):
     """A photograph of the app from RM_SHOT_BUNDLE as (width, height, RGBA), None where there
-    is none. The last few are kept: to read one takes a sixth of a second."""
+    is none. Those of a league or two are kept, packed (150 KB each): to read one takes an
+    eighth of a second, to unpack it two thousandths."""
     held = _RM_SHOTS.pop(name, None)
     if held is None:
         at = RM_SHOT_BUNDLE.find(f"\n:{name}\n")
@@ -140127,13 +140128,14 @@ def rm_shot(name):
             return None
         start = at + len(name) + 3
         text = RM_SHOT_BUNDLE[start:RM_SHOT_BUNDLE.find("\n:", start)]
-        held = jpeg_decode(base64.b85decode("".join(text.split())))
-        if not held:
+        found = jpeg_decode(base64.b85decode("".join(text.split())))
+        if not found:
             return None
+        held = found[0], found[1], zlib.compress(bytes(found[2]), 1)
     _RM_SHOTS[name] = held
-    while len(_RM_SHOTS) > 8:
+    while len(_RM_SHOTS) > 60:
         _RM_SHOTS.pop(next(iter(_RM_SHOTS)))
-    return held
+    return held[0], held[1], zlib.decompress(held[2])
 
 
 def rm_has(name):
@@ -141111,6 +141113,7 @@ RM_ON_AIR, RM_NEXT = "F0443A", "2FB56C"     # the lights of the two monitors
 RM_BUTTONS = ("_save", "SAVE NOW"), ("_reload", "RELOAD FILE"), ("_refresh", "ASK AGAIN"), \
     ("_clear_cache", "EMPTY CACHE"), ("_clear_lines", "FORGET LINES"), ("_reset", "RESET ALL")
 RM_BANDS = 6                # the desk's: with the wall's three, 9 of the 10 slots (UNDER_SLOTS)
+RM_AHEAD = 4                # the controls after the picked one whose monitors are made ahead
 
 
 def rm_sizes(width, height):
@@ -141161,6 +141164,7 @@ class RmWall:
         pic.grad(x, 0.12, w, rows - 0.35, ((0, "4A545F"), (0.03, "2A3037"), (0.9, "1B2026"),
                                            (1, "101317")), 7)
         pic.rect(x + 0.8, 0.46, w - 1.6, foot - 0.48, "020304", 1.0, 5)
+        pic.mark()
         room = w - 2.0, foot - 0.68
         tall = min(room[1], room[0] / 3.0)          # in a tall wall the picture keeps its shape
         RmScene(self.page, pic, (x + 1.0, 0.56 + (room[1] - tall) / 2.0, room[0], tall),
@@ -141187,8 +141191,8 @@ class RmSide:
         self.zones, self.spots = [], {}
         rm_ground(self.pic, width, height, wall)
         self.pic.glow(wide * 1.5 + 1.1, wall / 2.0, wide * 0.72, wall * 0.78, "33506E", 0.30)
-        self.prompter(2 * wide + 2.6, width - 2 * wide - 27.8, wall, panel, *words)
         self.rack(width - 24.2, 24, wall, *sources)
+        self.prompter(2 * wide + 2.6, width - 2 * wide - 27.8, wall, panel, *words)
         rm_lights(self.pic, self.spots, key, found)
         self.lines, self.cells = self.page.close(1), rm_cells(self.zones)
 
@@ -141200,6 +141204,7 @@ class RmSide:
         self.box(x, w, rows)
         pic.rect(x + 0.7, 0.42, w - 1.4, rows - 0.95, "04080A", 1.0, 5)
         pic.shade(x + 1.1, 0.6, w - 2.2, rows - 1.3, ((0, "0A1A1E"), (1, "05090B")), True)
+        pic.mark()                              # what comes from here on changes with the pick
         a, room = int(math.ceil(x + 1.6)), int(w - 4)
         p.put(a, 1, panel, "5FD9B8")
         pic.type(a, 2.0, room, 1.55, title, "FFFFFF", brush=17, most=33)
@@ -169453,11 +169458,13 @@ class App:
         # 8.45.0, The Control Room: the control picked, the way it was turned last, the
         # choice a click has put on PREVIEW, what / found and where faders were before they
         # were put to 0; its facts this frame, its parts as laid out, their pictures and
-        # whether it could not be drawn; the settings that wait for the next start as they
-        # were at this one
+        # whether it could not be drawn; which way the light went last and what was made
+        # ahead for that; the settings that wait for the next start as they were at this one
         self.room_pick, self.room_turn, self.room_choice = None, 1, None
         self.room_found, self.room_was = None, {}
         self._room, self._room_kept, self._room_held, self._room_failed = None, {}, {}, False
+        self.room_way, self._room_ahead = 1, (None, None, set())
+        self.room_sheets = SheetMaker(on_ready=self.logo_ready, keep=24)
         self.pictures_why = None        # why there were pictures, while Pictures is text art
         self.room_started = {spec["key"]: self.setting_value(spec) for spec in SETTING_ROWS
                              if spec.get("apply") == "start"}
@@ -174993,7 +175000,7 @@ class App:
         return self.popup_over() or bool(self.article or self.crt_card or self.video or
                                          self.settings_card or self.roster)
 
-    def lay_page(self, held, name, size, page, lines, asks=None):
+    def lay_page(self, held, name, size, page, lines, asks=None, sheets=None):
         """A page of a tab's styles over its pictures, as (the page to draw, its
         lines, its `asks`): the newest whose pictures are all made. They are
         made off the main thread, one page's at a time, so that a page which
@@ -175004,8 +175011,8 @@ class App:
         beside another with its first column in `left`, 8.38.0);
         `lines`, its text; `asks`: whatever else is drawn with it; `held`: a
         dict for a game's pages, each by its `name`, begun again when its `size`
-        changes."""
-        kept = held.get(name)
+        changes; `sheets`: who makes the pictures, where not self.sheets (8.46.1)."""
+        kept, sheets = held.get(name), sheets or self.sheets
         if not kept or kept["size"] != (size, self.cell):
             kept = held[name] = {"size": (size, self.cell), "shown": None, "coming": None}
         cell = (max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1]))))
@@ -175019,9 +175026,9 @@ class App:
 
                     def make(picture=picture):
                         return picture.png(*cell)
-                    png = self.sheets.get(key, make)
-                    if not png and self.sheets.ready(key):
-                        png = self.sheets.get(key, make)    # made since it was asked for?
+                    png = sheets.get(key, make)
+                    if not png and sheets.ready(key):
+                        png = sheets.get(key, make)    # made since it was asked for?
                         if not png:
                             kept["coming"] = None
                             return None
@@ -183560,14 +183567,28 @@ class App:
 
     def room_parts(self, facts, width, height):
         """The room's parts, [(its lines, its first row and column, its rows and columns)]:
-        the wall, its right end and the desk, each laid out again only when something on it
-        changes. Their pictures are made off the main thread, the desk's before the others,
-        so that the light is on the next control at once; None where one cannot be made."""
+        the wall, its right end and the desk. Their pictures are made off the main thread, the
+        monitors' by themselves, so that the light on the desk waits for no photograph; None
+        where one cannot be made."""
         if self.room_pick not in facts.rows:
             self.room_go(facts.first())
-        key, phosphor, choice = self.room_pick, self.crt_phosphor, self.room_choice
-        size = width, height, phosphor, crt_amount("blacks") if phosphor else 1.0
-        kept = self._room_kept
+        size = width, height, self.crt_phosphor, crt_amount("blacks") if self.crt_phosphor else 1.0
+        out = []
+        for name, page, lines in self.room_pages(facts, self.room_pick, self.room_turn,
+                                                 self.room_choice, size, self._room_kept):
+            drawn = self.lay_page(self._room_held, name, size, page, lines,
+                                  sheets=self.room_maker(name))
+            if not drawn:
+                return None
+            out.append((drawn[1], page.top, page.left, page.H, page.W))
+        if not any(held["coming"] for held in self._room_held.values()):
+            self.room_ahead(facts, size)
+        return out
+
+    def room_pages(self, facts, key, turn, choice, size, kept):
+        """The parts with the light on control `key`, ((a name, the page, its lines), ...), each
+        laid out again only when something on it changes (`kept`)."""
+        width, height, phosphor, _ = size
 
         def keep(name, sign, make):
             if name not in kept or kept[name][0] != sign:
@@ -183575,9 +183596,9 @@ class App:
             return kept[name][1]
         desk = keep("desk", (size, facts.stamp),
                     lambda: RmDesk(facts, width, height, phosphor))
-        (after, now), named = facts.shown(key, self.room_turn, choice)
+        (after, now), named = facts.shown(key, turn, choice)
         caps = desk.caps.get(key, {})
-        ahead = after if isinstance(after, (str, int, float)) and after in caps else self.room_turn
+        ahead = after if isinstance(after, (str, int, float)) and after in caps else turn
         found = self.room_found[1] if self.room_found else ()
         lit = keep("lit", (size, facts.stamp, key, ahead, found),
                    lambda: desk.lit(key, ahead, found))
@@ -183590,14 +183611,57 @@ class App:
         tick = time.monotonic() // 10 if facts.rows[key].kind == "door" else Date.today()
         wall = keep("wall", (size, facts.stamp, key, after, now, named, tick),
                     lambda: RmWall(facts, key, (after, now), named, width, height, phosphor))
-        out = []
-        for name, page, lines in (("wall", wall.page, wall.lines), ("side", side.page, side.lines),
-                                  ("desk", lit, desk.lines)):
-            drawn = self.lay_page(self._room_held, name, size, page, lines)
-            if not drawn:
-                return None
-            out.append((drawn[1], page.top, page.left, page.H, page.W))
-        return out
+        return (("wall", wall.page, wall.lines), ("side", side.page, side.lines),
+                ("desk", lit, desk.lines))
+
+    def room_ahead(self, facts, size):
+        """The pictures there will be with the light on the next control, the way the pick went
+        last, and what the monitors show with it on the few after that, made one after another
+        while this one is looked at: the next key finds them there."""
+        order, found = facts.order, self.room_found[1] if self.room_found else ()
+        here, sign = order.index(self.room_pick), (size, facts.stamp, found, self.cell)
+        if sign != self._room_ahead[0]:
+            self._room_ahead = sign, None, set()
+        _, last, asked = self._room_ahead
+        way = self.room_way if 0 <= here + self.room_way < len(order) else -self.room_way
+        ahead = [here + way * n for n in range(1, RM_AHEAD + 1) if 0 <= here + way * n < len(order)]
+        left = [at for at in ahead if at not in asked]
+        if ahead[0] != last:
+            at = last = ahead[0]
+        elif left and not self.room_sheets.busy:
+            at = left[0]
+        else:
+            return
+        asked.add(at)
+        self._room_ahead = sign, last, asked
+        cell = (max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1]))))
+        pages = self.room_pages(facts, order[at], 1, None, size, {"desk": self._room_kept["desk"]})
+        for name, page, _ in pages if at == last else pages[:1]:
+            for picture in page.parts:
+                self.room_maker(name).get(picture.key() + cell,
+                                          lambda picture=picture: picture.png(*cell))
+
+    def room_maker(self, name):
+        """Who makes the pictures of a part of the room."""
+        return self.room_sheets if name == "wall" else self.sheets
+
+    def room_waits(self):
+        """The parts of the room on the screen whose pictures are in the making, by name."""
+        return {name: held["coming"] for name, held in self._room_held.items()
+                if held["coming"]} if self._room else {}
+
+    def room_nudged(self):
+        """Whether a part of the room that waited for its pictures has them all now."""
+        cell = (max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1]))))
+        return any(all(index in coming["made"] or
+                       self.room_maker(name).ready(picture.key() + cell)
+                       for index, picture in enumerate(coming["page"].parts))
+                   for name, coming in self.room_waits().items())
+
+    def room_due(self):
+        """When the loop is to ask that again (time.monotonic): soon while there is one, so
+        that a key shows at once; None for never."""
+        return time.monotonic() + 0.01 if self.room_waits() else None
 
     # -- the pick, and what it is turned to
 
@@ -183620,7 +183684,7 @@ class App:
 
     def room_step(self, step):
         """The pick `step` controls on."""
-        order = self._room.order
+        order, self.room_way = self._room.order, 1 if step > 0 else -1
         self.room_go(order[clamp(order.index(self.room_pick) + step, 0, len(order) - 1)])
 
     def room_panel(self, step):
@@ -186732,6 +186796,8 @@ class App:
                 self.dirty = True              # your teams' next page of cards
             if not live and self.sx_nudged():
                 self.dirty = True              # 8.42.0: a Stats style's picture is made
+            if not live and self.room_nudged():
+                self.dirty = True              # 8.46.1: a part of the Control Room is
             if self.recolour_at and time.monotonic() >= self.recolour_at[0]:
                 self.recolour_at.pop(0)
                 self.recolour()
@@ -186857,6 +186923,7 @@ class App:
                         self.font_family_due,
                         None if live else self.card_flip_due,
                         None if live else self.sx_next(),
+                        None if live else self.room_due(),
                         None if live or anim_held else self.logo_next):
                 if due is not None:
                     wait = max(1, min(wait, int((due - time.monotonic()) * 1000) + 1))
