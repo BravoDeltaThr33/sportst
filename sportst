@@ -138023,8 +138023,9 @@ def sb_leader(sport, kind, say, ahead):
     label = next((words for word, words in SB_LEADS if word in str(kind).lower()), "")
     if sport == "football":
         yards = next((part for part in parts if part.endswith(" YDS")), "")
-        return (f"{_int(yards.split()[0]):,}", label or "yards",
-                ", ".join(part for part in parts if part != yards)) if yards else ("", "", "")
+        more = re.sub(r"\b(CAR|REC)\b", lambda found: found.group().lower(),
+                      ", ".join(part for part in parts if part != yards))
+        return (f"{_int(yards.split()[0]):,}", label or "yards", more) if yards else ("", "", "")
     if sport == "baseball" and re.fullmatch(r"\d+-\d+", first):
         return first, ", ".join(parts[1:3]) or "at the plate", ", ".join(parts[3:])
     found = re.fullmatch(r"(\.?\d[\d.]*)(?: (?:PTS|PPG))?", first)
@@ -138586,11 +138587,29 @@ class SbGame:
         self.sky = ""
         if weather.get("temperature") and not self.event.get("indoor"):
             self.sky = f"{clean(weather.get('displayValue') or '')} {weather['temperature']}°"
-        self.last = list(self.digest.get("last") or [])
-        said = clean(dig(self.spot, "lastPlay", "text", default="") or "")
-        if said and not self.last:
-            self.last = [("", said, said, "")]
-        self.note = sb_note(self)
+        self.latest, self.note = None, sb_note(self)
+
+    @property
+    def last(self):
+        """The last plays, the newest first: [(clock, words, in fewer words, side)]."""
+        if self.latest is None:
+            self.latest = list(self.digest.get("last") or []) or pl_read(self.board_play) or []
+        return self.latest
+
+    def board_play(self):
+        """The last play as the scoreboard has it, until the game's summary is there: football's
+        is ESPN's shorthand, so the Plays tab's reader words it."""
+        raw = pl_records([dig(self.spot, "lastPlay", default=None)])
+        said = " ".join(clean(raw[0].get("text") or "").split()) if raw else ""
+        if said and self.sport == "football":
+            drives = {"previous": [{"team": raw[0].get("team"), "plays": raw}]}
+            facts = pl_read(PlFacts, self.event, {"drives": drives}, self.league)
+            at = re.match(r"\((\d+):(\d\d)\)", said)
+            for play in facts.plays if facts else ():
+                if play.words:
+                    return [(f"{int(at.group(1))}:{at.group(2)}" if at else "", play.words,
+                             play.brief, play.side or "")]
+        return [("", said, said, "")] if said else []
 
     def place(self, room, note=True):
         """What the game is and where, as much of it as fits."""
@@ -138866,11 +138885,22 @@ def sb_tale(game, room):
     return out
 
 
+def sb_shorter(words):
+    """A goal, or a shot, in fewer and fewer words: without who set it up, where it went in and
+    where it came from."""
+    out = []
+    for tail in (", set up by ", " into the ", " from "):
+        if tail in words and (tail[0] == "," or " scored " in words):
+            words = words.split(tail)[0].rstrip(" ,.") + "."
+            out.append(words)
+    return out
+
+
 def sb_said(game, room):
     """What just happened, in one line: the last play that fits, in a sentence or in fewer
     words."""
     for _, words, brief, _ in game.last:
-        for told in (words, brief):
+        for told in (words, *sb_shorter(words), brief):
             told = re.sub(r"\s+", " ", re.sub(r"\s*\([^)]*\)", "", told or "")).strip()
             if told and len(told) <= room:
                 return told
@@ -140028,7 +140058,7 @@ def so_poster(page, slate, game, x, y, w, h, alone):
         some = min(3, -(-len(game.best) // 2))
         deep = min(1 + int(7 * unit) * some, foot - row) if some else 0
         if some:
-            so_people(page, game, x, row, w, deep, hues, unit)
+            so_people(page, game, x, row, w, deep, hues, unit, False)
         row += deep + 1
         so_words(page, game, x, row, w, foot - row - 1)
     else:
@@ -140244,9 +140274,9 @@ def so_form(page, game, x, row, w):
     return row + 4
 
 
-def so_people(page, game, x, row, w, room, hues, unit):
-    """The best players, two to a row, with their photos; under them, where there is room, how
-    it went or what just happened."""
+def so_people(page, game, x, row, w, room, hues, unit, foot=True):
+    """The best players, two to a row, with their photos; under them, at the `foot`, how it went
+    or what just happened: in full where there is room, else in two lines."""
     if room < 7 or not game.best:
         so_words(page, game, x, row, w, room)
         return
@@ -140260,6 +140290,10 @@ def so_people(page, game, x, row, w, room, hues, unit):
         while len(pairs) > max(1, most - 1) and None in pairs[-1]:
             pairs.pop()                         # a row with one player gives way to words
     deep = min(7.0 * unit, float((room - 1) // len(pairs)))
+    told = so_told(game, w - 4) if foot else []
+    snug = (room - 1.05 - len(told)) / len(pairs)
+    if told and snug >= 6 * unit:
+        deep = min(deep, snug)
     page.header(x + 1, row, w - 2, "GOALS" if goals else "BEST SO FAR" if game.live else
                 "BEST PLAYERS", back="0C1016")
     half = (w - 3) / 2.0
@@ -140268,9 +140302,29 @@ def so_people(page, game, x, row, w, room, hues, unit):
             if one:
                 so_player(page, game, one, x + 1 + n * (half + 1), row + 1.12 + r * deep, half,
                           deep - 0.30, hues)
-    after = int(math.ceil(row + 1.05 + deep * len(pairs)))
-    if row + room - after >= 3:
-        so_words(page, game, x, after, w, row + room - after)
+    after = int(math.ceil(round(row + 1.05 + deep * len(pairs), 3)))
+    left = row + room - after if foot else 0
+    if left >= 3:
+        so_words(page, game, x, after, w, left)
+    elif left:
+        for n, words in enumerate(told if len(told) <= left else so_told(game, w - 4, left)):
+            page.put(x + 2, after + n, words, SB_WHITE)
+
+
+def so_told(game, wide, rows=2):
+    """What just happened, or how it went, in so many lines at most, about as long as each
+    other."""
+    for room in range(wide * rows, wide - 1, -5) if game.live or game.over else ():
+        words = sb_said(game, room) if game.live else sb_tale(game, room)
+        lines = gt_wrap(words, wide, 9)
+        if len(lines) <= rows:
+            for less in range(wide - 1, wide // 2, -1):
+                closer = gt_wrap(words, less, 9)
+                if len(closer) > len(lines):
+                    break
+                lines = closer
+            return lines
+    return []
 
 
 def so_player(page, game, one, x, y, w, h, hues):
@@ -140304,18 +140358,17 @@ def so_words(page, game, x, row, w, room):
     """How it went, what just happened or what the bookmakers say, in words."""
     wide, rows, title = w - 4, [], "HOW IT WENT"
     if game.over:
-        rows = [(line, SB_WHITE) for line in gt_wrap(game.headline, wide, 3)] if game.headline \
-            else []
-        for words, weight in sb_story(game, wide * 2):
-            some = gt_wrap(words, wide, 2)
-            rows += [(line, SB_SOFT if rows else SB_WHITE) for line in some]
+        for words in [game.headline or ""] + [words for words, _ in sb_story(game, wide * 2)]:
+            some = gt_wrap(words, wide, 9)
+            if len(rows) + len(some) < room:                    # whole sentences only
+                rows += [(line, SB_SOFT if rows else SB_WHITE) for line in some]
     elif game.live:
-        title = "JUST NOW"
-        for when, words, *_ in game.last:
-            some = gt_wrap(words, wide - 7, 3)
+        title, clock = "JUST NOW", 7 if any(when for when, *_ in game.last) else 0
+        for when, words, brief, _ in game.last:
+            some = gt_says(wide - clock, 3, words, *sb_shorter(words), brief or words)
             if len(rows) + len(some) > room - 1:
                 break
-            rows += [((when if not k else "").ljust(7) + line, SB_SOFT if rows and
+            rows += [((when if not k else "").ljust(clock) + line, SB_SOFT if rows and
                       len(rows) >= len(some) else SB_WHITE) for k, line in enumerate(some)]
     else:
         title = "THE NUMBERS"
