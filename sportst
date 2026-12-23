@@ -90876,8 +90876,8 @@ def sx_card(page, x, y, w, tall, card, chosen=False, words=True):
     left = int(math.ceil(x + 1.0))
     wide = int(math.floor(x + w - 1.0)) - left
     end, lit, lead = left + wide, sx_light(ground), sx_lead(card)
-    page.block(px + 0.9, py + ph + 2.35,
-               clamp(wide - max(len(sx_unit(card)), len(lead)) - 0.4, 8.0, 18.0), 2.5,
+    page.block(px + 0.9, py + ph + 2.35,        # and most of a cell free before the words
+               clamp(end - max(len(sx_unit(card)), len(lead)) - 0.8 - px - 0.9, 8.0, 18.0), 2.5,
                first["text"], "FFFFFF", gc_mix(lit, "FFFFFF", 0.45), most=card.get("most") or 9)
     lines = card.get("lines")
     bands = [(share, lit) for _, _, share in lines[:4]] if lines is not None else [
