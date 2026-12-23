@@ -81005,9 +81005,10 @@ class CutFacts:
             words = t["rec"] if self.points else self.standing(t)
             return [f"{words} · {t['medal']} medal" if t.get("medal") else words, words]
         if self.sport == "soccer":
-            net = "" if t["net"] is None else f" · {t['net']:+.0f} goals" if t["net"] else \
-                " · goals level"
-            return [t["rec"] + net, t["rec"]]
+            net = None if t["net"] is None else round(t["net"])
+            goals = "" if net is None else " · goals level" if not net else \
+                f" · {net:+d} goal{'' if abs(net) == 1 else 's'}"
+            return [t["rec"] + goals, t["rec"]]
         if self.league == "milb" and t.get("half"):
             half = t["half"]
             how = "won the" if half["won"] else "best:" if half["gap"] or self.over else \
