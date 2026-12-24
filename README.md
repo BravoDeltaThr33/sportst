@@ -776,7 +776,7 @@ Who is on the team, in one of two styles, the same in every league. Y, or a clic
 
 **The whole card** (enter, or a second click on a player) is the page behind both: the players in a thin list on the left and everything there is about the picked one on the right, in boxes that fit themselves to the window: who that is beside the photo (any status but active in orange); LATEST, RotoWire's newest note or the latest headline; STATS for this season, the last five, the career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls.
 
-Both styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 133x36. Anywhere else the Roster is the whole card with its list. The cards come from ESPN's player pages, HockeyTech's for the AHL, MLB's for the minor leagues and College Hockey News's for college hockey; the photos of MLS, NWSL and Premier League players are the league's own. College baseball, college softball and the Olympic tournaments have no rosters.
+Both styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 133x36 (136x38 with CRT mode on). Anywhere else the Roster is the whole card with its list. The cards come from ESPN's player pages, HockeyTech's for the AHL, MLB's for the minor leagues and College Hockey News's for college hockey; the photos of MLS, NWSL and Premier League players are the league's own. College baseball, college softball and the Olympic tournaments have no rosters.
 
 ### Stats (7), Playoffs (8), Betting (9) and Favorites (0)
 

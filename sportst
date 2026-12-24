@@ -150557,7 +150557,7 @@ SETTING_GROUPS = [
          "say": "Who is on a team: M on its page.",
          "choices": lambda: [(key, name) for key, name, _ in RO_STYLES],
          "help": "A team's Roster (M on its page): The Locker Room (everybody's jersey) or The "
-                 "Depth Chart (who plays, who is next). Needs pictures, a 133x36 window. Y "
+                 "Depth Chart (who plays, who is next). Needs pictures, a 136x38 window. Y "
                  "switches."},
         {"key": "live_wire", "label": "Live wire", "kind": "bool",
          "say": "What just happened in the games that are on, crawling along the foot.",
