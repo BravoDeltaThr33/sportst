@@ -11697,7 +11697,7 @@ def kitty_store(image_id, png):
 # UNDERLAYS[number] saying what it is - (key, maker(cell width, cell height)
 # -> PNG, cols, rows). The text is drawn over it, the cells' own backgrounds
 # under it; a row scrolled out of sight is simply not laid.
-UNDER_BASE = 880        # their picture numbers: 880-899
+UNDER_BASE = 870        # their picture numbers: 870-889 (from 890 on others have them: RC_CARS)
 UNDER_SLOTS = 20        # 8.53.0: 20 (10 before): the rail's bands as well as a tab's
 UNDER_SKIP = 1000       # 8.27.0: a row cut by a pop-up: its right piece's number, by column
 UNDERLAYS = {}
