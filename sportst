@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.55.0"
+VERSION = "8.56.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -6862,6 +6862,20 @@ def chky_standings(timeout=15):
             "children": children, "sportst": {"source": "College Hockey News"}}
 
 
+def chky_spare_standings(url, timeout=15):
+    """8.56.0: ESPN's table, for when College Hockey News does not answer: its conferences
+    by the names they have there, so that a filter holds whichever of the two came last."""
+    data = http_json(url, timeout)
+    tables = dig(data, "content", "standings", default=None) or data
+    tables.pop("name", None)        # "NCAA Mens Hockey", all of them: nothing to filter by
+    for table in tables.get("children") or []:
+        names = [chky_conference(dig(entry, "team", "id", default=""))
+                 for entry in dig(table, "standings", "entries", default=None) or []]
+        if any(names):              # what most of its schools are in
+            table["name"] = max(sorted({name for name in names if name}), key=names.count)
+    return data
+
+
 def chky_npi(timeout=15):
     """The NPI, College Hockey News's copy of the ranking the NCAA picks and
     seeds its tournament by: [{"rank", "id" (ESPN's), "npi", "record",
@@ -6900,9 +6914,10 @@ class ChkyApi(Espn):
 
     def standings(self, league, season=None):
         url, spares = Espn.standings(self, league, season)
+        tables = [Loader(source_host(one), chky_spare_standings, one) for one in [url] + spares]
         if season:
-            return url, spares
-        return Loader(CHN_HOST, chky_standings), [url] + spares
+            return tables[0], tables[1:]
+        return Loader(CHN_HOST, chky_standings), tables
 
 
 class Api:
@@ -10168,16 +10183,40 @@ def picture_bytes(url, timeout=15):
     return http_bytes(url, timeout)
 
 
-LOGO_WORKERS = 3            # logos fetched at once
+LOGO_WORKERS = 6            # logos fetched at once (8.56.0: twice as many)
+LOGO_SHY = 3                # and of these from Wikimedia, which answers more with a 429
+LOGO_MARKS = 2              # and retro marks, each a second's work, once
+LOGO_YIELDS = 10.0          # how long one of those lets a page be painted first
+
+
+class MarkLock:
+    """Held while a retro mark is worked on, one at a time. It lets a page that was asked for be
+    painted first, for a while: both take the whole processor (8.56.0). `painting`: says whether
+    one is on its way."""
+
+    def __init__(self):
+        self.lock, self.painting = threading.Lock(), None
+
+    def __enter__(self):
+        self.lock.acquire()
+        until = time.monotonic() + LOGO_YIELDS
+        while self.painting and self.painting() and time.monotonic() < until:
+            time.sleep(0.03)
+
+    def __exit__(self, *_):
+        self.lock.release()
 
 
 class LogoStore:
     """Fetches and decodes logos in the background, keeps the PNGs on disk so
     each team downloads once, and never blocks the screen. 8.42.0: a few are
     fetched at once, for the Stats styles show a whole league's; they are
-    still decoded one at a time, so that the screen keeps its share."""
+    still decoded one at a time, so that the screen keeps its share. 8.56.0:
+    the retro marks that are not on disk yet have hands of their own, and
+    first() puts what is asked for from then on before what still waits."""
 
     crunch = threading.Lock()       # held while a picture is decoded, in every store
+    shy = threading.Semaphore(LOGO_SHY), threading.Semaphore(99)    # Wikimedia's, the others'
 
     def __init__(self, on_ready=None, timeout=15, directory=LOGO_DIR):
         self.directory = directory
@@ -10187,7 +10226,10 @@ class LogoStore:
         self.failed = set()
         self.pending = set()
         self.lock = threading.Lock()
-        self.queue = queue.Queue()
+        self.queue, self.marks = queue.PriorityQueue(), queue.PriorityQueue()
+        self.turn, self.count, self.places = 0, 0, {}   # {what waits: its place in the queue}
+        self.hands, self.mark = 0, MarkLock()   # how many work on the retro marks, and how
+        self.late = set()                       # those they have yet to do
         for _ in range(LOGO_WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
 
@@ -10221,13 +10263,43 @@ class LogoStore:
         with self.lock:
             if key in self.images:
                 return self.images[key]
-            if key in self.failed or key in self.pending:
+            place = self.places.get(key)        # None once it is being fetched
+            if key in self.failed or key in self.pending and (
+                    not place or place[0] == -self.turn):
                 return None
             self.pending.add(key)
+            self.count += 1
+            place = self.places[key] = -self.turn, self.count
         # the addresses are worked out on the logo thread: a college
         # baseball team may need the league's team list first
-        self.queue.put((key, league, dict(team), LOGO_IMAGE_PX if raw else LOGO_SOURCE_PX))
+        self.queue.put((place, key, league, dict(team),
+                        LOGO_IMAGE_PX if raw else LOGO_SOURCE_PX))
         return None
+
+    def first(self, painting=None):
+        """Another page is asked for: its logos go before those that still wait, the ones
+        it shares with them too, and the retro marks wait while it is `painting` (8.56.0)."""
+        with self.lock:
+            self.turn += 1
+        self.mark.painting = painting
+
+    def due(self, league, team, raw=False):
+        """Whether a logo is on its way, and soon here: no retro mark (8.56.0)."""
+        ident = self._ident(league, team)
+        key = (league, ident, "png") if raw else (league, ident)
+        with self.lock:
+            return key in self.pending and key not in self.late
+
+    def hand_on(self, work):
+        """A retro mark that is not on disk yet goes to those who do nothing else, with its
+        place: the logos behind it do not wait for it (8.56.0)."""
+        with self.lock:
+            self.late.add(work[1])
+            more = self.hands < LOGO_MARKS
+            self.hands += more
+        self.marks.put(work)
+        if more:
+            threading.Thread(target=self._worker, args=(True,), daemon=True).start()
 
     def missing(self, league, team, raw=False):
         """Whether a logo was looked for and could not be had (7.6.0: the
@@ -10237,16 +10309,24 @@ class LogoStore:
         with self.lock:
             return key in self.failed
 
-    def _worker(self):
+    def _worker(self, marks=False):
+        waiting, crunch = (self.marks, self.mark) if marks else (self.queue, self.crunch)
         while True:
-            key, league, team, size = self.queue.get()
+            place, key, league, team, size = work = waiting.get()
+            path = self._path(key)
+            if not marks and retro_logo_url(league, team) and not os.path.exists(path):
+                self.hand_on(work)
+                continue
+            with self.lock:
+                if self.places.get(key) != place:
+                    continue                    # asked for again since, and further on
+                del self.places[key]
             raw = len(key) > 2
             image = None
-            path = self._path(key)
             try:
                 with open(path, "rb") as handle:
                     blob = handle.read()
-                with self.crunch:
+                with crunch:
                     image = (blob if png_size(blob) else None) if raw else png_decode(blob)
             except OSError:
                 image = None
@@ -10261,8 +10341,9 @@ class LogoStore:
                         decoded = None
                         for attempt in range(2):
                             try:
-                                blob = picture_bytes(url, self.timeout)
-                                with self.crunch:
+                                with self.shy[not on_wikimedia(url)]:
+                                    blob = picture_bytes(url, self.timeout)
+                                with crunch:
                                     decoded = image_decode(blob)
                                     if decoded is not None and not png_size(blob) and \
                                             not team.get("photo"):
@@ -10278,7 +10359,7 @@ class LogoStore:
                             break
                         if decoded is None:
                             continue
-                        with self.crunch:
+                        with crunch:
                             changed = False
                             if team.get("photo"):
                                 # a trophy's photo (8.0.0): cut to the trophy
@@ -10335,10 +10416,11 @@ class LogoStore:
                     except OSError:
                         pass
             if image is not None and not raw:
-                with self.crunch:
+                with crunch:
                     image = shrink_image(image)
             with self.lock:
                 self.pending.discard(key)
+                self.late.discard(key)
                 if image is None:
                     self.failed.add(key)
                 else:
@@ -12111,22 +12193,22 @@ class Graphics:
 
     def send_ahead(self):
         """The frame's new pictures under the text sent before its words (8.52.0): the frame
-        before stays whole while the terminal reads them. Not where one takes the number of a
-        picture on the screen, nor where the screen is cleared first (wiped). One pixel of
-        each is laid in the corner until its place is drawn: the terminal frees a picture that
-        is laid nowhere as soon as another goes, and CRT mode's glass changes its own all the
-        time."""
+        before stays whole while the terminal reads them. Not one that takes the number of a
+        picture on the screen (8.56.0: the others go all the same), nor where the screen is
+        cleared first (wiped). One pixel of each is laid in the corner until its place is drawn:
+        the terminal frees a picture that is laid nowhere as soon as another goes, and CRT
+        mode's glass changes its own all the time."""
         there = {number for number, _ in self.under_shown}
-        if not there or self.placing or self.pending or \
-                any(number in there for number, _ in self.pending_under):
+        if not there or self.placing or self.pending or not self.write:
             return
-        if self.pending_under and self.write:
-            self.pinned += [number for number, _ in self.pending_under]
+        ahead = [(number, png) for number, png in self.pending_under if number not in there]
+        if ahead:
+            self.pinned += [number for number, _ in ahead]
             self.write(b"\x1b7\x1b[H" + b"".join(
                 kitty_store(number, png) + (f"\x1b_Ga=p,i={number},p={UNDER_PIN},w=1,h=1,z=-1,"
                                             f"C=1,q=2\x1b\\").encode()
-                for number, png in self.pending_under) + b"\x1b8")
-            self.pending_under = []
+                for number, png in ahead) + b"\x1b8")
+            self.pending_under = [one for one in self.pending_under if one[0] in there]
 
     def keep_under(self):
         """The pictures under the text stay as the frame before this one had them: for a
@@ -32285,7 +32367,7 @@ def espn_byteam(league, timeout=15):
 GROUP_ROOTS = {"National Football League", "National Basketball Association",
                "National Hockey League", "Major League Baseball", "NCAA Division I",
                "FBS", "FCS", "NCAA Men's Baseball", "American Hockey League", "MLS",
-               "Major League Soccer"}
+               "Major League Soccer", "NCAA Women's Softball"}
 GROUP_ALIASES = {"Big 10 Conference": "Big Ten Conference"}
 GROUP_SHORT = {
     "Southeastern Conference": "SEC", "Atlantic Coast Conference": "ACC",
@@ -32309,6 +32391,7 @@ GROUP_SHORT = {
     "American League": "AL", "National League": "NL",
     "Eastern Conference": "East", "Western Conference": "West",
     "Atlantic Hockey America": "AHA", "ECAC Hockey": "ECAC",
+    "English Premier League": "Premier League", "Women's National Basketball Assoc.": "WNBA",
 }
 
 
@@ -45615,10 +45698,48 @@ def info_cut(league, facts=None):
     if league != "epl":
         rows.append(("the games", "the ones the line makes, the home team on the right, with "
                                   "the scores once they are played"))
-    rows += [("the foot", "the picked team in a sentence, and its next game"),
-             ("the tables instead", "with a search (/) or a filter (c), in a small window, and "
-                                    "where the terminal shows no pictures")]
+    rows.append(("the foot", "the picked team in a sentence, and its next game"))
+    if league in HF_WHOLE:                      # 8.56.0
+        rows.append(("[ ]", "the table as Home Field, every club in its colours"))
+    else:
+        rows.append(("[ ], c", "one conference " + ("" if league in COLLEGE_LEAGUES else
+                                                    "or division ") + "by itself: Home Field"))
+    rows.append(("the tables instead", "with a search (/), in a small window, and where the "
+                                       "terminal shows no pictures"))
     return [("The Cut Line", rows)]
+
+
+def info_home_field(league, table):
+    """The pop-up over Home Field, the Standings of one conference or division (8.56.0)."""
+    far = "points" if table.kind == "points" else "games"
+    by = {"points": "points", "conf": "record in the conference"}.get(table.kind, "record")
+    rows = [_p("The picked team on its own ground, and the whole table beside it, every team in "
+               "its colours. " + ("esc goes back to the Cut Line, " if league in HF_WHOLE else
+                                  "[ and ] turn to the next one, esc goes back to the whole "
+                                  "league, ") + "PgDn has the table with every column."),
+            ("the big numbers", f"the team's place, and its {by}: what the table goes by")]
+    if table.poll:
+        rows[-1] = "the big numbers", "the team's place in the poll, and its record"
+    elif table.lined:
+        rows.append(("LINE", f"how far a team is from the playoffs' line: +3 is three {far} "
+                             "clear of the first one out, -2 two short of the last one in"))
+    else:
+        rows.append(("BACK", f"how many {far} a team is behind the first"))
+    if league == "epl":
+        rows.append(("the lines", "under the places in the Champions League and the Europa "
+                                  "League, and over those that go down"))
+    elif any(kind != "cap" for _, kind, _ in table.lines):
+        rows.append(("the yellow line", "under the last one in the playoffs"))
+    if table.goes_on():
+        rows.append(("OPENER", "the first game of the next season") if table.opens() else
+                    ("NEXT", "the next game: who against, and when"))
+    return [("Home Field", rows + [
+        ("against the others", "the picked team's " + ("results" if table.sport == "soccer" else
+                                                       "wins and losses") +
+         " against each of the rest this season; a date is their next game"),
+        ("the player", "the team's best this season, by the number beside the photo"),
+        ("the tables instead", "with a search typed on another tab, in a small window, and where "
+                               "the terminal shows no pictures")])]
 
 
 def info_cut_solo(league, rows):
@@ -47001,10 +47122,15 @@ def screen_info_sections(app):
             if drawn:
                 return info_team_page(league, drawn)
             return info_schedule(league, "esc goes back to the standings")
+        conference = getattr(app, "hf", None)               # 8.56.0
+        if conference and conference.says():
+            return info_home_field(league, conference.says())
         if getattr(app, "_cut_drawn", None):                # 8.33.0
             return info_cut(league, app._cut_facts[2])
         tables = info_standings(league)
-        if getattr(app, "_cut_ready", False):
+        if conference and conference.ready:
+            tables[0][1].append(("PgUp", "back to Home Field"))
+        elif getattr(app, "_cut_ready", False):
             tables[0][1].append(("PgUp", "back to the Cut Line: who would get in if the "
                                          "season ended today"))
         return tables
@@ -48721,10 +48847,16 @@ HELP_TEXT = [
                      "order its places are given out, a line of light under the last one in, "
                      "how far clear of it or short of it each team is, and the games it makes "
                      "- once the season is over, how they went"),
-    ("j / k, h / l", "pick a team · the one across from it in the list beside"),
+    ("j / k, h / l", "pick a team · on the Cut Line the one across from it in the list beside"),
     ("enter", "the picked team's page (m: a soccer club's squad)"),
-    ("PgDn, PgUp", "on to every table in full · back (esc too). A search (/), a filter (c), a "
-                   "small window and a terminal without pictures show the tables"),
+    ("Home Field", "one conference or division (8.56.0): the picked team on its own ground, with "
+                   "its best player, its place, its next game, its last six and how it did "
+                   "against the others, beside the whole table in the teams' colours"),
+    ("[ ], c", "the previous / next conference or division (the NWSL's and the Premier League's "
+               "whole table) · a list of them. On Home Field h / l turn too, / finds a team in "
+               "any of them, and esc goes back to the whole league"),
+    ("PgDn, PgUp", "on to every table in full · back (esc too). A small window and a terminal "
+                   "without pictures show the tables, and so does a search (/) on the Cut Line"),
     ("J / K", "scroll the tables: the league's own panes sit under them "
               "(over them in college)"),
     ("MLS, NWSL, EPL", "the tables on a wide screen: the picked club's page "
@@ -148096,17 +148228,20 @@ def tb_deep(hue, most=0.34):
     return hue
 
 
-def tb_colors(team, node):
+def tb_colors(team, node, both=True):
     """(the page's colour, the one beside it): the team's own first one where white letters stand
     on it, else its second, else the one most of its logo is in; a dark grey where there are only
-    light ones, with a light one beside it."""
-    own = [sb_color(node.get(key)) for key in ("color", "alt_color")]
-    own.append(sb_main_color(team.logo) if team.logo in GT_PICTURES else "")
-    own = [color for color in own if color]
-    good = [color for color in own if sb_vivid(color) >= 0.17 and sb_light(color) <= 0.60]
-    hue = tb_deep(good[0], 0.40) if good else "20262F"
-    beside = [color for color in own if not sb_near(color, hue) and
-              (sb_vivid(color) >= 0.20 or sb_light(color) > 0.7)]
+    light ones, with a light one beside it. Not `both` (8.56.0): only the first is asked for, and
+    the logo, which takes a moment to read, is left alone where that is one of the team's own."""
+    own = [color for color in (sb_color(node.get(key)) for key in ("color", "alt_color")) if color]
+    for last in (False, True):
+        good = [color for color in own if sb_vivid(color) >= 0.17 and sb_light(color) <= 0.60]
+        hue = tb_deep(good[0], 0.40) if good else "20262F"
+        beside = [color for color in own if not sb_near(color, hue) and
+                  (sb_vivid(color) >= 0.20 or sb_light(color) > 0.7)]
+        if last or good and (beside or not both) or team.logo not in GT_PICTURES:
+            break
+        own += [color for color in [sb_main_color(team.logo)] if color]
     return hue, beside[0] if beside else SB_WHITE
 
 
@@ -148398,8 +148533,13 @@ def tb_face(shelf, league, url, name):
         sport, ident = found.groups()
         return shelf.pictures.want(f"ul-{sport.replace('/', '-')}-{ident}-600",
                                    GT_FACES.format(sport, ident, 600, 436))
-    return shelf.pictures.want("tb-" + re.sub(r"[^\w-]+", "-", name), url,
-                               lambda blob: tb_face_ready(league, blob))
+    return shelf.pictures.want(tb_face_name(name), url, lambda blob: tb_face_ready(league, blob))
+
+
+def tb_face_name(name):
+    """The name a photo of a league's own source is kept under; the AHL's are cut out another way
+    since 8.56.0."""
+    return ("tc-" if name.startswith("ahl") else "tb-") + re.sub(r"[^\w-]+", "-", name)
 
 
 def tb_face_ready(league, blob):
@@ -148412,7 +148552,9 @@ def tb_face_ready(league, blob):
     if not image:
         return None
     png = gt_png(image[0], image[1], bytes(image[2]))
-    if league in TB_SHOULDERS:
+    if league == "ahl":
+        png = tb_studio(png, TB_SHOULDERS[league])
+    elif league in TB_SHOULDERS:
         png = tb_wall(png, TB_SHOULDERS[league])
     elif league in UL_WALLS:
         png = ul_cut(png)
@@ -148474,6 +148616,81 @@ def tb_wall(png, low):
             kept[at] = 255
             waiting += ul_beside(at, w, h)
     solid = bytes(255 if level > 140 else 0 for level in box_blur(kept, w, h, 2))
+    for at, level in enumerate(box_blur(solid, w, h, 1)):       # no ragged edge, then a soft one
+        data[at * 4 + 3] = max(0, min(255, int((level - 90) * 1.7)))
+    return gt_png(w, h, bytes(data))
+
+
+def tb_studio(png, low):
+    """tb_wall for the AHL's photos (8.56.0): each pixel goes to the wall or to the player,
+    whichever is nearer when a step costs more over an edge, and more where what it comes to
+    looks like the other of the two."""
+    import heapq
+    image = gt_decode(png)
+    image = gt_trim(image) if image else None
+    if not image:
+        return png
+    w, h, data = image[0], image[1], bytearray(image[2])
+    if data[3] < 200 and data[(w - 1) * 4 + 3] < 200:
+        return png                              # it has none
+    dots = [tuple(data[at:at + 3]) for at in range(0, len(data), 4)]
+    rim = [y * w + x for y in range(0, int(h * (low - 0.14)), 2) for x in (1, 4, w - 5, w - 2)]
+    rim += [y * w + x for y in (1, 3) for x in range(0, w, 2)]
+    tally = {}
+    for at in rim:                              # the wall's own colours, the ones it has much of
+        held = tally.setdefault(tuple(part // 14 for part in dots[at]), [0, 0, 0, 0])
+        for k, part in enumerate((1, *dots[at])):
+            held[k] += part
+    walls = [[part / held[0] for part in held[1:]] for held in tally.values()
+             if held[0] >= max(2, len(rim) * 0.012)]
+
+    def seen(dot):
+        red, green, blue = dot
+        return (red * 3 + green * 6 + blue) / 10.0, red - green, blue - green
+
+    def apart(one, two):
+        return ((one[0] - two[0]) ** 2 * 2 + (one[1] - two[1]) ** 2 * 4 +
+                (one[2] - two[2]) ** 2 * 3) / 9.0
+    spans, known, like = [], {}, []
+    for row in zip(*(seen(dots[at]) for at in rim)):            # and the range of its greys
+        row = sorted(row)
+        spans.append((row[len(row) * 5 // 100] - 8, row[len(row) * 95 // 100] + 8))
+    for at, dot in enumerate(dots):             # how much each pixel looks like the wall
+        key = dot[0] >> 2, dot[1] >> 2, dot[2] >> 2
+        part = known.get(key)
+        if part is None:
+            off = min((apart(dot, wall) for wall in walls), default=1e6)
+            part = max(0.0, 1.0 - math.sqrt(off) / 34.0)
+            if all(least <= value <= most for value, (least, most) in zip(seen(dot), spans)):
+                part = max(part, 0.85)
+            known[key] = part
+        head = ((at % w - w * 0.5) / (w * 0.15)) ** 2 + ((at // w - h * 0.40) / (h * 0.27)) ** 2
+        like.append(part * 0.3 if head < 1 else part)
+    ours, far, heap = bytearray(w * h), [1e9] * (w * h), []
+    for y in range(h):
+        for x in range(w):
+            off, at = abs(x - w * 0.5), y * w + x
+            if y > h * 0.60 and off < w * 0.07 or y >= h - 2 and off < w * 0.46 or \
+                    (off / (w * 0.11)) ** 2 + ((y - h * 0.41) / (h * 0.25)) ** 2 < 1:
+                ours[at] = 1                    # the face, the chest, the photo's foot
+            elif not (x in (0, w - 1) and y < h * (low - 0.16) or
+                      not y and (like[at] > 0.2 or off > w * 0.25)):
+                continue
+            far[at] = 0.0
+            heap.append((0.0, at))
+    while heap:
+        gone, at = heapq.heappop(heap)
+        if gone > far[at]:
+            continue
+        mine, dot = ours[at], dots[at]
+        for near in ul_beside(at, w, h):
+            odd = like[near] if mine else 1.0 - like[near]
+            step = gone + 0.3 + apart(dots[near], dot) / 30.0 * (0.25 + 0.75 * odd) + 3.0 * odd
+            if step < far[near]:
+                far[near], ours[near] = step, mine
+                heapq.heappush(heap, (step, near))
+    soft = box_blur(bytes(255 if one else 0 for one in ours), w, h, 2)
+    solid = bytes(255 if level > 140 else 0 for level in soft)
     for at, level in enumerate(box_blur(solid, w, h, 1)):       # no ragged edge, then a soft one
         data[at * 4 + 3] = max(0, min(255, int((level - 90) * 1.7)))
     return gt_png(w, h, bytes(data))
@@ -149729,7 +149946,8 @@ class TbScreen:
         elif self.seen and time.monotonic() > self.seen + TB_AHEAD:
             self.seen = None
             self.pages.clear()
-            tb_forget()
+            if not self.app.hf.seen:            # Home Field paints with the same photos
+                tb_forget()
         self.drawn, self.loads = None, False
 
     def coming(self):
@@ -149806,6 +150024,27 @@ class TbScreen:
                              game["detail"]) for game in rows))
         return self.once(("today", league, ident), (seen,), lambda: rows, [])
 
+    def ground(self, league, ident, day):
+        """The answer that has a team's home ground (tb_ground)."""
+        season = raf_season(league, day)
+        ways = [Loader("sports.core.api.espn.com", tb_ground, league, ident, one)
+                for one in (season, season - 1)]
+        return self.app.fetcher.get(("tbground", league, ident), ways[0], ttl=7 * 86400,
+                                    fallbacks=ways[1:], retry=300)
+
+    def shirts(self, league, team):
+        """The answer that has the numbers on a team's shirts (tb_numbers_of), None where the
+        squad has them."""
+        app, ident = self.app, str(team["id"])
+        if league == "ahl":
+            return app.fetcher.get(("ahlroster", team["id"]), Loader(
+                "lscluster.hockeytech.com", ahl_roster, team["id"]), ttl=3600, retry=300)
+        if league == "milb":
+            return app.fetcher.get(("tbnumbers", ident), Loader(
+                MILB_HOST, tb_farm_numbers, ident), ttl=6 * 3600, retry=300)
+        return app.load_roster(team) if team_rosters(league) and \
+            sport_of(league) != "soccer" else None
+
     def gather(self, league, team, now):
         """What the page is made of as the answers stand, those that are not here asked for, all of
         them at once: tb_season's, by their names; None until the schedule is here."""
@@ -149818,21 +150057,13 @@ class TbScreen:
                   app.load_team_table()]
         year, table, listed, numbers = asked
         self.comes = raf_coming(year)
-        ground, roster = None, None
+        ground, shirts = None, self.shirts(league, team)
         if league in TB_GROUNDS:
-            season = raf_season(league, now.date())
-            ways = [Loader("sports.core.api.espn.com", tb_ground, league, ident, one)
-                    for one in (season, season - 1)]
-            ground = ask(("tbground", league, ident), ways[0], 7 * 86400, ways[1:]).data
-        if league == "ahl":
-            roster = ask(("ahlroster", team["id"]), Loader(
-                "lscluster.hockeytech.com", ahl_roster, team["id"]), 3600).data
-        elif league == "milb":
-            roster = ask(("tbnumbers", ident), Loader(MILB_HOST, tb_farm_numbers, ident),
-                         6 * 3600).data
-        elif team_rosters(league) and sport_of(league) != "soccer":     # there the squad has them
-            asked.append(app.load_roster(team))
-            roster = asked[-1].data
+            asked.append(self.ground(league, ident, now.date()))
+            ground = asked[-1].data
+        if shirts:
+            asked.append(shirts)
+        roster = shirts.data if shirts else None
         looks = once(("looks", league), (listed.data,), lambda: {
             one["id"]: one for one in parse_teams(listed.data)}, {})
         index = once(("index", league), (table.data,), lambda: standings_index(table.data), {})
@@ -149878,7 +150109,7 @@ class TbScreen:
         return season, self.once(("ranks", league, ident), (season,),
                                  lambda: tb_ranks(season, ident), {})
 
-    def stars(self, league, team, season, roster):
+    def stars(self, league, team, season, roster, most=TB_STARS):
         """The team's best, each with where the photo is, once the players are here."""
         app, ident, whole = self.app, str(team["id"]), league in ("cbase", "csoft")
         if not whole:                   # the others' players do not come with the league's numbers
@@ -149887,7 +150118,7 @@ class TbScreen:
         squad, why = app.sx_squad_of(season, who, True) if who else (None, "")
         self.waits = self.waits or bool(who) and squad is None and not why
         best = self.once(("stars", league, ident), (squad, roster), lambda: tb_stars_of(
-            league, squad, tb_numbers_of(league, roster)), [])
+            league, squad, tb_numbers_of(league, roster))[:most], [])
         photos = tuple(self.safe(lambda one=one: app.photo_for(league, dict(one, team=team)),
                                  ("", "")) for one in best)
         return self.once(("photos", league, ident), (best, photos), lambda: [
@@ -150227,6 +150458,1466 @@ class TbScreen:
             app.po.turn(True)                   # they are on its second page
         app.dirty = True
         return True
+
+
+# --------------------------------------------------------------------------
+# the Standings of one conference or division (8.56.0): Home Field
+# --------------------------------------------------------------------------
+#
+# What the Standings are once the c list or [ and ] have narrowed them down. At the left the picked
+# team as a poster: its own ground, its best player, its name, its place, the next game, the last
+# six and how it did against the others; at the right the whole table, a band a team in its own
+# colours, with the line the playoffs begin at across it. HfTable is the group as the page reads
+# it, out of what the Cut Line worked out (CutFacts) and the schedules that are here; HfTeam is a
+# team of it, under the names the painted ground, tiles and shirts of a team's page (TbPage) go by.
+# HfScreen asks for the answers, has the page painted off the main thread and keeps what is picked.
+
+HF_LEAST = 118, 34                  # the columns and rows the page needs
+HF_MOST = 26                        # more teams than that are a league, not a conference of it
+HF_BANDS = 2, 3                     # the pictures of the poster and the table: so few that a new
+                                    # page has numbers of its own to go into (Graphics.send_ahead)
+HF_NIGHT = "080B10"
+HF_PALE, HF_SOFT = "E3E8ED", "C3CCD6"
+# what a table goes by, where it is not the whole record: the one in the conference, points
+HF_BY = {"cfb": "conf", "cbb": "conf", "wcbb": "conf", "cbase": "conf", "csoft": "conf",
+         "nhl": "points", "ahl": "points", "chky": "points", "mls": "points",
+         "nwsl": "points", "epl": "points"}
+HF_CALLED = {"American Football Conference": "AFC", "National Football Conference": "NFC",
+             "Women's National Basketball Assoc.": "The WNBA"}
+HF_FARMS = {"INT": "International", "PCL": "Pacific Coast", "EAS": "Eastern", "SOU": "Southern",
+            "TEX": "Texas", "SAL": "South Atlantic", "MID": "Midwest", "CAR": "Carolina",
+            "FSL": "Florida State", "CAL": "California"}
+# the conferences' own logos, by the names ESPN keeps them under
+HF_LOGOS = {
+    "nfl": {"American": "nfl/500/afc", "AFC": "nfl/500/afc", "National": "nfl/500/nfc",
+            "NFC": "nfl/500/nfc"},
+    "nba": {"Eastern": "nba/500/east", "Western": "nba/500/west", "": "leagues/500/nba"},
+    "mlb": {"American": "mlb/500/al", "National": "mlb/500/nl"},
+    "wnba": {"": "leagues/500/wnba"}, "nhl": {"": "leagues/500/nhl"}, "mls": {
+        "": "leagues/500/mls"}}
+HF_COLLEGES = {
+    "Southeastern Conference": "sec", "Atlantic Coast Conference": "acc",
+    "Big Ten Conference": "big_ten", "Big East Conference": "big_east",
+    "Big 12 Conference": "big_12", "Sun Belt Conference": "sun_belt",
+    "Atlantic 10 Conference": "atlantic_10", "Mountain West Conference": "mountain_west",
+    "Ivy League": "ivy", "American Conference": "american", "Mid-American Conference": "mac",
+    "Conference USA": "conference_usa"}
+HF_WHOLE = "nwsl", "epl"            # one table: no conferences, no divisions
+# the leagues whose own playoff line runs through a conference's list or a division
+HF_LINED = "nfl", "nba", "nhl", "mlb", "wnba", "ahl", "mls", "nwsl"
+
+
+def hf_order(cut, name, ranks):
+    """([the teams of a group, CutFacts' dicts, in their order], [(after how many, kind, words)]):
+    the league's own list with its lines where the group is one of those, else the divisions it is
+    made of, each under its name (a "cap"), else its teams as the table orders them. `ranks`: the
+    poll's, for the Top 25."""
+    league = cut.league
+    if name == TOP25_GROUP:
+        some = sorted((rank, ident) for ident, rank in ranks.items() if ident in cut.teams)
+        return [cut.teams[ident] for _, ident in some], []
+    some = [t for t in cut.teams.values() if name in t["path"] or
+            name in group_names(t["path"], league)]
+    ids = {t["id"] for t in some}
+    for table in cut.lists if league != "milb" else ():         # those go by who won a half
+        if {t["id"] for t in table["teams"]} == ids:
+            lines, seen = [], 0
+            for kind, what in table["rows"]:
+                if kind == "team":
+                    seen += 1
+                elif kind != "cap" or league == "nhl":      # its top threes, its wild cards
+                    lines.append((seen, kind, what.split(",")[0]))
+            return list(table["teams"]), lines
+    parts = [g for g in cut.groups if {t["id"] for t in g["teams"]} <= ids]
+    if sum(len(g["teams"]) for g in parts) != len(ids):
+        return cut.order(some), []
+    teams, lines = [], []
+    for g in parts:
+        if len(parts) > 1:                      # the Sun Belt's East and West, a farm league's
+            lines.append((len(teams), "cap", g["short"].split()[-1]))
+        teams += g["teams"]
+    return teams, lines
+
+
+def hf_title(league, name):
+    """The page's name: 'AFC NORTH', 'SOUTHEASTERN CONFERENCE', 'THE TOP 25'."""
+    if name == TOP25_GROUP:
+        return tb_words("The " + short_group(name, league))
+    first, *rest = name.split()
+    if league == "milb" and first in HF_FARMS:
+        name = " ".join([HF_FARMS[first]] + rest)
+    return tb_words(HF_CALLED.get(name, name))
+
+
+def hf_logo(league, name):
+    """The address of a conference's own logo, of the league's where it has none; '' without
+    either."""
+    path = "ncaa_conf/500/" + HF_COLLEGES[name] if league in COLLEGE_LEAGUES and \
+        name in HF_COLLEGES else ""
+    some = HF_LOGOS.get(league) or {}
+    path = path or some.get(name.split()[0]) or some.get("") or ""
+    return f"https://a.espncdn.com/i/teamlogos/{path}.png" if path else ""
+
+
+def hf_record(record, league):
+    """'9-5' for '9-5-0', where the last number says nothing in that sport."""
+    record = str(record or "").split(",")[0].strip()
+    if sport_of(league) not in ("hockey", "soccer"):
+        record = re.sub(r"^(\d+-\d+)-0$", r"\1", record)
+    return record if re.search(r"\d", record) else ""
+
+
+def hf_cells(table):
+    """What the league's own table says of a team's games: {"home", "road", "div"}."""
+    out = {"home": ("Home", "home"), "road": ("Road", "road"), "div": ("vs. Div.", "vsdiv")}
+    return {name: stat_display(table, list(names)) for name, names in out.items()}
+
+
+def hf_tally(tally, soccer=False):
+    """'2-1' for (won, lost, drawn), soccer's with the draws in the middle as its tables have
+    them; '' where nothing was played."""
+    won, lost, drew = tally
+    if not won + lost + drew:
+        return ""
+    return f"{won}-{drew}-{lost}" if soccer else f"{won}-{lost}" + (f"-{drew}" if drew else "")
+
+
+def hf_pack(league, data, index, looks, today=()):
+    """A team's season off its schedule: {"games": without the preseason's and those that have no
+    day yet, "numbers": what they add up to (season_numbers)}. `today`: raf_on_board's."""
+    games = tb_games(league, dict(data, games=tb_caught_up(data.get("games"), today)), index,
+                     looks)
+    games = [game for game in games if game.get("kind") != 1 and
+             (game["kind_of"] or not game.get("tbd"))]
+    return {"games": games, "numbers": season_numbers(games, league)}
+
+
+def hf_inside(games, ids, noted=False):
+    """(won, lost, drawn) in the games of the season with the teams `ids`: a conference record
+    where the table has none, so without the conference's own tournament, whose games have a
+    note. `noted`: with those that have one, a division's doubleheaders and makeup games."""
+    kinds = [game["kind_of"] for game in games if game["kind_of"] and
+             str(game.get("opp_id")) in ids and (game.get("kind") or 2) == 2 and
+             (noted or not game.get("note"))]
+    won, drew = kinds.count("W"), sum(kind in ("T", "D") for kind in kinds)
+    return won, len(kinds) - won - drew, drew
+
+
+class HfTeam:
+    """A team of the table. `t`: what the Cut Line knows of it; `place`: its place in its part of
+    the table, `label`: what stands before its name there; `mates`: that part, `part` its name;
+    `back`: how far behind the first of it; `big`: what the table goes by; `games`, `numbers`: its
+    season (hf_pack), empty until its schedule is here; `opener`: its first game of the next one,
+    once this one is over, `opens`: whether that is what it plays next. The poster's
+    (HfScreen.dress): `star`, `photo` and `venue`, `worn`, what it was dressed with, `waits`,
+    whether an answer is on its way, `whole`, whether all of it is here."""
+
+    next = None                             # which tile's day is in gold (tb_date_ink): none
+
+    def __init__(self, t, table, pack, opener):
+        self.t, self.table, self.id = t, table, t["id"]
+        league = self.league = table.league
+        self.sport, self.now, self.shelf = table.sport, table.now, table.shelf
+        self.soccer = self.sport == "soccer"
+        node = self.node = tb_look(t["team"], table.looks.get(self.id))
+        self.rank = table.ranks.get(self.id)
+        self.team = SbTeam(dict(node, rank=self.rank), "home", league, self.shelf)
+        self.hue = sb_known("home field", self.team.logo, lambda: tb_colors(
+            self.team, node, False)[0], node["color"], node["alt_color"])
+        while sb_light(self.hue) < 0.075:       # a navy next to black still says whose it is
+            self.hue = sb_up(self.hue, 0.10)
+        self.games, self.numbers = (pack["games"], pack["numbers"]) if pack else ([], {})
+        self.opener, self.known = opener, bool(pack)
+        self.opens = bool(opener) and all(game["kind_of"] for game in self.games)
+        self.record = hf_record(t["rec"], league)
+        cells = table.cells.get(self.id) or {}
+        self.home, self.road = (hf_record(cells.get(name), league) or hf_record(
+            self.numbers.get(counted), league) for name, counted in (("home", "home"),
+                                                                     ("road", "away")))
+        self.conf = hf_record(t["conf"], league)
+        self.place = self.label = self.part = self.big = ""
+        self.mates, self.back = [], 0.0
+        self.star, self.photo, self.venue, self.worn = None, "", "", (None,)
+        self.waits = self.whole = False
+        self.kept = {}
+
+    @property
+    def other(self):
+        """The colour beside its own one."""
+        node = self.node
+        return sb_known("beside", self.team.logo, lambda: tb_colors(self.team, node)[1],
+                        node["color"], node["alt_color"])
+
+    def held(self, name, make):
+        if name not in self.kept:
+            self.kept[name] = make()
+        return self.kept[name]
+
+    def read(self, nodes):
+        """Games of its schedule as the pages read them (TbGame)."""
+        out = []
+        for node in nodes:
+            try:
+                out.append(TbGame(node, self.league, self.shelf, self.now, 0))
+            except Exception:  # noqa: BLE001 - one odd game must not take the page with it
+                continue
+        return out
+
+    def last(self, many=6):
+        """The last games it has played, the newest last."""
+        return self.held(("last", many), lambda: self.read(
+            [game for game in self.games if game["kind_of"]][-many:]))
+
+    def ahead(self, many=1):
+        """The games it plays next, one that is on first."""
+        def make():
+            some = [self.opener] if self.opens else [
+                game for game in self.games if not game["kind_of"]]
+            return [game for game in self.read(some[:many + 6])
+                    if game.live or game.days >= 0][:many]
+        return self.held(("ahead", many), make)
+
+    def coming(self):
+        """Its next game, None without one."""
+        return (self.ahead() or [None])[0]
+
+    def met(self, mate):
+        """This season's games against another of the table's, oldest first."""
+        return self.held(("met", mate.id), lambda: self.read(
+            [game for game in self.games if str(game.get("opp_id")) == mate.id]))
+
+    def against(self, mate):
+        """(won, lost, drawn) against another of the table's."""
+        done = [game for game in self.met(mate) if game.over]
+        return (sum(game.won for game in done), sum(game.lost for game in done),
+                sum(not game.won and not game.lost for game in done))
+
+    def inside(self):
+        """(won, lost, drawn) against all the others of the table."""
+        rows = [self.against(mate) for mate in self.table.teams if mate is not self]
+        return tuple(sum(row[n] for row in rows) for n in range(3))
+
+    def division(self):
+        """Its record in its division, off the table; counted where that has none and the page is
+        the division."""
+        said = hf_record((self.table.cells.get(self.id) or {}).get("div"), self.league)
+        if said or not self.table.division or not self.known:
+            return said
+        return hf_tally(hf_inside(self.games, set(self.table.by) - {self.id}, True))
+
+    # -- words
+
+    def name(self):
+        """'BENGALS', 'ROBERT MORRIS'."""
+        return tb_words(self.team.nick if self.team.many else self.team.name)
+
+    def streak(self):
+        """'W3'."""
+        kind, many = self.numbers.get("streak") or ("", 0)
+        said = f"{kind}{many}" if many else ""      # as it is now; ESPN's schedules of a college
+        if self.table.over or not said:             # baseball season lack its last rounds
+            said = self.t["streak"] or said
+        return "D" + said[1:] if said[:1] == "T" and self.soccer else said
+
+    def streak_words(self):
+        """'WON 3 IN A ROW'."""
+        run = self.streak()
+        if not run:
+            return ""
+        verb = {"W": "WON", "L": "LOST", "D": "DREW"}.get(run[0], "TIED")
+        many = int(run[1:] or 1)
+        return f"{verb} {many} IN A ROW" if many > 1 else f"{verb} THE LAST ONE"
+
+    def streak_ink(self):
+        return {"W": TB_INK_WON, "L": TB_INK_LOST}.get(self.streak()[:1], TB_INK_DREW)
+
+
+class HfTable:
+    """A conference or a division as the page reads it. `teams`: HfTeams in order, `by` their ids;
+    `lines`: hf_order's; `kind`: what the table goes by, "points", "conf" (the record in the
+    conference) or "record"; `poll`: whether it is the Top 25; `over`: its season is done;
+    `division`: whether it is a division's own table; `lined`: whether it is a conference's in
+    which the first of the divisions come first, so that what counts is how far from the line
+    each one is; `wild`: the NHL's, by divisions and wild cards; `loose`: whether to be first in
+    it wins nothing. `more`: "ranks", "looks", "cells" (hf_cells) and "seasons"
+    (HfScreen.season), all by a team's id, "now" and "shelf"."""
+
+    def __init__(self, cut, name, order, more):
+        self.cut, self.league, self.name, self.over = cut, cut.league, name, cut.over
+        self.now, self.shelf, self.ranks = more["now"], more["shelf"], more["ranks"]
+        self.looks, self.cells = more["looks"], more["cells"]
+        self.sport, self.college = sport_of(self.league), self.league in COLLEGE_LEAGUES
+        self.poll = name == TOP25_GROUP
+        order, lines = order
+        many, none = len(order), (None, None)
+        self.teams = [HfTeam(t, self, *more["seasons"].get(t["id"], none)) for t in order]
+        self.by = {team.id: team for team in self.teams}
+        self.lines = [(after, kind, tb_words(words)) for after, kind, words in lines
+                      if after < many and (after or kind == "cap")]
+        self.division = len({tuple(t["path"]) for t in order}) == 1 and not self.college
+        self.wild = self.league == "nhl" and any(kind == "cap" for _, kind, _ in self.lines)
+        self.lined = self.wild or self.league in ("nfl", "mlb") and bool(self.lines)
+        self.kind = "record" if self.poll else HF_BY.get(self.league, "record")
+        if self.kind == "conf":
+            self.read_conferences()
+        # the whole record wins nobody a college conference, nor a farm league's halves
+        self.loose = self.kind == "record" and (self.college or self.league == "milb")
+        self.part_up()
+        for team in self.teams:
+            team.big = self.worth(team)
+        self.behind()
+
+    def read_conferences(self):
+        """The records in the conference: the table's; baseball's and softball's has none but the
+        share of them won, so they are counted, once every schedule is here. One that does not
+        come to that share stays a share. A table that leaves out some teams' goes by the whole
+        season, as the Cut Line has it (CutFacts.seeded)."""
+        if self.league in ("cbase", "csoft"):
+            if any(team.t["inside"] is None for team in self.teams):
+                self.kind = "record"
+                return
+            ids, known = set(self.by), all(team.known for team in self.teams)
+            for team in self.teams:
+                tally = hf_inside(team.games, ids - {team.id})
+                share = (tally[0] + tally[2] / 2.0) / max(1, sum(tally))
+                team.conf = hf_tally(tally) if known and \
+                    abs(share - team.t["inside"]) < 0.02 else ""
+        if not any(re.search(r"[1-9]", team.conf) or team.t["inside"] for team in self.teams):
+            self.kind = "record"                # independents, or nobody has played one yet
+
+    def part_up(self):
+        """The places, each part of the table counted by itself."""
+        caps = [(after, words) for after, kind, words in self.lines if kind == "cap"]
+        for n, team in enumerate(self.teams):
+            if self.poll:
+                team.mates, team.place = self.teams, team.rank or n + 1
+                team.label = str(team.place)
+                continue
+            first, words = next((cap for cap in reversed(caps) if cap[0] <= n), (0, ""))
+            after = next((cap[0] for cap in caps if cap[0] > n), len(self.teams))
+            team.mates, team.part = self.teams[first:after], words
+            team.place, team.label = n - first + 1, str(n - first + 1)
+        for team in self.teams if self.lined else ():       # the divisions' first come first
+            g = self.cut.group_of(team.t)
+            team.mates, team.part = [self.by[t["id"]] for t in g["teams"]], tb_words(g["short"])
+            if self.wild:                       # A1, M2, W1; then where they stand
+                team.place = team.t["spot"]
+                team.label = str(team.t["tag"] or team.t["pos"]).replace("WC", "W")
+
+    def worth(self, team):
+        """What the table goes by, of one team."""
+        if self.kind == "points":
+            return str(team.t["pts"] or 0)
+        if self.kind == "conf":
+            return team.conf or cut_share(team.t["inside"])
+        return team.record
+
+    def behind(self):
+        """How far each is behind the first of its part: points, or games of what the table goes
+        by; None where that is not known yet. Level: 0, who has played more games may have more."""
+        def ahead(team):
+            if self.kind == "points":
+                return team.t["pts"] or 0
+            if self.kind == "conf":
+                won, lost = (cut_record(team.conf) + [0, 0])[:2]
+                return (won - lost) / 2.0 if team.conf else None
+            return (team.t["w"] - team.t["l"]) / 2.0
+        for team in self.teams:
+            some = [ahead(mate) for mate in team.mates]
+            team.back = None if None in some or self.poll else max(0, some[0] - ahead(team))
+
+    # -- words
+
+    def title(self):
+        return hf_title(self.league, self.name)
+
+    def logo(self):
+        """The conference's own logo as the painter holds it, '' without one."""
+        url = "" if self.shelf.bare else hf_logo(self.league, self.name)
+        return self.shelf.pictures.want("conf-" + re.sub(
+            r"\W+", "-", url.split("/teamlogos/")[1]), url) if url else ""
+
+    def goes_on(self):
+        """Whether the teams have games to come, as far as their games are here."""
+        known = [team for team in self.teams if team.known or team.opener]
+        return sum(bool(team.coming()) for team in known) * 2 >= len(known) if known else \
+            not self.over
+
+    def opens(self):
+        """Whether what they play next is a new season."""
+        return any(team.opens for team in self.teams)
+
+    def rank(self, opp):
+        """An opponent's place in the poll the table's own numbers are of: a schedule has the
+        playoff's seeds, or another poll's."""
+        return self.ranks.get(opp.id) if self.ranks else opp.rank
+
+    def unit(self, number):
+        word = "POINT" if self.kind == "points" else "GAME"
+        return word if number in (1, 0.5) else word + "S"
+
+    def gap_words(self, team):
+        """'LEADS BY HALF A GAME', '2 GAMES BACK', 'LEVEL WITH THE LEADER'; 'BEST RECORD BY 2
+        GAMES' where that wins nothing."""
+        if self.poll or team.back is None or len(team.mates) < 2:
+            return ""
+        where = f" THE {team.part}" if team.part else ""
+        if team is team.mates[0]:
+            second = min(mate.back for mate in team.mates[1:])
+            if second > 0:
+                verb = ("BEST" + (f" IN{where}" if where else " RECORD")) if self.loose else \
+                    ("WON" if self.over else "LEADS") + (where or (" IT" if self.over else ""))
+                return f"{verb} BY " + ("HALF A GAME" if second == 0.5 else
+                                        f"{second:g} {self.unit(second)}")
+            if not self.loose:
+                return f"FIRST IN{where} ON THE TIEBREAKER" if where else "FIRST ON THE TIEBREAKER"
+        where = f" IN{where}" if where else ""
+        if team.back <= 0:
+            return ("LEVEL FOR THE BEST RECORD" if self.loose else "LEVEL WITH THE LEADER") + where
+        return ("HALF A GAME BACK" if team.back == 0.5 else
+                f"{team.back:g} {self.unit(team.back)} BACK") + where
+
+    def status(self, team):
+        """(where the team stands with the playoffs, whether it is in): ('', None) where there is
+        nothing to say."""
+        t, league, gap = team.t, self.league, abs(team.t["gap"] or 0)
+        if self.poll or not t["pos"]:
+            return "", None
+        if league == "cfb":
+            return (f"NO. {t['nat']}, IN THE PLAYOFF", True) if t["in"] and t["nat"] else ("", None)
+        if league == "chky":
+            return f"{tb_nth(t['nat'])} IN THE NPI" if t["nat"] else "", t["in"] or None
+        if league == "epl":
+            return self.premier(t["pos"], gap, self.cut.lists[0]["marks"])
+        if league not in HF_LINED:
+            return "", None
+        if t["zone"] == "maybe":
+            return "IN THE PLAY-IN" if league == "nba" else "IN THE WILD CARD MATCH", None
+        if t["in"]:
+            if league in ("nfl", "nba", "mlb", "wnba"):
+                return f"{tb_nth(t['seed'] or t['pos'])} SEED IN THE {self.seeded(team)}", True
+            return "MADE THE PLAYOFFS" if self.over else "IN THE PLAYOFFS NOW", True
+        if self.over or t["mark"] == "out":
+            return "OUT OF THE PLAYOFFS", False
+        if not gap:
+            return "FIRST ONE OUT, ON THE TIEBREAKER", False
+        return ("HALF A GAME" if gap == 0.5 else f"{gap:g} {self.unit(gap)}") + \
+            " OUT OF THE PLAYOFFS", False
+
+    def premier(self, place, gap, marks):
+        """The same in the Premier League: Europe at the top, the drop at the foot."""
+        for key, words in ("champions", "CHAMPIONS"), ("europe", "EUROPA"):
+            if place <= marks[key]:
+                return f"IN THE {words} LEAGUE" + ("" if self.over else " PLACES"), True
+        if place <= marks["drop"]:
+            return f"{gap:g} {self.unit(gap)} CLEAR OF THE DROP", None
+        return ("RELEGATED" if self.over else f"{gap:g} {self.unit(gap)} FROM SAFETY" if gap else
+                "GOING DOWN ON GOAL DIFFERENCE"), False
+
+    def seeded(self, team):
+        """Who the seeds are among: 'AFC', 'EAST', 'AL', 'LEAGUE'."""
+        return "LEAGUE" if self.league == "wnba" else tb_words(team.t["conference"] or "LEAGUE")
+
+    def says(self, team):
+        """[(words, their colour)]: the three lines beside a team's record."""
+        words = self.gap_words(team)
+        out = [(words, SB_WHITE)] if words else []
+        if self.kind == "conf":
+            out.append((f"{team.record} OVERALL", "D7DEE6"))
+        elif self.kind == "points":
+            tail = {"soccer": " W-D-L"}.get(self.sport, " OVERALL" if self.college else "")
+            out.append((team.record + tail, "D7DEE6"))
+        words, inside = self.status(team)
+        if words:
+            out.append((words, TB_INK_WON if inside else TB_INK_LOST if inside is False else
+                        SB_LAMP))
+        if len(out) < 3 and team.rank and not self.poll:
+            out.append((f"NO. {team.rank} IN THE POLL", SB_LAMP))
+        if len(out) < 3 and self.poll and team.t["group"]:
+            out.append((tb_words(f"{ordinal(team.t['spot'])} in {cut_the(team.t['group'])}"),
+                        "D7DEE6"))
+        if len(out) < 3 and team.streak_words():
+            out.append((team.streak_words(), "D7DEE6"))
+        return out[:3]
+
+
+def hf_sides(png):
+    """A photo whose sides run out where its frame cuts the shoulders off."""
+    image = gt_decode(png)
+    image = gt_trim(image) if image else None
+    if not image:
+        return png
+    w, h, data = image[0], image[1], bytearray(image[2])
+    side = max(1, w // 8)
+    for x in range(side):
+        part = (x + 0.5) / side
+        part *= part * (3 - 2 * part)
+        for y in range(h // 2, h):
+            for at in ((y * w + x) * 4 + 3, (y * w + w - 1 - x) * 4 + 3):
+                data[at] = int(data[at] * part)
+    return gt_png(w, h, bytes(data))
+
+
+class HfStar(TbStar):
+    """A team's best player on its poster; `waits`: whether the photo is still on its way."""
+
+    def __init__(self, one, team):
+        super().__init__(one, team)
+        (url, name), shelf = one["photo"], team.shelf
+        found, pictures = UL_HEADS.search(url or ""), shelf.pictures
+        mark = f"-{found.group(2)}-600" if found else tb_face_name(name)
+        with pictures.lock:
+            self.waits = bool(url) and not self.photo and any(
+                name.endswith(mark) for name in pictures.pending)
+        if self.photo and not found:            # these are narrow: the poster shows their sides
+            png = GT_PICTURES[self.photo]
+            self.photo = shelf.dressed(self.photo + "-sides", png, lambda: hf_sides(png))
+            self.waits = not self.photo
+
+
+# -- the page: the poster at the left, the table at the right
+
+class HfSide:
+    """One of the page's two halves as a picture of its own, `left` columns in: with another team
+    picked the poster is painted anew, of the table only the bands of the two teams."""
+
+    def __init__(self, page, left, cols):
+        self.left, self.cols, self.art = left, cols, page.art(cols, page.H, HF_NIGHT)
+
+    def parts(self, phosphor, count):
+        out = self.art.bands(phosphor, count)
+        for part in out:
+            part.left = self.left
+        return out
+
+
+class HfPage(TbPage):
+    """Home Field with a team picked. `facts`: that team (HfTeam), as TbPage's brushes ask for one;
+    `table`: the HfTable; `order`: its teams' ids; `split`: the column its table begins in.
+    `turn` says which half is painted on."""
+
+    def __init__(self, table, pick, width, height, shelf, phosphor=None):
+        team = table.by.get(str(pick or "")) or table.teams[0]
+        super().__init__(team, width, height, shelf, phosphor, HF_NIGHT)
+        self.table, self.pick, self.order = table, team.id, [one.id for one in table.teams]
+        wide = clamp(width * 0.455, 62.0, max(74.0, width * 0.38))
+        self.split = int(width - wide)
+        self.halves = HfSide(self, 0, self.split), HfSide(self, self.split, width - self.split)
+        self.off = 0                            # the column of the half that is painted on
+
+    def turn(self, half):
+        side = self.halves[half]
+        self.pic, self.off = side.art, side.left
+        return side.cols
+
+    def tile(self, what, x, y, w, h, radius=3):
+        self.spot(what, x + self.off, y, w, h)
+        self.rims[what] = x + self.off, y, w, h, radius, 3.4
+
+    def close(self):
+        """SbPage's; the picture in the bands of the two halves."""
+        self.turn(1)
+        box = self.rims.get(self.pick) if self.shelf.whole else None
+        if box:                                 # WezTerm: the frame is in the picture
+            self.pic.frame(box[0] - self.off, *box[1:4], SB_LAMP, box[5], box[4])
+        self.parts = [part for half, count in zip(self.halves, HF_BANDS) for part in half.parts(
+            self.phosphor, count)]
+        return self.cv.lines()
+
+    def same(self, many, w, h, brush=20):
+        """The one size, `h` at most, that each of `many` words goes into a box `w` wide at."""
+        return min([h] + [h * w / max(0.01, self.wide(words, h, brush) * 0.94)
+                          for words in many if words])
+
+
+def hf_page(table, W, H, shelf, phosphor, pick=None):
+    page = HfPage(table, pick, W, H, shelf, phosphor)
+    team, hue = page.facts, page.facts.hue
+    wide = page.turn(0)
+    pic, page.W = page.pic, wide                # (the painted grounds ask how wide it is)
+    photo = tb_ground_photo(shelf, team.photo)
+    if not pic.photo(0, 0, wide, H, photo, fill=True, stand=0.5):
+        tb_painted_ground(page, H * 0.74)
+    page.W = W
+    pic.haze(0, 0, wide, H * 0.5, sb_down(hue, 0.62), 0.72, 0.36)
+    pic.haze(0, H * 0.34, wide, H * 0.42, "04060A", 0.0, 0.88)
+    pic.rect(0, H * 0.76 - 0.05, wide, H * 0.24 + 0.2, "04060A", 0.88)
+    pic.haze(0, 0, wide * 0.62, H, sb_down(hue, 0.45), 0.50, 0.0, False)
+    hf_poster(page, team, 1.2, 0.5, wide - 2.0, H - 0.9)
+    wide = page.turn(1)
+    hf_table(page, team, 0.8, 0.5, wide - 1.0, H - 0.8)
+    return page
+
+
+# -- the poster
+
+def hf_poster(page, team, x, y, w, h):
+    """The team big: its logo, its best player, its name, its place and what it is behind or ahead
+    by; under them the next game, the last six and the ones against the others."""
+    pic, table, hue, star = page.pic, page.table, team.hue, team.star
+    low = clamp(h * 0.262, 8.8, 13.0)
+    foot, name_h = y + h - low, clamp(h * 0.137, 4.4, 7.4)
+    big = clamp(h * 0.098, 3.4, 5.4)
+    mid = foot - name_h - big - 2.1             # where the name begins
+    hf_heading(page, x, y, w * 0.74 if star or team.waits else w)
+    tall = (mid - 3.1) / 0.66                   # the chin over the name
+    logo = min(mid - 3.6, max(15.0, h * 0.33), w * 0.24)
+    pic.glow(x + logo * 0.98, 3.6 + logo * 0.5, logo * 1.35, logo * 0.72, sb_up(hue, 0.55), 0.55)
+    page.logo(x + 0.4, 3.5 + (mid - 3.6 - logo) * 0.4, logo * 1.9, logo, team.team, hue)
+    if star:
+        left = x + w * 0.45
+        pic.glow(left + w * 0.27, 3.4 + mid * 0.5, w * 0.34, mid * 0.56, sb_up(hue, 0.35), 0.50)
+        if star.photo:
+            page.bust(star, left, 3.6, w * 0.53, tall)
+        elif not star.waits and not team.waits:
+            page.shirt(star, left + w * 0.02, 6.6, w * 0.49, tall - 3.0)
+        # what the photo stands on: dark from a few rows over its foot
+        over, end = 9.6 if table.league in UL_WALLS else 7.4, 3.6 + tall
+        pic.haze(0, end - over, pic.cols, over, "04060A", 0.0, 0.94)
+        pic.rect(0, end - 0.04, pic.cols, page.H - end + 0.1, "04060A", 0.94)
+        wide, size = w * 0.23, clamp(h * 0.061, 2.0, 3.2)
+        page.sign(x + w - wide, y + 0.1, wide, size, star.number, SB_GOLD, 1.0, 21, 4)
+        page.sign(x + w - wide, y + size + 0.4, wide, 1.02, star.said(), SB_WHITE, 1.0, 19, 3)
+        page.sign(x + w - wide, y + size + 1.72, wide, 1.02, star.surname, "D7DEE6", 1.0, 19, 3)
+    name = team.name()
+    lean = name_h * 0.14 if name[:1] == "A" else 0.0        # its foot reaches out to the left
+    page.sign(x + lean, mid, w - lean, name_h, name, SB_WHITE, 0.0, 22, 7, stand=1.0)
+    at = mid + name_h + 1.0
+    place = f"NO. {team.place}" if table.poll else tb_nth(team.place)
+    wide = page.wide(place, big, 22) * 0.92
+    page.sign(x, at, wide, big, place, SB_GOLD, 0.0, 22, 5)
+    left = x + wide + (3.6 if table.poll else 2.2)
+    worth = f"{team.big} PTS" if table.kind == "points" else team.big
+    wide = min(w * 0.36, page.wide(worth, big, 21) * 0.92)
+    page.sign(left, at, wide, big, worth, SB_SILVER, 0.0, 21, 5)
+    left, size = left + wide + 2.0, big * 0.275
+    for n, (words, ink) in enumerate(table.says(team)):
+        page.sign(left, at + 0.1 + n * size * 1.25, x + w - left, size, words, ink, 0.0, 19, 3)
+    gap = 0.8
+    one, two = w * 0.37, w * 0.33
+    hf_game_pane(page, team, x, foot, one, low)
+    hf_last_pane(page, team, x + one + gap, foot, two, low)
+    left = x + one + two + 2 * gap
+    hf_others_pane(page, team, left, foot, x + w - left, low)
+
+
+def hf_heading(page, x, y, w, h=2.35):
+    """The conference's own logo and its name in gold; a click on them opens the c list."""
+    logo, words, left = page.table.logo(), page.table.title(), x
+    if logo:
+        page.pic.logo(x, y - 0.15, 6.4, h + 0.3, logo, HF_NIGHT)
+        x, w = x + 7.3, w - 7.3
+    page.sign(x, y, w, h, words, SB_GOLD, 0.0, 20, 4)
+    page.spot("list", left, y, x - left + min(w, page.wide(words, h, 20)), h)
+
+
+def hf_pane(page, team, x, y, w, h, words, note=""):
+    page.pic.rect(x, y, w, h, "05070B", 0.72, 5)
+    page.label(x, y, w, words, team.hue, note=note)
+
+
+def hf_nothing(page, team, x, y, w, h, words):
+    """What a pane without games says: nothing while they are on their way."""
+    if team.known or not team.waits:
+        page.sign(x + 1, y + h * 0.5, w - 2, 1.0, words if team.known else "NOT LOADED", SB_SOFT,
+                  0.5, 18)
+
+
+def hf_game_pane(page, team, x, y, w, h):
+    """The next game, or the one that is on; the last one once it is all over."""
+    pic, game = page.pic, team.coming()
+    words = "NEXT GAME" if game else "LAST GAME"
+    if game and game.live:
+        words = "ON NOW"
+    elif team.opens:
+        words = "OPENING DAY"
+    game = game or (team.last() or [None])[-1]
+    hf_pane(page, team, x, y, w, h, words)
+    if not game:
+        return hf_nothing(page, team, x, y, w, h, "NO GAMES YET")
+    opp, hue = game.opp, tb_deep(sb_ground(game.opp) or game.opp.main, 0.42)
+    top, side, tall = y + 1.15, w * 0.46, h - 1.15
+    pic.shade(x, top, side, tall, ((0.0, sb_up(hue, 0.04)), (1.0, sb_down(hue, 0.55))), down=True)
+    pic.glow(x + side / 2, top + tall / 2, side * 0.6, tall * 0.55, sb_up(hue, 0.4), 0.35)
+    page.logo(x + side * 0.07, top + tall * 0.08, side * 0.86, tall * 0.84, opp, hue)
+    at, room, unit = x + side + 0.8, w - side - 1.4, tall / 10.25
+    page.sign(at, top + 0.7 * unit, room, unit, game.way(), SB_SOFT, 0.0, 18)
+    rank, words = page.table.rank(opp), tb_words(opp.nick if opp.many else opp.name)
+    words = f"{rank} {words}" if rank else words
+    if page.same([words], room, 1.5 * unit) < 0.8:
+        words = opp.abbr
+    page.sign(at, top + 1.9 * unit, room, 1.5 * unit, words, SB_WHITE, 0.0)
+    if game.over or game.live and game.score():
+        ink = game.ink() if game.over else SB_LAMP
+        said = f"{game.letter()} {game.score()}" if game.over else game.score()
+        page.sign(at, top + 4.1 * unit, room, 2.6 * unit, said, ink, 0.0, 21)
+        page.sign(at, top + 7.6 * unit, room, unit,
+                  game.date(True) if game.over else game.detail or "LIVE", SB_SOFT, 0.0, 18)
+        return None
+    page.sign(at, top + 4.1 * unit, room, 1.5 * unit, "LIVE" if game.live else game.day(), SB_LAMP,
+              0.0)
+    page.sign(at, top + 6.0 * unit, room, 1.5 * unit, game.detail if game.live else game.clock(),
+              SB_LAMP, 0.0)
+    return page.sign(at, top + 8.1 * unit, room, unit, game.tv, SB_SOFT, 0.0, 18)
+
+
+def hf_last_pane(page, team, x, y, w, h):
+    """The last six games as tiles in the other teams' colours."""
+    some = team.last(6)
+    words = ("RESULTS", "THE FIRST GAME") + tuple(
+        f"LAST {many}" for many in ("TWO", "THREE", "FOUR", "FIVE", "SIX"))
+    run = team.streak()
+    hf_pane(page, team, x, y, w, h, words[len(some)],
+            run if some and some[-1].letter() == run[:1] else "")
+    wide, tall = (w - 0.6) / 3.0, (h - 1.65) / 2.0
+    for n, game in enumerate(some):
+        row, at = divmod(n, 3)
+        tb_tile(page, game, x + 0.4 + at * wide, y + 1.45 + row * tall, wide - 0.25, tall - 0.2, 0,
+                False)
+    if not some:
+        hf_nothing(page, team, x, y, w, h, "NO GAMES YET")
+
+
+def hf_others_pane(page, team, x, y, w, h):
+    """How the team did against the others of the table: a logo and the wins and losses each."""
+    pic, table = page.pic, page.table
+    hf_pane(page, team, x, y, w, h, "AGAINST THE OTHERS" if w > 21 else "VS THE OTHERS",
+            hf_tally(team.inside(), team.soccer))
+    mates = [mate for mate in table.teams if mate is not team]
+    many = len(mates)
+    if not mates or not team.known:
+        return None if mates else hf_nothing(page, team, x, y, w, h, "NOBODY ELSE HERE")
+    cols = 1 if many <= 4 else 2 if many <= 10 else 3 if many <= 18 else 4
+    lines = max(3, math.ceil(many / float(cols)))
+    wide, tall = (w - 0.6) / cols, (h - 1.65) / lines
+    gap = 0.8 if cols < 3 else 0.55
+    for n, mate in enumerate(mates):
+        col, line = divmod(n, lines)
+        left, top = x + 0.4 + col * wide, y + 1.40 + line * tall
+        logo = min(tall * 1.8, wide * (0.44 if cols < 3 else 0.40 if cols < 4 else 0.35))
+        pic.shade(left, top + 0.05, logo + 0.3, tall - 0.12,
+                  ((0.0, mate.hue), (1.0, sb_down(mate.hue, 0.35))))
+        page.logo(left + 0.15, top + 0.10, logo, tall - 0.22, mate.team, mate.hue)
+        hf_other(page, team, mate, left + logo + gap, top, wide - logo - gap * 2, tall, cols)
+    return None
+
+
+def hf_other(page, team, mate, x, y, w, h, cols):
+    """The words beside one of the others' logos: how often each has won, and where there is room
+    for it the day of the next meeting or the score of the last one."""
+    size, met, tally = min(1.3, h * 0.62), team.met(mate), team.against(mate)
+    soon = next((game for game in met if not game.over), None)
+    if cols == 1 and met:
+        game = soon or met[-1]
+        said, ink = (f"{game.letter()} {game.score()}", game.ink()) if game.over else \
+            ("LIVE" if game.live else game.date(True), SB_LAMP)
+        page.sign(x + w * 0.46, y + (h - size * 0.8) / 2, w * 0.54, size * 0.8, said, ink, 1.0, 18)
+        w *= 0.42
+    if any(tally):
+        won, lost, _ = tally
+        words = hf_tally(tally)
+        if team.soccer:                         # a letter a game
+            words = "".join(game.letter() for game in met if game.over)[-3:]
+        ink = TB_INK_WON if won > lost else TB_INK_LOST if lost > won else TB_INK_DREW
+    elif cols == 4:                             # there is only room for what has been played
+        return
+    else:
+        words, ink, size = "-" if cols == 1 or not soon else soon.date(True), SB_SOFT, \
+            min(size, 1.3 if cols == 1 else 1.0)
+        if soon and cols == 3:
+            words = strf(soon.when, "%-m/%-d") if soon.when else "-"
+        if page.same([words], w, size, 19) < 0.45:      # too small to be read
+            return
+    page.sign(x, y + (h - size) / 2, w, size, words, ink, 0.0, 19)
+
+
+# -- the table
+
+def hf_columns(table):
+    """The table's columns: [(the word over it, how wide, what it says of a team)]."""
+    out = {"points": [("PTS", 7.4, "big"), ("RECORD", 9.8, "record")],
+           "conf": [("CONF", 9.0, "big"), ("OVERALL", 9.0, "record")],
+           "record": [("RECORD", 11.0, "big")]}[table.kind]
+    if table.lined:
+        out.append(("LINE", 5.8, "line"))
+    elif not table.poll:
+        out.append(("BACK", 5.8, "back"))
+    if any(team.streak() for team in table.teams):
+        out.append(("STREAK", 6.4, "streak"))
+    if table.goes_on():
+        return out + [("OPENER" if table.opens() else "NEXT", 10.0, "next")]
+    return [(words, wide * 1.28, what) for words, wide, what in out]    # the others get its room
+
+
+def hf_said(table, team, what):
+    """(what a column says of a team, its colour)."""
+    if what == "big":
+        return team.big, SB_GOLD if team.place == 1 else SB_SILVER
+    if what == "streak":
+        return team.streak(), team.streak_ink()
+    if what == "record":
+        return team.record, HF_PALE
+    if what == "line":
+        gap = team.t["gap"] or 0
+        return (f"{gap:+g}" if gap else "0"), TB_INK_WON if team.t["in"] else TB_INK_LOST
+    return "" if team.back is None else f"{team.back:g}" if team.back > 0 else "-", HF_PALE
+
+
+def hf_table(page, chosen, x, y, w, h):
+    """The whole table: a band a team in its own colours, the line where the playoffs begin across
+    it, the names of its parts over them."""
+    pic, table, many = page.pic, page.table, len(page.table.teams)
+    pic.rect(0, 0, pic.cols, page.H, HF_NIGHT)
+    cut = 0.95 if many > 14 else 1.2
+    rules = cut * len(table.lines)
+    tall = (h - 0.1 - rules) / many >= 5.6
+    top = y + (0.1 if tall else 1.35)
+    each = min((h - (top - y) - rules) / many, 22.0 if tall else 9.4)
+    right, spots, fit = x + w - 0.7, [], clamp(w / 70.0, 0.80, 1.18)
+    for words, wide, what in reversed(hf_columns(table)):
+        wide *= fit
+        right -= wide
+        spots.insert(0, (words, right, wide, what))
+    size = min(page.same([words], wide - 0.9, 0.86, 17) for words, _, wide, _ in spots)
+    for words, left, wide, _ in () if tall else spots:
+        page.paint(left, y + 0.68 - size / 2, wide, size, words, SB_SOFT, 0.5, 17)
+    page.words = min(1.75, (each - 0.22) * (0.56 if each > 2.6 else 0.66))
+    page.sizes = {what: page.same(
+        [hf_said(table, team, what)[0] for team in table.teams], wide - 1.3,
+        page.words * (1.10 if what == "big" else 0.80), 21 if what == "big" else 19)
+        for _, _, wide, what in spots if what != "next"}
+    held = {}
+    for after, kind, words in table.lines:
+        held.setdefault(after, []).append((kind, words))
+    for n, team in enumerate(table.teams):
+        for kind, words in held.get(n, ()):
+            hf_line(page, x, top - 0.11, w, cut, words, kind)
+            top += cut
+        hf_band(page, team, team is chosen, x, top, w, each - 0.22, None if tall else spots)
+        top += each
+
+
+def hf_line(page, x, y, w, h, words, kind):
+    """The line under the last one in, with what it says in the middle; or the name of a part of
+    the table, over it."""
+    size, pic = min(0.82, h * 0.74), page.pic
+    if kind == "cap":
+        page.paint(x + 0.6, y + (h - size) / 2, w * 0.7, size, words, SB_GOLD, 0.0, 19)
+        long = page.wide(words, size, 19)
+        pic.rect(x + long + 1.6, y + h / 2 - 0.03, max(0.0, w - long - 1.6), 0.06, SB_LAMP, 0.55)
+        return
+    tone = {"cut": "FFD21F", "drop": "FF5A4F"}.get(kind, "C9D1D9")
+    wide = page.wide(words, size, 18) + 1.4
+    left = x + (w - wide) / 2
+    pic.rect(x, y + h / 2 - 0.10, w, 0.20, tone)
+    pic.rect(left, y + h / 2 - size * 0.72, wide, size * 1.44, HF_NIGHT)
+    page.paint(left + 0.6, y + (h - size) / 2, wide - 1.2, size, words, tone, 0.5, 18)
+
+
+def hf_band(page, team, picked, x, y, w, h, spots):
+    """A team's band; `spots`: the columns, None where it is tall enough to have them inside."""
+    pic, hue, words = page.pic, team.hue, page.words
+    pic.shade(x, y, w, h, ((0.0, sb_up(hue, 0.18 if picked else 0.06)),
+                           (0.55, sb_down(hue, 0.02 if picked else 0.22)),
+                           (1.0, sb_down(hue, 0.30 if picked else 0.58))))
+    page.tile(team.id, x, y, w, h)
+    if spots is None:
+        return hf_tall(page, team, x, y, w, h)
+    place, logo = min(3.4, 1.6 + words), min(h * 1.9, w * 0.12)
+    page.sign(x + 0.4, y + (h - words) / 2, place, words, team.label,
+              SB_GOLD if team.place == 1 else SB_WHITE, 0.5, 21, 2)
+    page.logo(x + place + 0.8, y + 0.10, logo, h - 0.2, team.team, hue)
+    left, name = x + place + logo + 1.6, words * 0.92
+    if team.rank and not page.table.poll:
+        wide = page.wide(str(team.rank), name * 0.8, 19)
+        page.paint(left, y + (h - name * 0.8) / 2, wide + 0.1, name * 0.8, str(team.rank), SB_LAMP)
+        left += wide + 0.85
+    page.sign(left, y + (h - name) / 2, spots[0][1] - left - 0.4, name, team.name(), SB_WHITE, 0.0)
+    for _, at, wide, what in spots:
+        if what == "next":
+            hf_next(page, team, at, y, wide, h, words * 0.68)
+            continue
+        text, ink = hf_said(page.table, team, what)
+        size = page.sizes[what]
+        page.sign(at + 0.4, y + (h - size) / 2, wide - 0.8, size, text, ink, 0.5,
+                  21 if what == "big" else 19, 2 if what == "big" else 0)
+    return None
+
+
+def hf_soon(game):
+    """When a game is, in the fewest letters: 'TODAY', 'SUN', 'JAN 3'."""
+    return "LIVE" if game.live else "TBA" if not game.when else "TODAY" if not game.days else \
+        strf(game.when, "%a").upper() if game.days < 7 else game.date(True)
+
+
+def hf_next(page, team, x, y, w, h, small):
+    """The next game in a column: against whom, and when."""
+    game, logo = team.coming(), min(h * 1.7, w * 0.40)
+    if game:
+        page.logo(x + 0.2, y + 0.14, logo, h - 0.28, game.opp, sb_down(team.hue, 0.4))
+        page.sign(x + logo + 0.8, y + (h - small) / 2, w - logo - 0.9, small, hf_soon(game),
+                  SB_LAMP if game.live else HF_PALE, 0.0, 18)
+
+
+def hf_figures(table, team):
+    """[(word, what it says, its colour)]: what a small table is read by, the same for each of its
+    teams."""
+    word, what = ("LINE", "line") if table.lined else ("BACK", "back")
+    out = [(word, *hf_said(table, team, what))]
+    if table.league in ("nfl", "nba", "nhl", "mlb") and table.kind != "conf":
+        out.append(("DIVISION", team.division(), HF_PALE))
+    if table.kind == "conf":
+        out.append(("OVERALL", team.record, HF_PALE))
+    out += [("HOME", team.home, HF_PALE), ("AWAY" if team.soccer else "ROAD", team.road, HF_PALE),
+            ("STREAK", team.streak(), team.streak_ink())]
+    return [(word, text or "-", ink) for word, text, ink in out]
+
+
+def hf_tall(page, team, x, y, w, h):
+    """A band with room, a division's four or five; the two or three of a very small group with
+    their last games and their next ones along its foot."""
+    pic, table, hue = page.pic, page.table, team.hue
+    if h > 13:
+        ahead = team.ahead(2)
+        games, high = team.last(6 - len(ahead)) + ahead, h - 11.4
+        wide = min(14.0, (w - 1.2) / max(1, len(games)))
+        for n, game in enumerate(games):
+            tb_tile(page, game, x + 0.72 + n * wide, y + 11.6, wide - 0.24, high - 0.8, 3, False)
+        h = 11.4
+    pic.clip(x, y, w, h)
+    pic.rays(x, y, w, h, x + 13, y + h / 2, sb_up(hue, 0.30), 22, 4.0, 0.16)
+    pic.clip()
+    size, logo = min(3.6, h * 0.42), min(h * 1.85, 15.6)
+    page.sign(x + 0.5, y + (h - size) / 2, 4.2, size, team.label,
+              SB_GOLD if team.place == 1 else SB_WHITE, 0.5, 22, 4)
+    page.logo(x + 5.2, y + 0.2, logo, h - 0.4, team.team, hue)
+    left, big, name = x + logo + 6.4, min(3.5, h * 0.42), min(2.5, h * 0.30)
+    wide = min(16.0, page.wide(team.big, big, 21) * 0.94 + 0.3)
+    page.sign(x + w - 1.0 - wide, y + h * 0.10, wide, big, team.big,
+              SB_GOLD if team.place == 1 else SB_SILVER, 1.0, 21, 4)
+    page.sign(left, y + h * 0.10 + (big - name) * 0.5, x + w - 2.2 - wide - left, name,
+              team.name(), SB_WHITE, 0.0, 21, 3)
+    tall, small, gap = min(1.7, h * 0.20), min(0.92, h * 0.115), min(0.35, h * 0.045)
+    room, game = x + w - 1.0 - left, team.coming()
+    free = (h * 0.90 - big - tall - gap - small) * 0.39
+    top, up = y + h * 0.10 + big + free, clamp(free - 0.2, 0.0, 0.3)
+    if game:                                    # against whom and when it plays next, at the end
+        page.logo(x + w - 6.6, top - up, 5.8, tall + up + 0.2, game.opp, sb_down(hue, 0.4))
+        page.sign(x + w - 6.9, top + tall + gap, 6.4, small, hf_soon(game),
+                  SB_LAMP if game.live else HF_SOFT, 0.5, 17)
+    if table.goes_on():
+        room -= 6.8
+    rows = [hf_figures(table, mate) for mate in table.teams]
+    many = min(max(3, min(5, int(room // 7.2))), len(rows[0]))
+    each = room / many
+    size = page.same([text for row in rows for _, text, _ in row[:many]], each - 1.8, tall)
+    for n, (word, text, ink) in enumerate(hf_figures(table, team)[:many]):
+        page.paint(left + n * each, top + tall - size, each - 1.2, size, text, ink, 0.0, 20)
+        page.sign(left + n * each, top + tall + gap, each - 1.2, small, word, HF_SOFT, 0.0, 17)
+
+
+# -- on the Standings tab
+
+HF_KEPT = 260                       # how much of what was made of the answers is kept
+HF_REST = 0.25                      # how long the pick rests before its answers are asked for,
+HF_STILL = 0.10                     # and before its poster is painted
+HF_WAIT = 0.9                       # how long a poster waits for its team's games and photos,
+HF_MARKS = 2.0                      # and a conference's first page for those and its logos
+HF_PAINTS = 5.0                     # how long the retro marks let a first page be painted
+HF_PACE = 2.0                       # seconds between two tables made anew by the others' games
+HF_OLD, HF_ASKS = 1800, 3           # how old those may be, how many are asked for at once
+HF_READ = 0.03                      # how long a frame may spend on reading them
+HF_AHEAD = 45.0                     # how long after a key the posters beside the pick are painted
+HF_LAST = 6.0                       # how long the page before stands in for the next one
+HF_STEPS = {ord("j"): 1, curses.KEY_DOWN: 1, ord("k"): -1, curses.KEY_UP: -1,
+            curses.KEY_PPAGE: -5, ord("K"): -5, curses.KEY_HOME: -10 ** 6}
+HF_TURNS = {ord("]"): 1, ord("l"): 1, curses.KEY_RIGHT: 1, ord("["): -1, ord("h"): -1,
+            curses.KEY_LEFT: -1}
+
+
+class HfScreen:
+    """Home Field as App has it (App.hf): asks for what the page is made of, has it painted off the
+    main thread, keeps what is picked and draws it. `drawn`: the page of this frame, None without
+    one; `ready`: whether the tables have it in front of them; `narrows`: whether the c list
+    leaves a part of the league out."""
+
+    once, most, safe = MaScreen.once, HF_KEPT, staticmethod(TbScreen.safe)
+    today, stars, numbers = TbScreen.today, TbScreen.stars, TbScreen.numbers
+    ground, shirts, paint = TbScreen.ground, TbScreen.shirts, TbScreen.paint
+
+    def __init__(self, app):
+        self.app, self.drawn, self.ready, self.narrows = app, None, False, False
+        self.bits, self.pages = {}, {}          # what was made of the answers; the last pages
+        self.asked = set()                      # the teams whose poster was asked for
+        self.rest = None, -1e9                  # what is picked: (league, group, team); since when
+        self.since = None, -1e9                 # which page is up; since when
+        self.begun = None, None, None           # the newest page's place, pick, and the page
+        self.made = self.rested = self.failed = None
+        self.waits, self.count, self.way = False, 0, 1
+        self.asks, self.until, self.now = 0, 0.0, None
+        self.stands = self.stood = None         # the tab as it is painted, in the frame before
+        self.order = []                         # the ids of the teams picked among
+        self.behind = None                      # the table a pop-up hides (WezTerm)
+        self.seen = None                        # when a page was on the screen last
+        self.paints = 0.0                       # until when a conference's first page goes first,
+        self.busy = self.held = False           # whether it is painted now, was a frame ago
+
+    def begin(self):
+        """A new frame. What was painted for the pages goes a while after the last one was up."""
+        if self.drawn:
+            self.seen = time.monotonic()
+        elif self.seen and time.monotonic() > self.seen + TB_AHEAD:
+            self.seen = self.made = None
+            self.begun = None, None, None
+            self.pages.clear()
+            if not self.app.tb.seen:
+                tb_forget()
+        self.drawn, self.ready, self.narrows = None, False, False
+        self.stood, self.stands = self.stands, None
+        self.held, self.busy = self.busy, False
+        self.order, self.behind = [], None
+
+    def up(self):
+        """Whether a conference's page is on the screen, or the one before it stands in for it."""
+        return bool(self.drawn or self.narrows and self.stands)
+
+    def says(self):
+        """The table on the screen, behind a pop-up too (the i pop-up's); None without one."""
+        return self.drawn.table if self.drawn else self.behind
+
+    def coming(self):
+        """Whether a page that a key asked for is on its way (App.sb_coming)."""
+        return self.app.tab_name == "Standings" and time.monotonic() - self.rest[1] < 3.0
+
+    # -- the answers
+
+    def answer(self, key, front, ask):
+        """An answer as far as it is here: asked for at once for the picked team (`front`), a few
+        at a time behind the screen for the others."""
+        fetcher = self.app.fetcher
+        if front:
+            result = ask()
+            self.waits = self.waits or raf_coming(result)
+            return result.data
+        if self.asks > 0 and fetcher.stale(key, HF_OLD, 300):
+            self.asks -= 1
+            ask(background=True)
+        return fetcher.peek(key)
+
+    def pack(self, name, answers, build, front):
+        """`once` for a team's season: as many a frame as there is time for, or the answers of a
+        whole division would hold the app up when they come together."""
+        kept, clock = self.bits.get(name), time.monotonic()
+        if front or clock < self.until or kept and all(map(raf_same, kept[0], answers)):
+            return self.once(name, answers, build)
+        self.app.sx_again(clock)
+        return kept[1] if kept else None
+
+    def season(self, facts, t, index, looks, front):
+        """(a team's games and what they add up to (hf_pack), its first game of the next season):
+        None for what is not here. Once the table is final the schedule may be of the next season
+        already; the games are the ones before it then."""
+        app, league, team, now = self.app, self.app.league, t["team"], self.now
+        ident, key = str(team["id"]), ("schedule", league, team["id"])
+        data, today = self.answer(key, front, lambda **how: app.load_team_schedule(
+            team, **how)), self.today(league, ident)
+        if not data:
+            return None, None
+        this = self.pack(("now", league, ident), (data, today, index, looks),
+                         lambda: hf_pack(league, data, index, looks, today), front)
+        if not this or not facts.over or league in ("ahl", "milb") or any(
+                game["kind_of"] or game.get("state") == "in" for game in this["games"]):
+            return this, None
+        past = raf_before(league, data.get("games") or [], now)
+        key = "schedule", league, ident, past
+        before = self.answer(key, front, lambda **how: app.fetcher.get(key, Loader(
+            SITE_HOSTS[0], espn_team_schedule, league, ident, past=past), ttl=6 * 3600,
+            retry=300, **how))
+        last = self.pack(("last", league, ident), (before, index, looks),
+                         lambda: hf_pack(league, before, index, looks), front) if before else None
+        return last, (this["games"] or [None])[0]
+
+    def table(self, facts, name, order, pick, front):
+        """{"table": the HfTable as the answers stand, "number": another one for another table}.
+        What is new of the picked team is on it at once, the others' games every so often."""
+        app, once, league, clock = self.app, self.once, self.app.league, time.monotonic()
+        self.now, self.waits = datetime.now().astimezone(), False
+        self.until = clock + HF_READ
+        kept = self.made if self.made and self.made["who"] == (league, name) else None
+        look = facts, pick, front, app.fetcher.generation, app.sb_news(), app._sb_shelf.bare
+        if kept and kept["look"] == look and clock < kept["seen"] + 1.0:
+            self.waits = kept["waits"]
+            return kept
+        listed, ranks = app.load_teams().data, app.top25_ranks(standings=True) or {}
+        looks = once(("looks", league), (listed,), lambda: {
+            one["id"]: one for one in parse_teams(listed)}, {})
+        index = once(("index", league), (facts.data,), lambda: standings_index(facts.data), {})
+        ranks = once(("ranks", league), (tuple(sorted(ranks.items())),), lambda: ranks)
+        self.asks = HF_ASKS - sum(isinstance(key, tuple) and key[:2] == ("schedule", league)
+                                  for key in list(app.fetcher.inflight))
+        found = {t["id"]: self.season(facts, t, index, looks, front and t["id"] == pick)
+                 for t in sorted(order[0], key=lambda t: t["id"] != pick)}
+        whole = (facts, order, ranks, looks, index, look[4], look[5],
+                 self.now.date().isoformat())
+        if kept and all(map(raf_same, whole, kept["whole"])):
+            new = [ident for ident, one in found.items()
+                   if not all(map(raf_same, one, kept["found"][ident]))]
+            if pick not in new and (not new or clock < kept["at"] + HF_PACE):
+                if new:
+                    app.sx_again(kept["at"] + HF_PACE)
+                kept.update(look=look, seen=clock, waits=self.waits)
+                return kept
+        self.count += 1
+        cells = once(("cells", league), (index,), lambda: {
+            ident: hf_cells(row["table"]) for ident, row in index.items()}, {})
+        self.made = {
+            "who": (league, name), "look": look, "seen": clock, "at": clock, "whole": whole,
+            "found": found, "waits": self.waits, "number": self.count,
+            "table": HfTable(facts, name, order, {
+                "ranks": ranks, "looks": looks, "cells": cells, "now": self.now,
+                "shelf": app._sb_shelf, "seasons": found})}
+        return self.made
+
+    def dress(self, made, ident, front, waits=False):
+        """What only the poster of a team has, its best player and its ground's photo, asked for
+        once the pick rests on it (`front`). `waits`: whether its games are on their way."""
+        app, league, shelf = self.app, self.app.league, self.app._sb_shelf
+        team, sign = made["table"].by[ident], (app.fetcher.generation, shelf.arrived()[0], waits)
+        if not front and (league, ident) not in self.asked or team.worn[0] == sign:
+            team.waits = team.waits or not team.worn[0]
+            return team
+        self.asked.add((league, ident))
+        node, self.waits, ground, season = team.t["team"], waits, None, None
+        if league in TB_GROUNDS:
+            result = self.ground(league, ident, made["table"].now.date())
+            self.waits, ground = self.waits or raf_coming(result), result.data
+        if league in ("cbase", "csoft"):
+            result = app.load_team_table()
+            self.waits = self.waits or raf_coming(result)
+            season = self.numbers(league, ident, result.data)[0]
+        best = self.safe(lambda: self.stars(league, node, season, None, 1), [])
+        star = team.star = self.safe(lambda: HfStar(best[0], team)) if best else None
+        if star and not star.photo and not star.waits:
+            if league in ("mls", "chky") and self.safe(lambda: getattr(app, league + "_photo")(
+                    dict(best[0], team=node)), "") is None:
+                star.waits = True               # its league's own list of them is on its way
+            elif not star.jersey:
+                shirts = self.safe(lambda: self.shirts(league, node))
+                numbers = tb_numbers_of(league, shirts.data) if shirts and shirts.data else {}
+                star.jersey = str(numbers.get(star.id) or numbers.get(star.name) or "")
+        team.venue, team.photo = tb_home(team.games, ground or {})
+        photo = tb_ground_photo(shelf, team.photo)
+        with shelf.pictures.lock:
+            coming = any(name.startswith("ground-") for name in shelf.pictures.pending)
+        team.waits = self.waits
+        team.worn = sign, photo, team.waits, star and (star.id, star.photo, star.jersey,
+                                                       star.waits)
+        team.whole = not (self.waits or star and star.waits or coming and team.photo and
+                          not photo)
+        return team
+
+    # -- the page
+
+    def lay(self, made, place, pick):
+        """{"place", "page", "lines"}: the page with a team picked, the one there is as long as
+        nothing on it is new."""
+        app, sign = self.app, self.sign(made, place, pick)
+        kept = self.pages.pop(sign, None)
+        if not kept:
+            page = hf_page(made["table"], *place[1][:2], app._sb_shelf, place[1][2], pick)
+            kept = {"place": place, "page": page, "lines": page.close()}
+        self.pages[sign] = kept
+        while len(self.pages) > 6:
+            self.pages.pop(next(iter(self.pages)))
+        return kept
+
+    def sign(self, made, place, pick):
+        return (place, made["number"], self.app.cell, pick, made["table"].by[pick].worn[1:],
+                self.app._sb_shelf.whole)
+
+    def painted(self, kept):
+        """Whether all of a page laid out is painted."""
+        return bool(kept) and all(self.app.sheets.ready(self.app.sb_sheet(part))
+                                  for part in kept["page"].parts)
+
+    def page(self, facts, name, order, pick, width, height):
+        """(the newest page, the one to draw, its lines): the page before until the next one is
+        whole, None while there is none. The first one of a conference is on the screen the
+        moment it is painted: nothing else is done before that."""
+        app, clock, made = self.app, time.monotonic(), None
+        place = ("hf", app.league, name), (width, height, app.crt_phosphor)
+        if not self.held or clock > self.paints or self.begun[:2] != (place, pick):
+            made = self.newest(facts, name, order, pick, place)
+            if not made:
+                return None
+        elif not self.painted(self.begun[2]):
+            self.busy = True
+            return None
+        found = app.sb_laid(self.begun[2])
+        if not found:
+            raise ValueError("no picture")
+        if found[3] < height and app._sb_held[place[0]]["shown"]:
+            found = app.sb_laid(self.begun[2])  # that one is whole, and a newer one is begun
+        page, drawn, lines, rows = found
+        self.busy = rows < height
+        if self.busy:                           # a frame once all of it is painted
+            names = [app.sb_sheet(part) for part in app._sb_held[place[0]]["coming"]["page"].parts]
+            app.sheets.quiet = set(names)
+            app._sx_awaits = next((one for one in reversed(names) if not app.sheets.ready(one)),
+                                  names[-1])
+            return None
+        self.paints = 0.0
+        if made and page is drawn and page.pick == pick and clock < self.rest[1] + HF_AHEAD:
+            self.ahead(made, place, page)
+        return page, drawn, lines
+
+    def newest(self, facts, name, order, pick, place):
+        """Lays the newest page out (`begun`) and gives what it was made of, None while it waits:
+        a conference's first one for its logos, a poster for its team's games and photos."""
+        app, clock, shelf = self.app, time.monotonic(), self.app._sb_shelf
+        shelf.bare = "off" in (app.team_logos, app.logo_style)
+        shelf.whole = app.graphics.placing      # WezTerm: all of it in one picture
+        first, late = self.begun[0] != place, clock - self.rest[1]
+        if self.since[0] != place:
+            self.since, self.paints = (place, clock), clock + HF_PAINTS
+            app.logos.first(lambda: time.monotonic() < self.paints)
+        front = first or late >= HF_REST
+        made = self.table(facts, name, order, pick, front)
+        team = self.dress(made, pick, front, self.waits)
+        for moment in (HF_STILL, HF_REST, HF_WAIT):
+            if late < moment:
+                app.sx_again(self.rest[1] + moment)
+                break
+        early = not team.whole and late < HF_WAIT
+        if first and clock < self.since[1] + HF_MARKS and (not team.whole or self.marks(made)):
+            app.sx_again(clock + 0.5)           # each of those that come has a frame drawn
+            return None
+        if first and shelf.arrived()[0] != app._sb_seen[0]:
+            app._sb_seen = shelf.arrived()[0], clock    # with those that came just now
+            made = self.table(facts, name, order, pick, front)
+            self.dress(made, pick, front, self.waits)
+        if first or self.begun[1] == pick or not (early or late < HF_STILL) or \
+                self.painted(self.pages.get(self.sign(made, place, pick))):
+            self.begun = place, pick, self.lay(made, place, pick)
+        return made
+
+    def holds(self):
+        """Whether a frame for each logo that comes would only hold up a page that is being
+        painted (App.logo_ready): it has one drawn once it is whole."""
+        return self.busy and time.monotonic() < self.paints
+
+    def marks(self, made):
+        """Whether one of the table's logos is on its way still, or a photo."""
+        shelf, league, nodes = self.app._sb_shelf, self.app.league, [
+            team.team.node for team in made["table"].teams]
+        coming = [node for node in nodes if not shelf.logo(league, node) and
+                  shelf.logos.due(league, node, raw=True)]      # one that is here is gone through
+        return bool(coming or shelf.pictures.pending or shelf.dresser and shelf.dresser.busy)
+
+    def ahead(self, made, place, page):
+        """The posters a key is likely to ask for next, the one the pick is on its way to first,
+        painted while there is nothing else to do, a little at a time."""
+        app, order, sheets = self.app, page.order, self.app.sheets
+        if self.rested is page:
+            return None
+        if sheets.waiting or sheets.making is not None:
+            return app.sx_again(time.monotonic() + 0.15)
+        if self.marks(made):                    # they would be painted again with those
+            return app.sx_again(time.monotonic() + 0.4)
+        at = order.index(page.pick)
+        for there in (at + self.way, at - self.way):
+            if not 0 <= there < len(order):
+                continue
+            team = self.dress(made, order[there], True)
+            if not team.whole and time.monotonic() < self.rest[1] + HF_LAST:
+                return app.sx_again(time.monotonic() + 0.3)
+            for part in self.lay(made, place, team.id)["page"].parts:
+                if not sheets.ready(app.sb_sheet(part)):
+                    return self.paint(part)
+        self.rested = page
+        return None
+
+    # -- the tab
+
+    def keep(self, width, height, lines, rims=()):
+        """The tab as it is painted now, which stands until the league's next page is whole."""
+        self.stands = {"place": (self.app.league, width, height), "lines": lines, "rims": rims,
+                       "since": (None, 0.0)}
+
+    def stand(self, top, height, width):
+        """The page of the frame before, while the next one is on its way, so long for each one
+        that is asked for; False without one."""
+        was, clock, app = self.stood, time.monotonic(), self.app
+        if not was or was["place"] != (app.league, width, height):
+            return False
+        name = app.group_filter.get(family(app.league))
+        if was["since"][0] != name:
+            was["since"] = name, clock
+        if clock > was["since"][1] + HF_LAST:
+            return False
+        self.stands, app.under_stays = was, True
+        app.sx_again(clock + 0.5)
+        app.draw_lines(was["lines"], top, 1, height, width, 0)
+        for rim in was["rims"]:
+            app.sb_frame(rim, top, 1)
+        return True
+
+    def draw(self, top, height, width):
+        """The Standings narrowed to one conference or division: True once drawn, or while the page
+        before stands in for it. False where the tables are drawn instead: its second page, a
+        search, a terminal that shows no pictures, a window too small for it, more teams than it
+        has room for, nobody has played yet - or if it cannot be drawn, which the bottom line says
+        once."""
+        app, across, league = self.app, width - 2, self.app.league
+        name = app.group_filter.get(family(league))
+        self.narrows = bool(name)
+        if not name or is_olympic(league) or not app.graphics.enabled or app.filter_text or \
+                across < HF_LEAST[0] or height < HF_LEAST[1]:
+            return False
+        if app.graphics.placing and app.over_tab():
+            if self.made and self.made["who"] == (league, name) and app.cut_more != league:
+                self.behind = self.made["table"]
+            return False
+        try:
+            facts = app.cut_facts()
+            if not facts or app.cut_waits(league, facts.sources["waiting"]):
+                return self.stand(top, height, across)
+            ranks = tuple(sorted((app.top25_ranks(standings=True) or {}).items()))
+            order = self.once(("order", league, name), (facts, ranks),
+                              lambda: hf_order(facts, name, dict(ranks)), ([], []))
+            many = len(order[0])
+            if not 0 < many <= HF_MOST or not (facts.lists or facts.leaders):
+                self.narrows = many < len(facts.teams)
+                return False
+            app._cut_ready = self.ready = True
+            if app.cut_more == league:
+                return False
+            app.palette.logo_begin(("hf", league, name))
+            self.order = [t["id"] for t in order[0]]
+            pick = self.pick(facts, name)
+            found = self.page(facts, name, order, pick, across, height)
+        except Exception as error:  # noqa: BLE001 - never crash the TUI: the tables
+            app._cut_ready = self.ready = False
+            if self.failed != (league, name):
+                self.failed = league, name
+                app.status_message = (f"Home Field could not be drawn ({type(error).__name__}): "
+                                      "the tables instead.")
+            return False
+        if not found:
+            return self.stand(top, height, across)
+        self.drawn, page, lines = found
+        app.under_stays = True
+        app.draw_lines(lines, top, 1, height, across, 0)
+        app.graphics.send_ahead()       # the page before stays whole until all of it is here
+        rim = page.frame(pick)
+        if rim:
+            app.sb_frame(rim, top, 1)
+        self.keep(across, height, lines, [rim] if rim else [])
+        app.wheel(top, top + height, 0, width, lambda: self.step(1), lambda: self.step(-1),
+                  times=1)
+        for what, x, y, w, h in page.picks:
+            for row in range(max(0, y), min(height, y + h)):
+                app.hot(top + row, 1 + x, 1 + min(across, x + w),
+                        lambda what=what: self.click(what),
+                        lambda what=what: self.click(what, True))
+        return True
+
+    # -- the keys and the mouse
+
+    def pick(self, facts, name):
+        """The picked team's id: the one the tab's other pages have picked too, else your first
+        favorite of these, else the first one."""
+        app, league, order = self.app, self.app.league, self.order
+        chosen = str(app.standings_sel.get(league) or "")
+        if chosen not in order:
+            chosen = next((one for one in app.cut_stars(facts) if one in order), order[0])
+            self.choose(chosen)
+        if self.rest[0] != (league, name, chosen):
+            self.rest = (league, name, chosen), time.monotonic()
+        return chosen
+
+    def choose(self, ident):
+        """Pick a team, on the tab's other pages too."""
+        app, league = self.app, self.app.league
+        app.standings_sel[league] = app._cut_facts[2].teams[ident]["team"]["id"]
+        app.cut_column.pop(league, None)
+        app._standings_follow = app.dirty = True
+
+    def step(self, many):
+        """The pick so many places down the table."""
+        chosen, order = str(self.app.standings_sel.get(self.app.league)), self.order
+        if chosen in order:
+            self.way = 1 if many > 0 else -1
+            self.choose(order[clamp(order.index(chosen) + many, 0, len(order) - 1)])
+
+    def open(self, ident):
+        """A team's page, over the tab."""
+        if ident in self.order:
+            self.app.open_standings_schedule(self.app._cut_facts[2].teams[ident]["team"])
+
+    def click(self, what, opens=False):
+        """A click picks a team, a second one opens its page; one on the conference's name opens
+        the c list. True when a page was opened."""
+        app = self.app
+        if what == "list":
+            app.open_group_picker()
+        elif what in self.order:                # else it is of the page before
+            again = app.clicked_again("standing", app.league, what) or opens
+            self.choose(what)
+            if again:
+                self.open(what)
+            return again
+        return False
+
+    def key(self, key):
+        """The page's keys: j k pick a team, enter opens its page, m a soccer club's squad, [ ] and
+        h l turn to the next conference, / finds a team, esc shows the whole league; PgDn, J and
+        End go on to the table with every column. True when it was one of those."""
+        app, league = self.app, self.app.league
+        ident = str(app.standings_sel.get(league))
+        if key in (curses.KEY_NPAGE, curses.KEY_END, ord("J"), ord("G")):
+            app.cut_turn(True)
+        elif key in HF_STEPS:
+            self.step(HF_STEPS[key])
+        elif key in HF_TURNS:
+            app.step_group(HF_TURNS[key])
+        elif key in (10, 13, curses.KEY_ENTER):
+            self.open(ident)
+        elif key == ord("m") and pro_soccer(league) and team_rosters(league) and \
+                ident in self.order:
+            app.open_roster(app._cut_facts[2].teams[ident]["team"])
+            app.roster["from"] = "standings"
+        elif key == ord("/"):
+            self.search()
+        elif key in (27, curses.KEY_BACKSPACE, 127, 8):
+            app.pick_group("")
+        else:
+            return False
+        return True
+
+    def search(self):
+        """/: finds a team by its name and picks it; one of another conference in that one."""
+        app, league, order = self.app, self.app.league, self.order
+        text = (app.prompt("find a team: ") or "").strip()
+        if not text or not order:
+            return
+        facts = app._cut_facts[2]
+        here = [facts.teams[ident] for ident in order]
+        team = sx_find([t["team"] for t in here], text) or \
+            sx_find([t["team"] for t in facts.teams.values()], text)
+        if not team:
+            app.status_message = f"No '{text}' in these standings."
+            return
+        ident = str(team["id"])
+        if ident not in order:                  # a division's for a division, else a conference's
+            level = [group_names(t["path"], league) for t in here[:1]][0]
+            name, there = app.group_filter.get(family(league)), group_names(
+                facts.teams[ident]["path"], league)
+            if there:
+                app.pick_group(there[min(len(there) - 1, level.index(name) if name in level
+                                         else len(there) - 1)])
+        self.choose(ident)
+        app.status_message = f"{team.get('name') or text}."
 
 
 # --------------------------------------------------------------------------
@@ -201371,6 +203062,7 @@ class App:
         self.po = PoScreen(self)        # Center Stage on the Playoffs tab (8.48.0)
         self.ma = MaScreen(self)        # The Main Event on the Overview (8.50.0)
         self.tb = TbScreen(self)        # a team's page in its two styles (8.54.0)
+        self.hf = HfScreen(self)        # the Standings of one conference (8.56.0)
         # Five by Five (8.47.0): the poll shown in each league and the team picked,
         # the league whose lists are open behind it, (league, team) whose page is
         # open over it; what is drawn this frame (facts, poll, pick), whether it
@@ -201441,6 +203133,9 @@ class App:
 
     def logo_ready(self):
         """Called from the logo thread: nudge the loop into a redraw."""
+        page = getattr(self, "hf", None)
+        if page and page.holds():
+            return                          # 8.56.0: it has one soon, which shows them all
         with self.fetcher.lock:
             self.fetcher.generation += 1
 
@@ -202777,9 +204472,11 @@ class App:
             return None
         if league == "csoft":
             # 7.0.0: no poll to read for softball, only the ranks ESPN prints on
-            # the day's games
-            return {e[side]["id"]: e[side]["rank"] for e in self.events
-                    for side in ("away", "home") if e[side].get("rank")}
+            # the day's games; 8.56.0: on the Standings the one the Cut Line goes by
+            kept = self._cut_facts if standings else None
+            return kept[2].polls["ranks"] if kept and kept[0][0] == league else {
+                e[side]["id"]: e[side]["rank"] for e in self.events
+                for side in ("away", "home") if e[side].get("rank")}
         if league == "cbase":
             poll = self.fetcher.get(("ncaapoll",), Loader("ncaa-api.henrygd.me",
                                                          ncaa_baseball_poll), ttl=6 * 3600)
@@ -204525,7 +206222,9 @@ class App:
                 if self.tab_name == "Boxscore" else None
             # 8.33.0: and the tables behind the Cut Line; 8.47.0: the lists behind
             # Five by Five
-            tables = self.league in (self.cut_more, self.rk_more) \
+            # 8.56.0: and those of each conference
+            tables = (self.league in (self.cut_more, self.rk_more),
+                      self.group_filter.get(family(self.league))) \
                 if self.tab_name in ("Standings", "Rankings") else None
             if self.tab_name in PO_TABS:        # 8.48.0: and the lists behind Center Stage
                 tables = self.po.lists == self.league
@@ -205238,6 +206937,7 @@ class App:
         self._sb_page, self._sb_was, self._sb_now = None, self._sb_now, None
         self.ma.begin()                     # 8.50.0
         self.tb.begin()                     # 8.54.0
+        self.hf.begin()                     # 8.56.0
         self._sx_drawn = self._sx_awaits = self.sx_due = None
         self._cut_drawn, self._cut_ready = None, False
         self._rk_drawn, self._rk_ready = None, False
@@ -206059,8 +207759,9 @@ class App:
             self.draw_team_page(top, height, width, team, caption,
                                 back=f"esc goes back to {back}.")
             return
-        if title == "Standings" and self.draw_cut(top, height, width):
-            return                      # 8.33.0: the tables are its second page
+        if title == "Standings" and (self.hf.draw(top, height, width) or not self.hf.ready and
+                                     self.draw_cut(top, height, width)):
+            return                      # 8.33.0, 8.56.0: the tables are their second page
         if title == "Standings":
             if self._cut_ready:         # the wheel comes back up too
                 self.wheel(top, top + height, 0, width, curses.KEY_DOWN, self.cut_wheel)
@@ -206091,7 +207792,8 @@ class App:
                 lines, spots, self._standings_picks, self._standings_order = view_now
                 ids = [str(team.get("id")) for team, _ in self._standings_order]
                 if str(self.standings_sel.get(self.league)) not in ids and ids:
-                    self.standings_sel[self.league] = self._standings_order[0][0]["id"]
+                    self.standings_sel[self.league] = self.standings_first(
+                        [team for team, _ in self._standings_order])
                     lines, spots, self._standings_picks, self._standings_order = \
                         college_standings_view(standings.data, self.league, inner_width,
                                                self.favorites, self.standings_sel[self.league],
@@ -206116,12 +207818,13 @@ class App:
                     self._standings_league = self.league     # a new league: show its pick
                     self._standings_follow = True
                 if spots and chosen not in [s["team"]["id"] for s in spots]:
-                    # nothing picked yet, or filtered away: the first team
+                    # nothing picked yet, or filtered away: your favourite, else the first
                     self._standings_follow = True
-                    self.standings_sel[self.league] = spots[0]["team"]["id"]
+                    first = self.standings_first([s["team"] for s in spots])
+                    self.standings_sel[self.league] = first
                     lines = render_standings(standings.data, self.league, table_w,
                                              self.favorites, group, self.filter_text,
-                                             selected=spots[0]["team"]["id"], spots=[],
+                                             selected=first, spots=[],
                                              logo_gap=gap, top25=top25,
                                              squeeze=self.league == "chky")
                 if pro_soccer(self.league) and not self.filter_text and not group and \
@@ -206167,7 +207870,7 @@ class App:
                 caption += f" · find '{self.filter_text}'"
             if spots:
                 if self._cut_ready:
-                    caption += " · PgUp: The Cut Line"
+                    caption += " · PgUp: " + ("Home Field" if self.hf.ready else "The Cut Line")
                 caption += " · enter: a team's page"
                 if self._standings_order:
                     caption += " · h / l: conference"
@@ -206936,7 +208639,7 @@ class App:
     def sb_coming(self):
         """Whether a page that a key asked for is on its way: the crawl along the foot waits for
         its frames, not they for it."""
-        return self.ma.coming() or self.tb.coming() or \
+        return self.ma.coming() or self.tb.coming() or self.hf.coming() or \
             self.tab_name == "Scoreboard" and time.monotonic() - self._sb_rest[1] < 3.0
 
     def sb_board(self, style, index, most):
@@ -207194,14 +208897,14 @@ class App:
 
     def draw_cut(self, top, height, width):
         """The Standings tab as the Cut Line (CutPage): True once drawn. False
-        where the tables are drawn instead: its second page, a search or a
-        picked conference, a terminal that shows no pictures, a window too small
-        for it, a league that has not played yet - or if it cannot be drawn,
-        which the bottom line says once a league."""
+        where the tables are drawn instead: its second page, a search, a
+        picked conference that Home Field cannot show, a terminal that shows no
+        pictures, a window too small for it, a league that has not played yet -
+        or if it cannot be drawn, which the bottom line says once a league."""
         league, across = self.league, width - 2
         self._cut_ready = False
         if not self.graphics.enabled or across < CUT_LEAST[0] or height < CUT_LEAST[1] or \
-                self.filter_text or self.group_filter.get(family(league)) or \
+                self.filter_text or self.hf.narrows or \
                 (self.graphics.placing and self.over_tab()):
             return False
         try:
@@ -207227,6 +208930,7 @@ class App:
             return False
         self._cut_drawn, self.under_stays = page, True
         self.draw_lines(lines, top, 1, height, across, 0)
+        self.hf.keep(across, height, lines)     # it stands until a conference's page is painted
         self.wheel(top, top + height, 0, width, lambda: self.cut_turn(True), lambda: None,
                    times=1)
         for first, last, left, right, ident, column in page.zones:
@@ -207350,6 +209054,13 @@ class App:
             if (rounds or None) != kept["rounds"]:
                 kept["rounds"] = rounds or None
         return kept
+
+    def standings_first(self, teams):
+        """The id of the team the tables start on, the same as on the Cut Line and Home Field: your
+        first favourite of them, else the first one (8.56.0)."""
+        ranks = [fav_rank(self.favorites, self.league, team) for team in teams]
+        own = [rank for rank in ranks if rank >= 0]
+        return teams[ranks.index(min(own)) if own else 0]["id"]
 
     def cut_stars(self, facts):
         """The ids of the league's favourites, in their order."""
@@ -210460,6 +212171,9 @@ class App:
     def group_tree(self):
         """[(outer heading, [names])] of the conferences and divisions."""
         members = dict(self.team_groups())
+        if self.tab_name == "Standings":        # 8.56.0: ESPN's tables of college baseball and
+            rows = standings_rows(self.load_standings().data)       # softball lack most of theirs
+            members = {ident: group_names(row[2], self.league) for ident, row in rows.items()}
         table = self.load_team_table().data if self.tab_name == "Stats" else None
         for team in (table or {}).get("teams") or []:
             if team.get("groups"):
@@ -210469,10 +212183,10 @@ class App:
             if not names:
                 continue
             outer = names[0]
-            tree.setdefault(outer, set())
-            if len(names) > 1:
-                tree[outer].update(names[1:])
-        return [(outer, sorted(inner)) for outer, inner in sorted(tree.items())]
+            tree.setdefault(outer, set()).add(tuple(names[1:]))
+        # 8.56.0: one that has all the teams of the conference it is in is none of its own
+        return [(outer, sorted({name for names in inner for name in names})
+                 if len(inner) > 1 else []) for outer, inner in sorted(tree.items())]
 
     def open_group_picker(self):
         if self.tab_name not in ("Scoreboard", "Stats", "Betting", "Standings"):
@@ -210490,7 +212204,8 @@ class App:
         college = self.league in COLLEGE_LEAGUES
         if flat or college:
             items.append({"label": "Conferences" if college
-                          else "Groups" if is_olympic(self.league) else "Divisions",
+                          else "Groups" if is_olympic(self.league) else
+                          "The table" if self.league in HF_WHOLE else "Divisions",
                           "action": None})
             if college:
                 # the ranked teams, picked like any conference
@@ -210537,8 +212252,9 @@ class App:
             return
         fam = family(self.league)
         current = self.group_filter.get(fam, "")
-        index = choices.index(current) if current in choices else 0
+        index, tables = choices.index(current) if current in choices else 0, self.cut_more
         self.pick_group(choices[(index + delta) % len(choices)])
+        self.cut_more = tables              # from one conference's table to the next one's
         self.stats_sel[self.league] = 0
 
     def group_selector_line(self, width):
@@ -210575,8 +212291,9 @@ class App:
             self.group_filter.pop(fam, None)
         self.selected_id = None
         self.selected_index = 0
-        self.scroll["Scoreboard"] = 0
-        self.scroll["Stats"] = 0
+        self.scroll["Scoreboard"] = self.scroll["Stats"] = self.scroll["Standings"] = 0
+        self.cut_more, self._cut_moved = None, False            # it opens on Home Field (8.56.0)
+        self._standings_follow = True
         self.stats_sel[self.league] = 0
         self.status_message = f"Showing {short_group(name, self.league)} only." if name \
             else "Showing every team."
@@ -218378,11 +220095,21 @@ class App:
 
     def handle_standings_key(self, key):
         """j / k pick a team in the standings and enter opens its whole
-        schedule; there, esc or backspace come back."""
+        schedule; there, esc or backspace come back. [ and ] show one conference
+        or division after another (8.56.0)."""
         if self.standings_team and self.standings_team[0] == self.league:
             if key in (27, curses.KEY_BACKSPACE, 127, 8):
                 return self.close_team_page()
             return self.handle_team_key(key, self.standings_team[1])
+        if self.hf.up():                                # 8.56.0
+            return self.hf.key(key)
+        if key in (ord("["), ord("]")):
+            if self.group_tree():
+                self.step_group(1 if key == ord("]") else -1)
+                return True
+            if not self.load_standings().data:
+                self.status_message = "Still loading the conference list - try again in a moment."
+                return True
         if self._cut_drawn:
             return self.handle_cut_key(key)             # 8.33.0
         if self.cut_back(key):
@@ -218718,6 +220445,17 @@ class App:
             if not team_schedules(league):
                 return [("esc", "standings"), ("1", "games")] + tail
             return self.team_page_hints([("esc", self.tb.leads())]) + tail
+        if tab == "Standings" and self.hf.up():         # 8.56.0
+            hints = [("j/k", "team")]
+            if team_schedules(league):
+                hints += [("enter", "team page")]
+            if pro_soccer(league) and team_rosters(league):
+                hints += [("m", "squad")]
+            hints += [("esc", "the cut line")] if league in HF_WHOLE else [
+                ("[ ]", "conference" if college else "division"), ("c", "the list"),
+                ("esc", "every team")]
+            return hints + [("PgDn", "every column"), ("/", "find"), ("p", "league"),
+                            ("r", "refresh")] + tail
         if tab == "Standings" and self._cut_drawn:
             hints = [("j/k", "team")]
             if not is_olympic(league) and len(self._cut_drawn.columns) > 1:
@@ -218727,13 +220465,17 @@ class App:
             if pro_soccer(league) and team_rosters(league):
                 hints += [("m", "squad")]
             hints += [("PgDn", "every table"), ("/", "find")]
-            hints += [("c", "conference" if college else "division")] if grouped else (
-                [("c", "group")] if is_olympic(league) else [])
+            if league in HF_WHOLE:
+                hints += [("[ ]", "home field")]
+            elif grouped:
+                hints += [("[ ]", "conference" if college else "division"), ("c", "the list")]
+            elif is_olympic(league):
+                hints += [("c", "group")]
             return hints + [("p", "league"), ("r", "refresh")] + tail
         if tab == "Standings":
             hints = [("j/k", "team")]
             if self._cut_ready and self.cut_more == league:
-                hints = [("PgUp", "the cut line")] + hints
+                hints = [("PgUp", "home field" if self.hf.ready else "the cut line")] + hints
             if league in ("nhl", "ahl") + STANDINGS_EXTRA_LEAGUES:
                 hints += [("J/K", "scroll")]
             if team_schedules(league):
@@ -218743,8 +220485,8 @@ class App:
             if getattr(self, "_standings_order", None):
                 hints += [("h/l", "conference")]
             hints += [("/", "find")]
-            if grouped:
-                hints += [("c", "conference" if college else "division")]
+            if grouped and league not in HF_WHOLE:
+                hints += [("[ ]", "conference" if college else "division"), ("c", "the list")]
             elif is_olympic(league):
                 hints += [("c", "group")]
             return hints + [("p", "league"), ("r", "refresh")] + tail
