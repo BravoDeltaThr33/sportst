@@ -149165,12 +149165,15 @@ class UlGame(SbGame):
             return
         drives = [group for group in facts.groups if group["side"] and group["x0"] is not None]
         drive = drives[-1] if self.live and drives else None
-        done = next((play for play in reversed(drive["own"] if drive else ()) if play.scored), None)
+        scored = [play for play in (drive["own"] if drive else ())
+                  if play.scored and play.spot.get("x0") is not None]
+        done = max(scored, key=lambda play: (play.points, play.n), default=None)    # never the try
         if done:
             if sum(done.score or ()) > self.total:      # the scoreboard has not got it yet
                 self.ball, self.spot = None, {}
             halves = {(number > self.regular // 2) + (number > self.regular)
                       for number in (self.period, drive["number"] or 0)}
+            drive = dict(drive, own=[play for play in drive["own"] if play.n <= done.n])
             if self.spot.get("yardLine") is not None or len(halves) > 1:
                 drive = done = None             # the next series has begun, or the next half
         elif drive and not drive["live"]:
@@ -150645,7 +150648,8 @@ def ul_scores(page, game, cam, foot):
     near one, from where it began to the end zone or between the posts, the scorer's face on
     it."""
     pic, pins, ceiling = page.pic, [], page.far
-    scores = game.plays_.scores if game.plays_ else ()          # (none until the game file is here)
+    scores = [play for play in (game.plays_.scores if game.plays_ else ())  # (no game file yet)
+              if not play.title.startswith("TWO-POINT")]
     ul_posts(cam, page.far)
     for side, team, hue, lit in (("away", game.away, page.hues[0], page.lit[0]),
                                  ("home", game.home, page.hues[1], page.lit[1])):
@@ -150680,9 +150684,12 @@ def ul_scored(cam, play, lane, ceiling):
     if play.kind == "pass":
         high = clamp(abs(goal - a) * 0.22, 2.0, 7.0)
         path = cam.flight((a, lane), (goal, lane), high, ceiling)
-    words = "RETURN" if ul_taken(play) else {"run": "RUN", "pass": "CATCH"}.get(play.kind, "RETURN")
-    words = f"{int(round(abs(line - a)))}-YD {words}"
-    return path, 4.4, a, goal, "SAFETY" if "SAFETY" in play.title else words
+    what = "" if ul_taken(play) else {"run": "RUN", "pass": "CATCH"}.get(play.kind, "")
+    back = play.spot.get("back")
+    words = "SAFETY" if "SAFETY" in play.title else \
+        f"{int(round(abs(line - a)))}-YD {what}" if what else \
+        f"{back}-YD RETURN" if back else "TOUCHDOWN"        # a loose ball in the end zone
+    return path, 4.4, a, goal, words
 
 
 def ul_posts(cam, ceiling):
