@@ -74271,7 +74271,8 @@ INFO_GAME_CENTER = [
                          "happened. Football: the drive on now, throws as arcs, runs "
                          "along the grass, the last play gold under who made it, the "
                          "ball's line blue, the line to gain yellow, the down on an arrow "
-                         "pointing their way; at the half and after the final, every "
+                         "pointing their way; a drive that scored stays until the "
+                         "kickoff, and at the half and after the final there is every "
                          "score. Basketball: each shot, ● in, × out, and each side's last "
                          "two baskets. Hockey: shots on goal, goals glowing red under the "
                          "scorer. Soccer: each shot and where it went. Baseball: each hit "
@@ -148917,6 +148918,14 @@ class UlGame(SbGame):
             self.timeouts[side] = left, 3
         if self.bits.get("ball") in self.sides:
             self.ball = self.sides[self.bits["ball"]]
+        if self.sport == "football" and not (self.needs() or
+                                             self.spot.get("down") in (1, 2, 3, 4)):
+            # between a score and the next series ESPN has the ball where it is kicked off from
+            self.spot = {key: value for key, value in self.spot.items()
+                         if key not in ("yardLine", "distance")}
+        elif self.sport == "football" and not self.ball:    # just kicked off: whoever caught it
+            holds = str(dig(self.spot, "lastPlay", "end", "team", "id", default="") or "none")
+            self.ball = {team.id: team for team in self.sides.values()}.get(holds)
         if self.rest:
             self.ball, self.spot = None, {}
 
@@ -149140,7 +149149,7 @@ class UlGame(SbGame):
     def read_field(self):
         """Where things happened, by sport: see each reader. `recent`: the plays worth telling,
         the newest first; `tries`: the goals in a hockey shootout so far, the visitors' first."""
-        self.shots, self.goals_, self.drive, self.tries = [], [], None, None
+        self.shots, self.goals_, self.drive, self.done, self.tries = [], [], None, None, None
         self.bases, self.batter, self.pitcher, self.hits, self.recent = {}, None, None, [], []
         facts = self.plays_
         if not facts:
@@ -149150,12 +149159,23 @@ class UlGame(SbGame):
         getattr(self, "field_" + self.sport)(facts)
 
     def field_football(self, facts):
-        """`drive`: the one that is on, its plays in `own`."""
+        """`drive`: the one that is on, its plays in `own`; after a score the one that made it,
+        until somebody has the ball again: `done` is the play that scored."""
         if self.rest:
             return
         drives = [group for group in facts.groups if group["side"] and group["x0"] is not None]
-        if self.live and drives and drives[-1]["live"]:
-            self.drive = drives[-1]
+        drive = drives[-1] if self.live and drives else None
+        done = next((play for play in reversed(drive["own"] if drive else ()) if play.scored), None)
+        if done:
+            if sum(done.score or ()) > self.total:      # the scoreboard has not got it yet
+                self.ball, self.spot = None, {}
+            halves = {(number > self.regular // 2) + (number > self.regular)
+                      for number in (self.period, drive["number"] or 0)}
+            if self.spot.get("yardLine") is not None or len(halves) > 1:
+                drive = done = None             # the next series has begun, or the next half
+        elif drive and not drive["live"]:
+            drive = None
+        self.drive, self.done = drive, done
         holds = next((side for side, team in self.sides.items() if team is self.ball), "")
         if self.live and holds and self.spot.get("yardLine") is not None and self.needs() and (
                 not self.drive or self.drive["side"] != holds):
@@ -149541,7 +149561,8 @@ def ul_way(game, plays):
 def ul_spot(game, plays):
     """Where the ball is, in yards from the visitors' goal line."""
     ball = game.spot.get("yardLine")
-    return 100.0 - float(ball) if ball is not None else plays[-1].spot["x1"]
+    return 100.0 - float(ball) if ball is not None else \
+        next((play.spot["x1"] for play in reversed(plays) if play.spot.get("x1") is not None), 50.0)
 
 
 def ul_arrow(game, plays):
@@ -150494,17 +150515,21 @@ def ul_yards(one, two, way):
 
 
 def ul_drive(page, game, cam, plays, ceiling):
-    """A drive on the field: throws as arcs, runs along the ground, the line to gain, the ball.
-    No throw goes over row `ceiling`."""
-    pic, team, lane = page.pic, game.sides[game.drive["side"]], 28.5
-    hue = page.hues[team is game.home]
+    """A drive on the field: throws as arcs, runs along the ground, the line to gain, the ball;
+    of one that is over, how it scored. No throw goes over row `ceiling`."""
+    pic, team, lane, k = page.pic, game.sides[game.drive["side"]], 28.5, page.scale
+    hue, lit = page.hues[team is game.home], page.lit[team is game.home]
     way, ball = ul_way(game, plays), ul_spot(game, plays)
-    lit = page.lit[team is game.home]
+    # (a catch or a run into the end zone and a safety are drawn like any other play)
+    score = game.done if game.done and (game.done.kind not in ("pass", "run", "sack") or
+                                        ul_taken(game.done)) else None
+    ball = score.spot["x0"] if score else ball
     begun = plays[0].spot.get("x0") if plays else None
     begun = ball if begun is None else begun
     cam.box(min(begun, ball), lane - 2.6, max(begun, ball), lane + 2.6, lit, 0.26)  # the ground
     cam.line([(begun, 0.5), (begun, 52.8)], lit, 0.60, 0.80)
-    cam.line([(ball, 0), (ball, 53.3)], "3FA2FF", 0.75, 0.95)
+    if not game.done:
+        cam.line([(ball, 0), (ball, 53.3)], "3FA2FF", 0.75, 0.95)
     goal, words = ball + way * float(game.spot.get("distance") or 0), game.needs()
     if goal != ball and 0 < goal < 100 and "GOAL" not in words:
         cam.line([(goal, 0), (goal, 53.3)], "FFD91F", 0.75, 0.95)
@@ -150516,23 +150541,42 @@ def ul_drive(page, game, cam, plays, ceiling):
         cam.line(shape, SB_WHITE, 0.42, 0.95, True)
         cam.words(words, (tail + neck) / 2.0, 6.9, 6.6, SB_WHITE, 1.0, 18)
         page.spots["down"] = sorted((cam.at(tail, 3.2)[0], cam.at(tip, 6.9)[0]))
-    moves = [play for play in plays if play.kind != "incomplete" and None not in (
-        play.spot.get("x0"), play.spot.get("x1")) and play.spot["x0"] != play.spot["x1"]]
-    last = next((play for play in reversed(moves) if play.kind in ("pass", "run", "sack")), None)
-    taken = []                                  # the yard numbers on the turf, that no words cover
+    moves = [play for play in plays if play is not score and play.kind != "incomplete" and
+             None not in (play.spot.get("x0"), play.spot.get("x1")) and
+             play.spot["x0"] != play.spot["x1"]]
+    last = None if score else next((play for play in reversed(moves)
+                                    if play.kind in ("pass", "run", "sack")), None)
+    taken, turf = [], []                        # what no words cover, and the yard numbers
     for yard in range(10, 100, 10):
         x, y, wide = *cam.at(yard, 44.6), cam.scale(44.6) * 3.6
-        taken.append((x - wide, y - 1.0, x + wide, y + 1.0))
-    if last:                                    # nor whoever made the last play and their name
-        x, y = cam.at(last.spot["x1"], lane)
-        a, b = 48 * page.scale / 11, 48 * page.scale / 22
-        taken.append((x - a, y - 4.5 * page.scale - b, x + a, y))
+        turf.append((x - wide, y - 1.0, x + wide, y + 1.0))
+    star, end, told, name = None, None, "", ""
+    if score:
+        path, thick, first, end, told = ul_scored(cam, score, lane, ceiling)
+        star, team = game.maker(score, score.scored), game.sides[score.scored]
+        if told.endswith("FG"):                 # the kicker where the ball was kicked
+            end = first
+            ul_posts(cam, page.far)
+        pic.beam(path, "FFD23F", thick + 2.0, 1.2)
+        pic.disc(*cam.at(first, lane), 4.6, SB_WHITE, "0A0D12", 1.0, 1.4)
+        taken += [(x - 0.4, y - 0.2, x + 0.4, y + 0.2) for x, y in path]
+    elif last:
+        end, star = last.spot["x1"], game.maker(last)
+        told = ul_yards(last.spot["x0"], end, way)
+        told += "" if not last.scored else " SAFETY" if "SAFETY" in last.title else " TD"
+    if end is not None:                         # whoever made the last play, and their name
+        x, y = cam.at(end, lane)
+        taken.append((x - 48 * k / 11, y - 4.5 * k - 48 * k / 22, x + 48 * k / 11, y))
+    if star or score:
+        name = f"{ul_who(star, team)}  {told}"
+        plate = ul_tag(page, x, y - 5.4 * k, name, 4.9 * k)
+        taken.append(plate)
+    notes = []                                  # the other plays' few words, over all the lines
     for one, two in zip(moves, moves[1:]):      # what a flag moved the ball between two plays
         a, b = one.spot["x1"], two.spot["x0"]
         if abs(a - b) >= 2:
             pic.beam([cam.at(a, lane), cam.at(b, lane)], "FFE14A", 3.6, 0.7)
-            ul_gain(pic, [cam.at(a + (b - a) * part, lane) for part in (0.5, 0.3, 0.7)], "FLAG",
-                    "FFE14A", taken)
+            notes.append(([cam.at(a + (b - a) * part, lane) for part in (0.5, 0.3, 0.7)], "FLAG"))
     for play in moves:
         a, b, new = play.spot["x0"], play.spot["x1"], play is last
         tone, thick, words = ("FFD23F", 5.6, "") if new else (lit, 4.0, ul_yards(a, b, way))
@@ -150543,47 +150587,57 @@ def ul_drive(page, game, cam, plays, ceiling):
             pic.line([cam.at(a, lane), cam.at(b, lane)], "000000", thick * 1.4, 0.28)
             pic.beam(path, tone, thick, 1.2 if new else 0.7)
             flat = sorted(path[4:-4], key=lambda spot: spot[1])
+            if new:                             # and the newest throw
+                taken += [(x - 0.4, y - 0.2, x + 0.4, y + 0.2) for x, y in path]
         elif play.kind == "penalty":
             pic.line([cam.at(a, lane), cam.at(b, lane)], "FFE14A", 3.0, 0.9)
-            tone, words = "FFE14A", "FLAG"
+            words = "FLAG"
         else:
             pic.beam([cam.at(a, lane), cam.at(b, lane)], tone, thick * 1.3, 0.8)
         if words:
-            ul_gain(pic, flat, words, "FFE14A" if words == "FLAG" else SB_WHITE, taken)
+            notes.append((flat, words))
+    for flat, words in notes:
+        ul_gain(pic, flat, words, "FFE14A" if words == "FLAG" else SB_WHITE, taken, turf)
     for play in moves:
         for spot in (play.spot["x0"], play.spot["x1"]):
             pic.disc(*cam.at(spot, lane), 4.6, SB_WHITE, "0A0D12", 1.0, 1.4)
-    if not last or abs(last.spot["x1"] - ball) >= 1.5:      # where the next play begins
-        ul_leather(pic, *cam.at(ball, lane), 22 * page.scale)
-    one = game.maker(last) if last else None
-    if one:
-        end, k = last.spot["x1"], page.scale
-        x, y = cam.at(end, lane)
-        page.pin(x, y, one, game.sides.get(one["side"]) or team, hue, 44.0 * k, 4.5 * k, "FFD23F")
-        ul_tag(page, x, y - 5.4 * k, f"{ul_last_name(one)}  {ul_yards(last.spot['x0'], end, way)}",
-               4.9 * k)
+    if not game.done and (not last or abs(end - ball) >= 1.5):  # where the next play begins
+        ul_leather(pic, *cam.at(ball, lane), 22 * k)
+    if name:
+        side = game.sides.get(star["side"]) or team if star else team
+        page.pin(*cam.at(end, lane), star, side, page.hues[team is game.home], 44.0 * k, 4.5 * k,
+                 "FFD23F")
+        ul_name(pic, plate, name)
 
 
-def ul_gain(pic, spots, words, tone, taken):
-    """A play's few words over it, at the first of `spots` where they cover nothing `taken`."""
+def ul_gain(pic, spots, words, tone, taken, turf):
+    """A play's few words over it, at the first of `spots` where they cover nothing `taken`, and
+    none of the numbers on the `turf` if that can be; where all are taken they are left out."""
     size = 0.98
     wide = sb_wide(words, size, 19) + 0.2
     boxes = [(x - wide / 2, y - 1.42, x + wide / 2, y - 0.42) for x, y in spots]
-    box = next((one for one in boxes if not any(ul_covers(one, other) for other in taken)),
-               boxes[0])
-    taken.append(box)
-    pic.type(box[0], box[1], wide, size, words, tone, align=0.5, brush=19, shadow=("000000", 2.4),
-             edge=("07130A", 1.4))
+    boxes = [one for one in boxes if not any(ul_covers(one, other) for other in taken)]
+    if boxes:
+        box = next((one for one in boxes if not any(ul_covers(one, other) for other in turf)),
+                   boxes[0])
+        taken.append(box)
+        pic.type(box[0], box[1], wide, size, words, tone, align=0.5, brush=19,
+                 shadow=("000000", 2.4), edge=("07130A", 1.4))
 
 
 def ul_tag(page, x, y, words, aside):
-    """A name on a dark plate beside a pin."""
-    pic, size = page.pic, 1.1
-    wide = sb_wide(words, size, 19) + 1.7
+    """Where a name beside a pin goes: (left, top, right, foot)."""
+    wide = sb_wide(words, 1.1, 19) + 1.7
     at = x - aside - wide if x + aside + wide > page.W - 0.6 else x + aside
-    pic.rect(at, y, wide, size + 0.66, "080B10", 0.90, 4)
-    pic.rect(at, y, 0.32, size + 0.66, "FFD23F")
-    pic.type(at + 0.85, y + 0.33, wide - 1.5, size, words, SB_WHITE, brush=19)
+    return at, y, at + wide, y + 1.76
+
+
+def ul_name(pic, box, words):
+    """A name on a dark plate."""
+    x, y, right, foot = box
+    pic.rect(x, y, right - x, foot - y, "080B10", 0.90, 4)
+    pic.rect(x, y, 0.32, foot - y, "FFD23F")
+    pic.type(x + 0.85, y + 0.33, right - x - 1.5, 1.1, words, SB_WHITE, brush=19)
 
 
 def ul_scores(page, game, cam, foot):
@@ -150592,26 +150646,14 @@ def ul_scores(page, game, cam, foot):
     it."""
     pic, pins, ceiling = page.pic, [], page.far
     scores = game.plays_.scores if game.plays_ else ()          # (none until the game file is here)
-    ul_posts(cam)
+    ul_posts(cam, page.far)
     for side, team, hue, lit in (("away", game.away, page.hues[0], page.lit[0]),
                                  ("home", game.home, page.hues[1], page.lit[1])):
         some = [play for play in scores if play.scored == side and play.spot.get("x0") is not None]
-        way, line = (1, 100.0) if side == "away" else (-1, 0.0)
         for n, play in enumerate(some):
-            lane, a = 47.5 - n * 42.0 / max(3, len(some) - 1), play.spot["x0"]
-            if play.kind == "interception" or play.spot.get("back"):
-                a = play.spot.get("catch") if play.spot.get("catch") is not None else a
-            goal, tone = line + 3.0 * way, "FFD23F" if play is scores[-1] else lit
-            if play.kind == "fieldgoal":
-                path = cam.flight((a, lane), (line + 10 * way, 26.65), 9.0, ceiling - 0.2, lift=5.0)
-                words, thick = f"{play.spot.get('kick') or ''}-YD FG", 2.6
-            else:
-                path, thick = [cam.at(a, lane), cam.at(goal, lane)], 4.4
-                if play.kind == "pass":
-                    high = clamp(abs(goal - a) * 0.22, 2.0, 7.0)
-                    path = cam.flight((a, lane), (goal, lane), high, ceiling)
-                words = f"{int(round(abs(line - a)))}-YD " + \
-                    {"run": "RUN", "pass": "CATCH"}.get(play.kind, "RETURN")
+            lane = 47.5 - n * 42.0 / max(3, len(some) - 1)
+            path, thick, a, goal, words = ul_scored(cam, play, lane, ceiling)
+            tone = "FFD23F" if play is scores[-1] else lit
             pic.beam(path, tone, thick, 0.8)
             pic.disc(*cam.at(a, lane), 5.0, SB_WHITE, "0A0D12", 1.0, 1.4)
             one, inside = game.maker(play, side), play.kind != "fieldgoal" and abs(goal - a) > 24
@@ -150620,15 +150662,41 @@ def ul_scores(page, game, cam, foot):
     ul_pins(page, pins, ceiling - 0.6, foot, 31.0 if len(pins) < 9 else 27.0, 5.0)
 
 
-def ul_posts(cam):
-    """The goal posts at the back of both end zones."""
+def ul_taken(play):
+    """Whether the side without the ball took it all the way."""
+    return play.scored != play.side and "SAFETY" not in play.title
+
+
+def ul_scored(cam, play, lane, ceiling):
+    """A score along `lane`: (its path, how thick, from which yard, to which, what it was)."""
+    way, line = (1, 100.0) if play.scored == "away" else (-1, 0.0)
+    a, goal = play.spot["x0"], line + 3.0 * way
+    if play.kind == "interception" or play.spot.get("back"):
+        a = play.spot.get("catch") if play.spot.get("catch") is not None else a
+    if play.kind == "fieldgoal" and play.scored == play.side:
+        path = cam.flight((a, lane), (line + 10 * way, 26.65), 9.0, ceiling - 0.2, lift=5.0)
+        return path, 2.6, a, goal, f"{play.spot.get('kick') or ''}-YD FG"
+    path = [cam.at(a, lane), cam.at(goal, lane)]
+    if play.kind == "pass":
+        high = clamp(abs(goal - a) * 0.22, 2.0, 7.0)
+        path = cam.flight((a, lane), (goal, lane), high, ceiling)
+    words = "RETURN" if ul_taken(play) else {"run": "RUN", "pass": "CATCH"}.get(play.kind, "RETURN")
+    words = f"{int(round(abs(line - a)))}-YD {words}"
+    return path, 4.4, a, goal, "SAFETY" if "SAFETY" in play.title else words
+
+
+def ul_posts(cam, ceiling):
+    """The goal posts at the back of both end zones, none higher than row `ceiling`."""
+    high = 11.0
+    while high > 5.0 and min(cam.at(110.0, v, high)[1] for v in (23.6, 29.7)) < ceiling:
+        high -= 0.25
     for at in (-10.0, 110.0):
         bar = [cam.at(at, 23.6, 3.4), cam.at(at, 29.7, 3.4)]
         for tone, thick in (("5A4708", 6.0), ("FFD72E", 3.6)):
             cam.pic.line([cam.at(at, 26.65), cam.at(at, 26.65, 3.4)], tone, thick)
             cam.pic.line(bar, tone, thick)
             for v in (23.6, 29.7):
-                cam.pic.line([cam.at(at, v, 3.4), cam.at(at, v, 11.0)], tone, thick * 0.8)
+                cam.pic.line([cam.at(at, v, 3.4), cam.at(at, v, high)], tone, thick * 0.8)
 
 
 # -- basketball's
