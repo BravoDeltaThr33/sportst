@@ -210334,6 +210334,19 @@ class App:
                 self.end_sync()
 
     def ul_lay(self, whole=False):
+        """What moves on the page as it is now (ul_move). Where that cannot be done the page
+        stands still until there is a new one: never a crash."""
+        shown = self._ul_shown
+        try:
+            if not shown.get("still"):
+                self.ul_move(whole)
+                return
+        except Exception:  # noqa: BLE001 - what moves on it must never cost the app
+            shown["still"] = True
+        self.ul_due = None
+        self.ul_lift()
+
+    def ul_move(self, whole=False):
         """The moving parts of the page as they are now. Of a page that has just come they are
         laid when their sheet is made, which is done off the main thread; meanwhile those that
         the sheet before has too go on. `whole`: all of them again, not only what changed."""
