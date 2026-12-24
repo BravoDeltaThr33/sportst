@@ -51689,7 +51689,8 @@ def _season_game(event, team_id, draw="T"):
         if str(dig(side, "team", "id", default="")) != str(team_id):
             full = clean(dig(side, "team", "displayName", default="") or "")
             continue
-        for entry in side.get("record") or side.get("records") or []:
+        told = side.get("record")       # on a playoff day's scoreboard the series: "1-1"
+        for entry in told if told and isinstance(told, list) else side.get("records") or []:
             if entry.get("type") in ("total", "ytd"):
                 record = str(entry.get("displayValue") or "").split(",")[0]
                 break
@@ -149759,7 +149760,7 @@ class TbScreen:
 
     def today(self, league, ident):
         """The team's games on the scoreboard and today's slate as its schedule has them."""
-        rows = raf_on_board(self.app.rk_board(), league, ident)
+        rows = self.safe(lambda: raf_on_board(self.app.rk_board(), league, ident), [])
         seen = tuple(sorted((game["id"], game["state"], str(game["us"]), str(game["them"]),
                              game["detail"]) for game in rows))
         return self.once(("today", league, ident), (seen,), lambda: rows, [])
