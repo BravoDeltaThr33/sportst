@@ -206,7 +206,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **The Game Center (Z).** Any game full screen and live, in three styles to pick from (Y) for every sport and league. Under the Lights puts you in the stands at night: the field, court, ice, pitch or diamond as wide as the screen, with every drive, shot, goal and hit drawn where it happened and the players' photos on it, under both teams' scores and the clock in light bulbs. Broadcast and Square cards set the same game out in parts: the drive chart, the shot charts, the timeline, the win probability, the numbers. A scoring team's logo glows, a player's new numbers light up, new shots blink, and the mark of the team with the ball pulses. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a Stats tab in three styles (every stat of every team on one big board, each sport with a set of its own; the leaders on trading cards; one team in power meters), each team's players, standings that open on who would get in if the season ended today, with every conference and division on a page of its own, the picked team in its stadium beside the table in the teams' colours, the playoffs on one stage, the bracket closing in on the league's own trophy with every team's chance (or the odds, or the score) on it, with the championship odds behind it, and filters by conference, division and the Top 25.
-- **Every team:** a team page in two styles to pick from (Y): Full House, its own stadium or arena with the next game, the table, its best players and every game of the season in front of it, and On Deck, five decks of cards to flip through (games, months, rivals, stars, numbers); and its Roster (M) in two more: The Locker Room, everybody's jersey in a stall with the picked player's open in the middle, or The Depth Chart, the starters at their places on their own field, court, ice, pitch or diamond with who is next under each.
+- **Every team:** a team page in two styles to pick from (Y): Full House, its own stadium or arena (in a photo of your own, if you keep one) with the next game, the table, its best players and every game of the season in front of it, and On Deck, five decks of cards to flip through (games, months, rivals, stars, numbers); and its Roster (M) in two more: The Locker Room, everybody's jersey in a stall with the picked player's open in the middle, or The Depth Chart, the starters at their places on their own field, court, ice, pitch or diamond with who is next under each.
 - **College rankings:** every ranked team of a college sport as a card, five to a row, beside a poster of the picked one: its place in every poll and computer ranking and in each week's poll, its last game and the next, and its best players.
 - **Betting:** every sportsbook's line (averaged, the best price, or one book) and the Kalshi and Polymarket exchanges' prices, the public's bets and money, line moves, Kalshi's price, sportst's own projection (a fair line from the books and the exchanges, moved by ESPN's predicted margin and adjusted ratings only as far as each has earned on past games, and by what still moves a line before the close: rest, back-to-backs, the wind at the start and the news) with value picks rated out of five stars at one of three levels of aggressiveness (Baseline, More aggressive, Most aggressive) and an edge too big to trust checked against the news, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs or from cron (had you bet them, won or lost, by how much and how each settled), each pick measured against the closing line with sportst's track record kept, and Ask Kim ($) for the week's three best bets; five styles to pick from (Y) for every sport and league: the Ledger, the Face-off, the Bet slips, the Stadium board and the Report.
 - **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
@@ -306,7 +306,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.56.0
+sportst --version               # sportst 8.56.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -359,7 +359,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.56.0
+py sportst --version            # sportst 8.56.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -374,7 +374,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.55.0 to 8.56.0)
+### Upgrading from an earlier version (for example 8.56.0 to 8.56.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -398,10 +398,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.56.0
+sportst --version               # sportst 8.56.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.56.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.56.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -420,7 +420,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.config/sportst/config.json` | settings and favorite teams |
 | `~/.cache/sportst/lines.json` | betting-line history |
 | `~/.cache/sportst/places.json` | where each football venue's town is, from Open-Meteo's geocoder, for the weather at a game's start; looked up once each |
-| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, in players/, as are the photos of the teams' grounds, about 2 MB each), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
+| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
 | `~/.cache/sportst/ncaa-icehockey-men-stats.json`, `mls-team-stats.json`, `nwsl-team-stats.json` and `epl-team-stats.json` | college hockey's, MLS's, the NWSL's and the Premier League's team stats, kept for 6 hours |
@@ -430,7 +430,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.cache/sportst/rankings-cfb.json` (`-cbb`, `-wcbb`, `-chky`, `-cbase`, `-csoft`), `rankings-cbase-late.json` and `rankings-csoft-late.json` | every week of the season's polls, for Rankings, each asked for once; baseball's and softball's NCAA tournament after the regionals |
 | `~/.cache/sportst/golf-course-*.json`, `golf-draw-*.png` and `golf-courses-YEAR.v1.json` | each golf course's map from OpenStreetMap where sportst does not carry it (kept a month), its drawing for the course's pop-up, and which of the season's courses are drawn |
 
-sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies and of the College Football Playoff's (section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
+sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies and of the College Football Playoff's, and `~/.local/share/sportst/grounds/`, where you can keep your own of the teams' stadiums and arenas (both in section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
 
 ### If something goes wrong
 
@@ -731,7 +731,7 @@ PgDn goes on to the full tables and PgUp comes back. The Cut Line is drawn with 
 
 **Home Field** is one conference or division, once c, or [ and ], has picked it:
 
-- **The picked team** at the left, on its own ground: its logo, its best player and the number that makes them that, its place, its record or its points, how far ahead or behind it is and where that leaves it for the playoffs. Along the foot its next game, its last six, and how it did against each of the others.
+- **The picked team** at the left, on its own ground (the photo a team's page has, below): its logo, its best player and the number that makes them that, its place, its record or its points, how far ahead or behind it is and where that leaves it for the playoffs. Along the foot its next game, its last six, and how it did against each of the others.
 - **The whole table** at the right, a band a team in its own colours, with the line the playoffs begin at across it: what the table goes by, how far each is behind (in the NFL's, MLB's and NHL's conferences: from the line), the streak and the next game. A small division's bands are taller, with the records at home, on the road and in the division in them.
 
 It opens on your favorite in that conference, else on its first team. j and k go down the table and the poster follows, [ and ] turn to the next conference or division, / finds a team in any of them, enter opens the team's page, and esc goes back to the whole league. A college table goes by the record in the conference, hockey's and soccer's by points; college baseball and softball show the share of conference games won until every team's schedule is in, a few seconds after the page, and c lists the conferences ESPN has standings for. The NWSL and the Premier League, which have neither, show their whole table that way. PgDn has the table with every column. The page needs pictures too, and a window of 135x36 (138x38 with CRT mode on); anywhere else that table is all there is.
@@ -746,7 +746,7 @@ It opens on your favorite in that conference, else on its first team. j and k go
 
 **A team's page.** Enter (or a second click) on a team opens its page, in one of two styles, the same in every league; Y switches between them and Settings keeps the choice (Game day → Team page style). M opens the team's Roster (below). A team on Rankings or Favorites opens the same page, and esc goes back to where it was opened.
 
-**Full House**, the page sportst opens with, is the team at home. Its own stadium, arena or ballpark fills the page, in ESPN's photo of it; where there is none, or only one of a ground the team has left, the ground is painted: the field, the court, the ice or the diamond under the lights, with the stands full of the team's colours. In front of it:
+**Full House**, the page sportst opens with, is the team at home. Its own stadium, arena or ballpark fills the page, in ESPN's photo of it, or in one of your own that you keep for it (section 14, "Your own photos of the grounds"); where there is neither, or ESPN has only one of a ground the team has left, the ground is painted: the field, the court, the ice or the diamond under the lights, with the stands full of the team's colours. In front of it:
 
 | On the page | Shows |
 | --- | --- |
@@ -1466,6 +1466,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 
 - **the rail:** the screens, the leagues' logos in one colour and the day's scores, in light capitals;
 - **the wordmark:** sportst. over its two racing stripes at the top of the rail, drawn at the terminal's own cell size, and its five turns into a league's name (in the Classic layout, the Overview's SPORTS TERMINAL title in chrome in your scheme's colours);
+- **the teams' grounds** behind a team's page and Home Field's poster, in ESPN's photos or your own (below);
 - **the trophies** beside a college rivalry's game on the Scoreboard, in its styles and in the list's corner (football, basketball, hockey and baseball), and the College Football Playoff's on its games, from your own photos (below);
 - **the Game Center's Under the Lights style, whole:** the field, court, ice, pitch or diamond, the stands, both teams' panels, every play and the players' photos;
 - **logos:** big beside the Game Center's score, under a final and on a team's page; small beside every team down the lists;
@@ -1644,6 +1645,14 @@ Ghostty   font-family = "IBM 3270"      in ~/.config/ghostty/config (ctrl+shift+
 A college rivalry's trophy is drawn in its game's corner on the Scoreboard (a cup, a bell, a hat ...): college football's, and men's and women's basketball's, hockey's and baseball's (Braggin' Rights, the Beanpot, the Governor's Cup ...; I on the Scoreboard lists the league's). sportst ships no photos of them, since they belong to the schools and papers that took them, but it shows your own in a terminal that shows pictures: put a photo in `~/.local/share/sportst/trophies/` named after the trophy, as a JPEG or a PNG, and the corner cuts it to the trophy, makes a white background see-through and keeps the result in the cache. The Scoreboard's styles show the same photo. The I pop-up on a rivalry game names its trophy's file, for example `golden-boot.jpg` for LSU and Arkansas. A changed or replaced photo shows at once; take it away and the drawn trophy comes back.
 
 The College Football Playoff's trophy goes in the same folder as `cfp-national-championship-trophy.png` (or `.jpg`), and every Playoff game's corner then shows it, within a few seconds even while sportst runs: beside the bowl's logo in the quarterfinals and semifinals the bowls host, beside the Playoff's own mark in the first round and beside the title game's logo in the National Championship (over the game's name while a logo cannot be had), at the same size in every Playoff game. The champion's stage on the Playoffs tab (section 12) uses it in place of the photo it fetches. A photo whose background is already see-through (a PNG cut out round the trophy) is used as it is. The I pop-up on a Playoff game names the file; without it the corner shows the game's logo alone.
+
+### Your own photos of the grounds
+
+A team's page in Full House, and its poster on Home Field, stand on a photo of the team's stadium, arena or ballpark (section 6). ESPN has one of most grounds in the NFL, college football, the NBA, the WNBA, college basketball, the NHL and MLB, and where it has none the ground is painted. A photo of your own takes the place of either, in every league: put it in `~/.local/share/sportst/grounds/`, as a JPEG or a PNG, named after the ground as the page's top right corner names it. `Dodger Stadium.jpg` and `dodger-stadium.jpg` both do: capitals, spaces, dashes, accents and apostrophes make no difference. The I pop-up on a team's page and on Home Field names the file for the ground in front of you, and says whose photo is showing.
+
+sportst ships no photos of the grounds, since they belong to whoever took them, and never sends yours anywhere: it reads the file once, makes it as large as ESPN's are (about a million pixels) and keeps that copy in the cache. The folder is looked into every few seconds, so a photo you add, replace or take away shows within about ten seconds, even while the page is open.
+
+The page keeps the top of a photo that is taller than itself, and the middle of one that is wider, and its lower half lies behind the game, the table and the players. So a wide photo with the stands and the field in its upper half suits it best: cut yours to 16:9 with the sky trimmed off, and 1333x750 pixels is all the page uses. A JPEG of up to twelve million pixels can be read (a large one takes up to half a minute the first time, while everything else goes on), and a PNG of up to four million (8 bits a channel, not interlaced); where a photo cannot be read the page shows ESPN's as before, and the I pop-up says so. With Team logos off the ground is painted, whoever has a photo of it.
 
 ### Everything else
 
