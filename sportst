@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.56.0"
+VERSION = "8.56.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -777,6 +777,13 @@ CACHE_DIR = os.path.join(
 TROPHY_DIR = os.path.join(
     os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), APP,
     "trophies"
+)
+# 8.56.1: your own photos of the teams' grounds, one file a ground named by the
+# ground's name (dodger-stadium.jpg; ground_photo_path). sportst ships none: a
+# ground without one has ESPN's photo, or is painted
+GROUND_DIR = os.path.join(
+    os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), APP,
+    "grounds"
 )
 
 DEFAULT_CONFIG = {
@@ -10181,6 +10188,132 @@ def picture_bytes(url, timeout=15):
         with open(path, "rb") as handle:
             return handle.read()
     return http_bytes(url, timeout)
+
+
+# -- your own photos of the teams' grounds (8.56.1) ----------------------------
+#
+# A team's page in Full House and the poster of Home Field stand on a photo of
+# the team's ground: ESPN's, where it has one. A photo of your own takes its
+# place, and the painted ground's in the leagues ESPN has none for: a JPEG or
+# a PNG in GROUND_DIR, named after the ground as the page's top right corner
+# names it ("Dodger Stadium.jpg", or dodger-stadium.jpg, with dashes and in
+# small letters: ground_key reads both alike). sportst ships none, as it ships
+# no trophy's (TROPHY_DIR). The folder is looked into every few seconds, so a
+# photo put there, changed or taken away shows while sportst runs; the photo
+# itself is read once, off the main thread (GtPictures), made as large as
+# ESPN's are and kept in the cache under its file's size and time.
+
+GROUND_OWN = "sportst-ground:"      # your own photo's address, where ESPN's has its path
+GROUND_ENDINGS = (".jpg", ".jpeg", ".png")
+GROUND_LOOK = 5.0                   # seconds between two looks into GROUND_DIR
+# a phone's photo has twelve million pixels: a quarter of a minute's work in
+# Python, once. A larger one is not read (and no PNG over png_decode's four)
+GROUND_MAX_PIXELS = 12_600_000
+_GROUNDS_SEEN = {"dir": None, "at": -1e9, "files": {}, "stamp": ()}
+
+
+def ground_key(name):
+    """The name a ground's photo goes by (8.56.1): the ground's own in small
+    letters without accents or apostrophes, a dash for whatever else stands
+    between them: 'dodger-stadium', 'st-james-park'."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", clean(name or ""))
+                    if not unicodedata.combining(char))
+    return _corner_slug(re.sub(r"['’‘`]", "", plain))
+
+
+def ground_photos():
+    """{a ground's key: (its photo's path, the file's size, when it was
+    written)}: the JPEGs and PNGs of GROUND_DIR by the grounds their names
+    are of, looked up every GROUND_LOOK seconds at most (a page asks whenever
+    it is made). Of two for one ground the first by name."""
+    seen, now = _GROUNDS_SEEN, time.monotonic()
+    if seen["dir"] == GROUND_DIR and 0 <= now - seen["at"] < GROUND_LOOK:
+        return seen["files"]
+    files = {}
+    try:
+        with os.scandir(GROUND_DIR) as found:
+            entries = sorted(found, key=lambda entry: entry.name)
+    except OSError:                             # no folder: nobody keeps any
+        entries = []
+    for entry in entries:
+        stem, ending = os.path.splitext(entry.name)
+        key = "" if entry.name.startswith(".") else ground_key(stem)
+        if not key or key in files or ending.lower() not in GROUND_ENDINGS:
+            continue
+        try:
+            if entry.is_file():
+                stat = entry.stat()
+                files[key] = entry.path, stat.st_size, stat.st_mtime_ns
+        except OSError:                         # gone since it was listed
+            continue
+    seen.update(dir=GROUND_DIR, at=now, files=files, stamp=tuple(sorted(files.items())))
+    return files
+
+
+def ground_stamp():
+    """What GROUND_DIR holds as one value, another whenever a photo there is new,
+    changed or gone: a page made with them is made again then."""
+    ground_photos()
+    return _GROUNDS_SEEN["stamp"]
+
+
+def ground_photo_path(name):
+    """Your own photo of the ground of that name (8.56.1): its path, or ""
+    when there is none."""
+    found = ground_photos().get(ground_key(name)) if name else None
+    return found[0] if found else ""
+
+
+def ground_own(name, spare=""):
+    """The address of your own photo of a ground, "" without one: GROUND_OWN,
+    the file's size and time - another photo under the same name is another
+    picture -, `spare`, the address of ESPN's photo, which shows where yours
+    cannot be read, and the file's path."""
+    found = ground_photos().get(ground_key(name)) if name else None
+    if not found:
+        return ""
+    spare = "" if ":" in (spare or "") else spare or ""
+    return f"{GROUND_OWN}{found[1]}:{found[2]}:{spare}:{found[0]}"
+
+
+def ground_own_parts(address):
+    """[the file's size, its time, ESPN's photo's address, the file's path] of
+    an address of ground_own's."""
+    parts = address[len(GROUND_OWN):].split(":", 3)
+    return parts if len(parts) == 4 else ["", "", "", ""]
+
+
+def ground_own_path(address):
+    """The file an address of ground_own's is of."""
+    return ground_own_parts(address)[3]
+
+
+def ground_own_spare(address):
+    """The address of ESPN's photo of the ground, "" where it has none."""
+    return ground_own_parts(address)[2]
+
+
+def ground_own_name(address):
+    """The name the picture of an address of ground_own's is held and kept
+    under: 'ground-own-' and the ground's key, with a short hash of the file's
+    size, time and path, so that a new photo is read afresh."""
+    import hashlib
+    size, written, _, path = ground_own_parts(address)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    digest = hashlib.md5(f"{size}:{written}:{path}".encode("utf-8", "replace")).hexdigest()[:8]
+    return f"ground-own-{ground_key(stem)}-{digest}"
+
+
+def ground_own_tidy(directory, name):
+    """Takes what the cache keeps of the photos a ground had before the one kept as `name`
+    (ground_own_name's) away: a photo that changed is another picture, under another name."""
+    earlier = re.compile(re.escape(name.rsplit("-", 1)[0]) + r"-[0-9a-f]{8}\.(?:png|none)")
+    try:
+        for entry in os.listdir(directory):
+            if earlier.fullmatch(entry) and os.path.splitext(entry)[0] != name:
+                os.remove(os.path.join(directory, entry))
+    except OSError:
+        pass
 
 
 LOGO_WORKERS = 6            # logos fetched at once (8.56.0: twice as many)
@@ -45709,8 +45842,9 @@ def info_cut(league, facts=None):
     return [("The Cut Line", rows)]
 
 
-def info_home_field(league, table):
-    """The pop-up over Home Field, the Standings of one conference or division (8.56.0)."""
+def info_home_field(league, table, ground=None):
+    """The pop-up over Home Field, the Standings of one conference or division (8.56.0).
+    `ground`: info_ground's row on the picked team's (8.56.1)."""
     far = "points" if table.kind == "points" else "games"
     by = {"points": "points", "conf": "record in the conference"}.get(table.kind, "record")
     rows = [_p("The picked team on its own ground, and the whole table beside it, every team in "
@@ -45737,7 +45871,8 @@ def info_home_field(league, table):
         ("against the others", "the picked team's " + ("results" if table.sport == "soccer" else
                                                        "wins and losses") +
          " against each of the rest this season; a date is their next game"),
-        ("the player", "the team's best this season, by the number beside the photo"),
+        ("the player", "the team's best this season, by the number beside the photo")] + (
+            [ground] if ground else []) + [
         ("the tables instead", "with a search typed on another tab, in a small window, and where "
                                "the terminal shows no pictures")])]
 
@@ -46898,8 +47033,45 @@ def info_schedule(league, back="g goes on to the season totals"):
     return [(f"Schedule ({back})", rows), ("The season at a glance", page)]
 
 
-def info_team_page(league, style, back="esc goes back to the standings"):
-    """8.54.0: the i pop-up on a team's page drawn as Full House or On Deck."""
+def info_ground(app, poster=False):
+    """The pop-up's row on the ground a team's page stands on in Full House, or its poster on
+    Home Field (`poster`), 8.56.1: whose photo of it shows, and the file your own goes in
+    (sportst carries none); None where the page names no ground."""
+    if poster:                                  # the picked team's
+        screen = getattr(app, "hf", None)
+        table, picked = screen and screen.says(), (screen.rest[0] if screen else None) or ()
+        team = table.by.get(picked[-1]) if table and picked else None
+        venue, address = clean(getattr(team, "venue", "") or ""), str(getattr(team, "photo", "")
+                                                                      or "")
+    else:
+        page = getattr(getattr(app, "tb", None), "drawn", None)
+        data = getattr(getattr(page, "facts", None), "d", None) or {}
+        venue, address = clean(data.get("venue") or ""), str(data.get("photo") or "")
+    shelf = getattr(app, "_sb_shelf", None)
+    if not ground_key(venue) or not shelf:
+        return None
+    folder = home_path(GROUND_DIR)              # (the file and the folder apart: lines wrap)
+    if shelf.bare:
+        text = f"{venue}: painted, as Team logos is off"
+    elif address.startswith(GROUND_OWN):
+        name = ground_own_name(address)
+        text = f"your own photo, {os.path.basename(ground_own_path(address))} in {folder}"
+        if name in shelf.pictures.none:
+            shown = "ESPN's photo" if ground_own_spare(address) else "painted"
+            text = (f"{venue}: {shown}, as {text}, cannot be read. A JPEG of up to twelve "
+                    "million pixels can, or a PNG of up to four")
+        else:
+            text = f"{venue}: {text}" + ("" if name in GT_PICTURES else ", being read")
+    else:
+        shown = "ESPN's photo" if address else "painted"
+        text = (f"{venue}: {shown}. Your own photo shows instead once you save it as "
+                f"{ground_key(venue)}.jpg (a JPEG or a PNG) in {folder}")
+    return "the ground", text
+
+
+def info_team_page(league, style, back="esc goes back to the standings", ground=None):
+    """8.54.0: the i pop-up on a team's page drawn as Full House or On Deck. `ground`:
+    info_ground's row (8.56.1)."""
     roster = " M opens the roster." if team_rosters(league) else ""
     college, ticks = by_conference(league), sport_of(league) == "baseball"
     if style == "deck":
@@ -46921,7 +47093,8 @@ def info_team_page(league, style, back="esc goes back to the standings"):
         ])
     else:
         page = ("Full House (Y: On Deck)", [
-            _p("The team at home: ESPN's photo of its ground, or the ground painted. The next "
+            _p("The team at home: a photo of its ground, ESPN's or your own, or the ground "
+               "painted. The next "
                "game is picked; h / l (j / k, the arrows, the wheel) pick another, J / K ten "
                "further, T the next one again. Enter opens it (its scouting report, or its box "
                f"score once it has begun), Z the Game Center.{roster} {back}."),
@@ -46936,7 +47109,7 @@ def info_team_page(league, style, back="esc goes back to the standings"):
                            "in green (won), red (lost) and gold (a draw)" + (
                                "; where there are too many, a line up for a win and down for a "
                                "loss" if ticks else "")),
-        ])
+        ] + ([ground] if ground else []))
     return [page]
 
 
@@ -47120,11 +47293,11 @@ def screen_info_sections(app):
         if app.standings_team and app.standings_team[0] == league:
             drawn = getattr(app, "_team_drawn", None)      # 8.24.0
             if drawn:
-                return info_team_page(league, drawn)
+                return info_team_page(league, drawn, ground=info_ground(app))
             return info_schedule(league, "esc goes back to the standings")
         conference = getattr(app, "hf", None)               # 8.56.0
         if conference and conference.says():
-            return info_home_field(league, conference.says())
+            return info_home_field(league, conference.says(), info_ground(app, True))
         if getattr(app, "_cut_drawn", None):                # 8.33.0
             return info_cut(league, app._cut_facts[2])
         tables = info_standings(league)
@@ -47163,7 +47336,8 @@ def screen_info_sections(app):
         page = getattr(app, "rankings_team", None)          # 8.47.0
         if page and page[0] == league:
             drawn, back = getattr(app, "_team_drawn", None), "esc goes back to the rankings"
-            return info_team_page(league, drawn, back) if drawn else info_schedule(league, back)
+            return info_team_page(league, drawn, back, info_ground(app)) if drawn else \
+                info_schedule(league, back)
         shown = getattr(app, "_rk_shown", None) or ("", False)
         if shown == (league, True):
             return info_rk(league)
@@ -48879,7 +49053,9 @@ HELP_TEXT = [
     ("A team's page", ""),
     ("Full House, On Deck", "the team in its own ground, the season along its foot · five decks of "
                             "cards: its games, months, rivals, stars and numbers. Y goes from one "
-                            "to the other, in every league"),
+                            "to the other, in every league. A photo of the ground that you keep "
+                            "in ~/.local/share/sportst/grounds/ takes the place of ESPN's (I "
+                            "names the file)"),
     ("h / l, j / k", "the game or the card before / after (the arrows and the wheel too)"),
     ("J / K, T", "ten on · back to the next game"),
     ("enter, Z", "open what is picked: a game, a month, a rival's page, a player's card, a number "
@@ -129172,11 +129348,16 @@ class GtPictures:
 
     def fetch(self, url, path, make):
         """The picture from its address, made ready and kept on disk - or that there is
-        none."""
+        none. Your own photo of a ground (8.56.1) comes off the disk, with no request: one
+        that has gone since it was seen is asked for no more, but nothing is kept of that."""
         png = None
         for attempt in (0, 1, 2):
             pause = 1 + attempt
             try:
+                if url.startswith(GROUND_OWN):
+                    with open(ground_own_path(url), "rb") as handle:
+                        png = handle.read()
+                    break
                 png = http_bytes(url, 15)
                 break
             except urllib.error.HTTPError as exc:
@@ -129185,7 +129366,8 @@ class GtPictures:
                     break
                 pause = 30 if exc.code == 429 else pause
             except Exception:  # noqa: BLE001 - a missing photo is initials instead
-                pass
+                if url.startswith(GROUND_OWN):
+                    return None
             if attempt < 2:
                 time.sleep(pause)
         if png is None:
@@ -129198,6 +129380,8 @@ class GtPictures:
             with open(target + ".tmp", "wb") as handle:
                 handle.write(png if good else b"")
             os.replace(target + ".tmp", target)
+            if url.startswith(GROUND_OWN):
+                ground_own_tidy(self.directory, os.path.basename(path))
         except OSError:
             pass
         return png if good else None
@@ -147954,6 +148138,7 @@ TB_LOOKS = "id", "abbr", "name", "short", "location", "logo", "color", "alt_colo
 TB_STARS = 9                        # the most players a page has
 TB_GROUNDS = ("nfl", "cfb", "nba", "wnba", "cbb", "wcbb", "nhl", "mlb")     # ESPN has photos of
 TB_GROUND = "https://a.espncdn.com/combiner/i?img={}&w=1333&h=750&format=png"
+TB_GROUND_PIXELS = 1_000_000        # the most a ground's photo is kept with (ESPN's: 999,750)
 TB_GROUNDS_KEPT = 4                 # how many of those are held for the painter
 _TB_GROUNDS = []
 # where the shoulders begin at the sides of a league's studio photos (tb_wall)
@@ -148173,12 +148358,14 @@ def tb_newer(record, played):
 
 
 def tb_home(games, ground):
-    """(the ground most of a team's home `games` are on, the address of its photo): '' for the
-    photo where `ground` (tb_ground's) is one they have left, or that they only borrow."""
+    """(the ground most of a team's home `games` are on, the address of its photo): your own
+    photo of it where you keep one (ground_own, 8.56.1), else ESPN's; '' for the photo where
+    `ground` (tb_ground's) is one they have left, or that they only borrow."""
     homes = [game["venue"] for game in games if game.get("home") and
              not game.get("neutral") and game.get("venue")]
     home = max(sorted(set(homes)), key=homes.count) if homes else ground.get("name") or ""
-    return home, ground.get("photo") or "" if home == ground.get("name") else ""
+    photo = ground.get("photo") or "" if home == ground.get("name") else ""
+    return home, ground_own(home, photo) or photo
 
 
 def tb_season(league, team, row, now, last, day, **more):
@@ -148699,11 +148886,18 @@ def tb_studio(png, low):
 def tb_ground_photo(shelf, path):
     """The photo of a home ground (tb_home) by the name the painter holds it under, '' while it is
     on its way, and without one. They are large: only the last few are held, and come off the
-    disk again."""
+    disk again. Your own (8.56.1) is read off your folder and kept as ESPN's are; where it
+    cannot be read, ESPN's shows as it does without one."""
     if not path or shelf.bare:
         return ""
-    name = "ground-" + re.sub(r"[^\w]+", "-", path.split("/venues/")[-1].rsplit(".", 1)[0])
-    name = shelf.pictures.want(name, TB_GROUND.format(path), tb_ground_ready)
+    name = ""
+    if path.startswith(GROUND_OWN):
+        own = ground_own_name(path)
+        name = shelf.pictures.want(own, path, ground_own_ready)
+        path = ground_own_spare(path) if not name and own in shelf.pictures.none else ""
+    if path and not name:
+        name = "ground-" + re.sub(r"[^\w]+", "-", path.split("/venues/")[-1].rsplit(".", 1)[0])
+        name = shelf.pictures.want(name, TB_GROUND.format(path), tb_ground_ready)
     if name:
         if name in _TB_GROUNDS:
             _TB_GROUNDS.remove(name)
@@ -148719,12 +148913,33 @@ def tb_ground_ready(png):
     """A ground's photo as it is kept: without the last two bits of each colour, which nobody sees
     and which are a third of its size. Packed quickly: a page waits for it."""
     image = gt_decode(png)
-    if not image:
-        return None
-    w, h, data = image
+    return tb_ground_packed(*image) if image else None
+
+
+def tb_ground_packed(w, h, data):
     plain = bytearray(bytes(data).translate(bytes(level & 0xFC for level in range(256))))
     plain[3::4] = b"\xff" * (w * h)
     return gt_png(w, h, bytes(plain), True, 4)
+
+
+def ground_own_ready(blob):
+    """Your own photo of a ground (8.56.1) as it is kept: a JPEG or a PNG made as large as
+    ESPN's are at most (TB_GROUND_PIXELS: gt_decode reads no more) and packed as they are. None
+    for one that cannot be read: another kind of file, a damaged one, or more pixels than
+    GROUND_MAX_PIXELS (png_decode reads four million). A PNG of ESPN's kind and size is read
+    as fast as theirs."""
+    try:
+        image = gt_decode(blob) or image_decode(blob, GROUND_MAX_PIXELS)
+        if not image or min(image[:2]) < 2:
+            return None
+        w, h, data = image
+        if w * h > TB_GROUND_PIXELS:
+            part = math.sqrt(TB_GROUND_PIXELS / float(w * h))
+            w, h, data = gt_scale((w, h, bytes(data)), max(2, int(w * part)),
+                                  max(2, int(h * part)))
+        return tb_ground_packed(w, h, data)
+    except Exception:  # noqa: BLE001 - a photo that cannot be read is no photo
+        return None
 
 # -- the painter
 
@@ -150164,7 +150379,8 @@ class TbScreen:
         kept = kept if kept and kept["who"] == who else None
         if not got:
             return kept
-        parts = (*got.values(), now.date().isoformat())
+        # (8.56.1: and your own photos of the grounds, which may be new ones)
+        parts = (*got.values(), now.date().isoformat(), ground_stamp())
         if kept and all(map(raf_same, parts, kept["parts"])):
             return kept
         if kept and not first and clock < kept["at"] + TB_PACE:
@@ -151582,7 +151798,8 @@ class HfScreen:
         """What only the poster of a team has, its best player and its ground's photo, asked for
         once the pick rests on it (`front`). `waits`: whether its games are on their way."""
         app, league, shelf = self.app, self.app.league, self.app._sb_shelf
-        team, sign = made["table"].by[ident], (app.fetcher.generation, shelf.arrived()[0], waits)
+        team, sign = made["table"].by[ident], (app.fetcher.generation, shelf.arrived()[0], waits,
+                                               ground_stamp())      # 8.56.1: your own photos
         if not front and (league, ident) not in self.asked or team.worn[0] == sign:
             team.waits = team.waits or not team.worn[0]
             return team
