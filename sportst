@@ -12524,10 +12524,39 @@ class Graphics:
 
 
 SYNC_BEGIN, SYNC_END = b"\x1b[?2026h", b"\x1b[?2026l"   # synchronized output (7.5.0)
+# 8.56.2: Kitty before 0.33 keeps a held frame in a buffer of 1 MB and, when that is
+# full, lets the frame go wherever its reader stands. Standing right behind the first
+# bytes of a picture's command it forgets them, and the command's letters land on the
+# screen as text, to stay until their cells are drawn again. So there sportst lets a
+# frame go itself, between two commands, before what it writes past curses (a heavy
+# page's pictures) would fill that buffer: the words are whole by then, and the
+# pictures follow them as that Kitty showed them anyway.
+KITTY_HOLDS_ALL = (0, 33)       # the first Kitty to hold a frame of any weight
+HELD_MOST = 1024 * 1024         # what an older one holds, in bytes
+HELD_SPARE = 64 * 1024          # of them kept free
+HELD_CELL = 16                  # and left for what curses writes: so many a cell (5 at most, as seen)
+# room: the bytes a held frame may carry past curses (None: any number);
+# sent: how many it has so far (None: no frame is held)
+HELD = {"room": None, "sent": None}
+
+
+def held_room(kind, version, rows, cols):
+    """How many bytes written past curses a held frame may carry in this terminal
+    (8.56.2): None where a frame of any weight is held."""
+    if kind != "kitty" or not version or tuple(version) >= KITTY_HOLDS_ALL:
+        return None
+    return max(0, HELD_MOST - HELD_SPARE - max(0, rows) * max(0, cols) * HELD_CELL)
 
 
 def write_terminal(data):
-    """Bytes straight to the terminal, past curses (it has flushed its own)."""
+    """Bytes straight to the terminal, past curses (it has flushed its own). A held
+    frame with only so much room (HELD, 8.56.2) is let go before the bytes that
+    would fill it."""
+    if HELD["sent"] is not None:
+        HELD["sent"] += len(data)
+        if HELD["room"] is not None and HELD["sent"] > HELD["room"]:
+            HELD["sent"] = None
+            data = SYNC_END + bytes(data)
     fd = sys.stdout.fileno()
     view = memoryview(data)
     while view:
@@ -32755,11 +32784,21 @@ def mlb_extras(timeout=15):
     return out
 
 
+def nhl_summary_url(start):
+    """The NHL stats API's address of every team's regular season that began
+    in the year `start`. 8.56.2: it answers only its own site's request now
+    (HTTP 400 "Unsupported request" for any other): the game type before the
+    season, the season as a range, and a sort and a page beside them."""
+    season = f"{start}{start + 1}"
+    return (f"{NHL_STATS_API}/team/summary?isAggregate=false&isGame=false"
+            "&sort=%5B%7B%22property%22:%22teamId%22,%22direction%22:%22ASC%22%7D%5D"
+            "&start=0&limit=50"
+            f"&cayenneExp=gameTypeId=2%20and%20seasonId%3C={season}"
+            f"%20and%20seasonId%3E={season}")
+
+
 def nhl_extras(timeout=15):
-    start = season_start_year("nhl")
-    url = (f"{NHL_STATS_API}/team/summary?cayenneExp=seasonId={start}{start + 1}"
-           f"%20and%20gameTypeId=2")
-    data = http_json(url, timeout)
+    data = http_json(nhl_summary_url(season_start_year("nhl")), timeout)
     out = {}
     for row in data.get("data") or []:
         out[norm_name(row.get("teamFullName") or "")] = {
@@ -144835,7 +144874,11 @@ class MaScreen:
                 return kept["day"]
             due = max(kept["at"] + (1.5 if clock - self.since < 12 else MA_PACE),
                       self.rest[1] + MA_HOLD)
-            if clock < due and not front:
+            # 8.56.3: a day made while its answers were on their way is made anew the moment
+            # they are here, where no page stands yet: else the first page was that day's,
+            # a league's alone with nothing under its title until the next one was painted
+            late = kept["waits"] and not self.waits and not self.stood
+            if clock < due and not front and not late:
                 self.app.sx_again(due)
                 return kept["day"]
         still = [one.key for one in kept["day"].all] if kept and \
@@ -144941,6 +144984,15 @@ class MaScreen:
             self.pages.pop(next(iter(self.pages)))
         return kept
 
+    @staticmethod
+    def something(day, league):
+        """Whether a day has anything a page is made of: what is on or to come, or the last
+        champions of the league that has the page to itself. 8.56.3: those of a league of
+        teams only between two seasons, when the page shows them (OvDay.rests); in its
+        season the page waits for its next days, and without any the lists are drawn."""
+        return bool(day.all or any(day.later.values()) or league and day.champs.get(league) and (
+            league not in SLATE_LEAGUES or day.rests(league)))
+
     def page(self, width, height):
         """App.sb_laid's answer (the newest page, the one to draw, its lines, how many rows of it
         there are); None while the first is on its way, False where there is nothing to show.
@@ -144960,7 +145012,7 @@ class MaScreen:
         held, day = app._sb_held.get(place[0]) or {}, self.day(league, clock)
         if self.pick and not day.picked(self.pick):     # it is gone: another day, say
             self.pick, self.rest = None, (None, clock)
-        something = day.all or any(day.later.values()) or league and day.champs.get(league)
+        something = self.something(day, league)
         if not held.get("shown") and not held.get("coming"):
             if self.since < clock - 60:         # it is a while since this page was asked for
                 self.since = clock
@@ -228408,10 +228460,17 @@ class App:
         if self.sync and not self.synced:
             write_terminal(SYNC_BEGIN)
             self.synced = True
+            term = getattr(self, "term", None)
+            rows, cols = term.getmaxyx() if term is not None else (0, 0)
+            HELD["room"] = held_room(TERMINAL.get("kind"), TERMINAL.get("version"), rows, cols)
+            HELD["sent"] = 0
 
     def end_sync(self):
         if self.synced:
             self.synced = False
+            if HELD["sent"] is None:    # 8.56.2: let go already, ahead of a heavy page's pictures
+                return
+            HELD["sent"] = None
             write_terminal(SYNC_END)
 
     def present(self, full=True):
@@ -235340,8 +235399,6 @@ class App:
             cursor(False)
 
     def shift_period(self, delta):
-        self.detail_scroll = 0
-        self.scroll["Scoreboard"] = 0
         if self.week_mode and LEAGUES[self.league]["week_based"]:
             meta = LEAGUES[self.league]
             week = (self.week or 1) + delta
@@ -235362,13 +235419,25 @@ class App:
                 week += meta["weeks"].get(seasontype, 18)
                 if week > meta["weeks"].get(seasontype, 18):
                     week = meta["weeks"].get(seasontype, 18)
-            self.week = clamp(week, 1, meta["weeks"].get(seasontype, 18))
+            week = clamp(week, 1, meta["weeks"].get(seasontype, 18))
+            if self.week and (week, seasontype) == (self.week, self.seasontype):
+                # 8.56.2: past the season's last week (the bowls, the Super
+                # Bowl) or before its first there is no week to go to: the
+                # board, the picked game and the place in the list stay as
+                # they are, and the bottom line says why nothing moved
+                self.status_message = (
+                    "That is the last week of the season." if delta > 0
+                    else "That is the first week of the season.")
+                return
+            self.week = week
             self.seasontype = seasontype
             self.week_pinned = True
         elif self.week_span():
             self.day = self.day + timedelta(days=7 * delta)     # 8.25.0
         else:
             self.day = self.day + timedelta(days=delta)
+        self.detail_scroll = 0
+        self.scroll["Scoreboard"] = 0
         self.selected_id = None
         self.selected_index = 0
 
@@ -235644,6 +235713,12 @@ class App:
         if not table:
             return
         groups = stat_groups(table)
+        if not groups:
+            # 8.56.2: a table without a number in it (its sources did not answer, or
+            # the season has none yet) has no groups to turn through: asking for the
+            # first of them below stopped the app
+            self.status_message = "No team statistics published for this league yet."
+            return
         width = self.stdscr.getmaxyx()[1] - 4
         conf = self.stats_conf_column()
         current = self.stats_view.get(self.league) or "All"
