@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.57.0"
+VERSION = "8.57.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -3860,8 +3860,10 @@ class Fetcher:
                 quiet = background or (isinstance(key, tuple) and key
                                        and key[0] in QUIET_KEYS)
                 # 8.0.0: no poll published (college baseball and softball
-                # between seasons) is ESPN's 404, not a fault
-                if isinstance(key, tuple) and key and key[0] in ("rankings", "cfprank") and \
+                # between seasons) is ESPN's 404, not a fault; 8.57.1: nor is a
+                # team with no season numbers by player yet, a new one
+                if isinstance(key, tuple) and key and key[0] in (
+                        "rankings", "cfprank", "players") and \
                         str(error or "").startswith("HTTP 404"):
                     quiet = True
                 # 8.37.0: OpenF1 turns everyone away while an F1 session is on;
@@ -5276,7 +5278,12 @@ def milb_event(game, parents=None):
         notes.append({"headline": " · ".join(x for x in (level, league) if x)})
     if _int(line.get("scheduledInnings")) == 7:
         notes.append({"headline": "seven innings"})
-    competition = {"competitors": competitors, "status": status,
+    # The calendar has a game with no time yet at 3:33 in the morning at its park (a
+    # doubleheader's second one minutes after the first, where it stays; 8.57.1)
+    when = clean(game.get("gameDate") or "")
+    parked = status["type"]["state"] == "pre" and "07" <= when[11:13] <= "11" and \
+        dig(game, "status", "startTimeTBD") is True
+    competition = {"competitors": competitors, "status": status, "timeValid": not parked,
                    "format": {"regulation": {"periods": _int(line.get("scheduledInnings"))
                                              or 9}},
                    "venue": {"fullName": clean(dig(game, "venue", "name", default="") or ""),
@@ -5289,7 +5296,7 @@ def milb_event(game, parents=None):
     return {"id": str(game.get("gamePk") or ""),
             "name": f"{away['team']['displayName']} at {home['team']['displayName']}",
             "shortName": f"{away['team']['abbreviation']} @ {home['team']['abbreviation']}",
-            "date": clean(game.get("gameDate") or ""),
+            "date": when,
             "status": status, "competitions": [competition],
             "season": {"year": _int(game.get("season")),
                        "type": 3 if kind not in ("R", "S", "E", "A") else 2},
@@ -9640,8 +9647,8 @@ CBASE_LOGOS = {
 }
 # in the logo cache's file names: 6.0 kept wrong ones; 8.0.0 gave more
 # programs their own marks, so every college baseball logo is fetched once more
-CBASE_LOGO_TAG = "bb8"
-_CBASE_SCHOOLS = {"logos": None, "tried": 0.0}
+CBASE_LOGO_TAG = "bb9"         # 8.57.1: the Overview had kept another school's for the champion
+_SCHOOL_LOGOS = {}             # league -> {"logos": {team id: address} or None, "tried": when}
 WIKIMEDIA_HOST = "upload.wikimedia.org"
 # 8.0.0: Wikimedia's thumbnail host (Wikipedia's own pages use it) serves
 # the college baseball marks. Wikimedia's robot policy is against a program
@@ -9741,14 +9748,16 @@ def clear_backdrop(image):
     return width, height, out
 
 
-def cbase_school_logo(ident, timeout=15):
-    """ESPN's logo for a college baseball team id, from the league's team
-    list (asked for once, on the logo thread, only for a team that came
-    without a logo of its own: a favourite, a poll entry)."""
-    logos = _CBASE_SCHOOLS["logos"]
-    if logos is None and time.time() - _CBASE_SCHOOLS["tried"] > 300:
-        _CBASE_SCHOOLS["tried"] = time.time()
-        url, spare = Espn().teams("cbase")
+def school_logo(league, ident, timeout=15):
+    """ESPN's logo for a college baseball or softball team id, from the
+    league's team list (asked for once, on the logo thread, only for a team
+    that came without a logo of its own: a favourite, a poll entry, the last
+    champion)."""
+    kept = _SCHOOL_LOGOS.setdefault(league, {"logos": None, "tried": 0.0})
+    logos = kept["logos"]
+    if logos is None and time.time() - kept["tried"] > 300:
+        kept["tried"] = time.time()
+        url, spare = Espn().teams(league)
         for candidate in [url] + spare:
             try:
                 data = http_json(candidate, timeout)
@@ -9756,7 +9765,7 @@ def cbase_school_logo(ident, timeout=15):
                 continue
             logos = {team["id"]: team["logo"] for team in parse_teams(data)
                      if team["id"] and team["logo"]}
-            _CBASE_SCHOOLS["logos"] = logos
+            kept["logos"] = logos
             break
     return (logos or {}).get(str(ident or ""), "")
 
@@ -9786,7 +9795,7 @@ def cbase_logo_groups(team, size):
     then the school's logo from ESPN; never ESPN's address built from the
     baseball id, which belongs to another school."""
     ident = str(team.get("id") or "")
-    href = team.get("logo") or (cbase_school_logo(ident) if ident else "")
+    href = team.get("logo") or (school_logo("cbase", ident) if ident else "")
     school = (espn_logo_variants(href, size) if "espncdn.com" in href else [href]) \
         if href else []
     return [group for group in (cbase_mark_urls(ident, size), school) if group]
@@ -10180,7 +10189,9 @@ def logo_urls(league, team, size=LOGO_SOURCE_PX):
     if not href and league == "milb" and team.get("id"):
         href = MILB_LOGO.format(team["id"])       # 7.0.0, from MLB's image server
     if not href and league == "csoft":
-        return []                 # softball's ids are its own, as baseball's are
+        href = school_logo(league, team.get("id"))      # its ids are its own, as baseball's are
+        if not href:
+            return []
     if "assets.leaguestat.com" in href:
         # the AHL keeps some logos per season (335_90.png) and some not
         ident = team.get("id") or ""
@@ -53650,7 +53661,7 @@ def next_up_panel(numbers, index, league, width, line_text=""):
                 .add(f"  {_game_bit(last, league)}", "dim"))
         return out
     live = game["state"] == "in"
-    moment = _local(game.get("date"))
+    moment = sb_start(game)             # one with no time yet on its own day (8.57.1)
     when = ""
     if moment:
         today = datetime.now().astimezone().date()
@@ -72387,10 +72398,12 @@ class TapeClock:
     """A game's time along the chart, 0 to 1 for the whole of regulation and
     overtime as far as it went: where each play is (`when`, by its id), where
     the periods start (`ticks`: [(where, name)]) and how far a game under way
-    has come (`now`)."""
+    has come (`now`). `whole`: how long all of that is next to regulation,
+    10/9 with a tenth inning (soccer's stays 1)."""
 
     def __init__(self, facts):
         self.facts, self.when, self.ticks, self.now = facts, {}, [], 1.0
+        self.whole = 1.0
         self.plays = []             # [(where, play)] in order, a clock's or an inning's
         {"baseball": self.innings, "soccer": self.minutes}.get(facts.sport, self.seconds)()
 
@@ -72435,7 +72448,7 @@ class TapeClock:
             number, left = _int(event.get("period")), wire_seconds(event.get("clock"))
             at = starts[number] + lengths[number] - (left or 0) if number in starts else 0
             self.now = min(1.0, max([at] + [at for at, _ in places]) / end)
-        self.end = end
+        self.end, self.whole = end, end / sum(lengths[n] for n in range(1, regulation + 1))
         self.place([(at / end, play) for at, play in places])
         self.ticks = [(at / end, tape_period(league, number)) for number, at in starts.items()
                       if at < end]
@@ -72450,9 +72463,10 @@ class TapeClock:
             if number and half in ("top", "bot"):
                 halves.setdefault((number, half == "bot"), []).append(play)
         last = max([number for number, _ in halves] + [_int(facts.event.get("period")), 1])
+        regular = facts.event.get("regulation") or LEAGUES[facts.league]["regulation"]
         if facts.live or not halves:
-            last = max(last, facts.event.get("regulation") or
-                       LEAGUES[facts.league]["regulation"])
+            last = max(last, regular)
+        self.whole = last / regular
         self.place([((number - 1 + (0.5 if bottom else 0.0) + 0.5 * (index + 1) /
                       (len(plays) + 1)) / last, play)
                     for (number, bottom), plays in sorted(halves.items())
@@ -74122,21 +74136,28 @@ class ScoutFacts:
                 if game.get("state") == "post" and game.get("result") and
                 game.get("us") is not None and game.get("them") is not None and
                 str(game.get("id")) != ident and str(game.get("date") or "") < before]
-            games = games or self.tournament(side, before) or self.listed(side, before)
+            games = games or self.tournament(side, before)
+            five = not games and self.listed(side, before)
+            games = games or five
             have = {game["id"] for game in games}
             extra = [game for game in self.playoff(side, before) if game["id"] not in have]
             games = sorted(games + extra, key=lambda game: str(game["date"]))
             # ESPN's college baseball and softball schedules stop short of the
             # NCAA tournament's end: by its record, a side has played on
-            played = sum(int(number) for number in
-                         re.findall(r"\d+", str(team.get("record") or ""))) - \
+            said = str(team.get("record") or "")
+            played = sum(int(number) for number in re.findall(r"\d+", said)) - \
                 (self.state == "post")
             short = self.league in ("cbase", "csoft") and played > len(games) + 2
-            # ...and once a season is over, it has the next one's alone
-            self.whole[side] = self.olympic or len(games) >= 0.8 * played
+            # ...and once a season is over, it has the next one's alone. Before a season's
+            # first game (0-0) the games known are the last season's, and so may ESPN's five
+            # last be where they are more than the record counts (8.57.1)
+            older = len(games) > played if five else said and played <= 0
+            self.whole[side] = self.olympic or len(games) >= 0.8 * played and not (games and older)
             self.season[side], self.recent[side] = games, extra if short else games
             self.form[side] = self.run(side, games, self.recent[side])
-            self.said[side] = self.standing(side, clean(data.get("standing") or ""))
+            # its place before its first game is the last season's, or the alphabet's
+            self.said[side] = "" if said and not re.search("[1-9]", said) else \
+                self.standing(side, clean(data.get("standing") or ""))
 
     def past(self, ident, date, opp, us, them, letter, home, neutral=False, detail="",
              rank=None):
@@ -74259,9 +74280,9 @@ class ScoutFacts:
             out["streak"] = f"{kind} {scout_count(out['run'])} in a row"
         if len(recent) >= 12:
             out["ten"] = self.tally(recent[-10:])
-        now, then = parse_iso(self.event.get("date")), parse_iso(recent[-1]["date"])
+        now, then = sb_start(self.event), parse_iso(recent[-1]["date"])
         if now and then:
-            out["rest"] = (now.astimezone().date() - then.astimezone().date()).days
+            out["rest"] = (now.date() - then.astimezone().date()).days
         return out
 
     def tally(self, games):
@@ -74291,11 +74312,12 @@ class ScoutFacts:
         return f"{found.group(1)} in {'' if group.startswith('Group ') else 'the '}{group}"
 
     def record(self, side):
-        """A side's season as the league writes it, or as its games add up."""
+        """A side's season as the league writes it, or as its games add up, where all of
+        them are known."""
         said = clean(str(self.team[side].get("record") or ""))
         if said and not (self.olympic and self.season[side]):
             return said
-        return self.tally(self.season[side]) if self.season[side] else ""
+        return self.tally(self.season[side]) if self.season[side] and self.whole[side] else ""
 
     def coming(self, side):
         """'Won seven in a row, 9-1 last ten'."""
@@ -74624,11 +74646,10 @@ class ScoutFacts:
 
     def when(self):
         """(the day in full, the clock, AM or PM), local; blanks without a
-        start."""
-        start = parse_iso(self.event.get("date"))
+        start. One with no time yet is on its own day (sb_start, 8.57.1)."""
+        start = sb_start(self.event)
         if not start:
             return "", "", ""
-        start = start.astimezone()
         return (f"{start.strftime('%A')}, {start.strftime('%B')} {start.day}",
                 f"{start.hour % 12 or 12}:{start.minute:02d}", "AM" if start.hour < 12 else "PM")
 
@@ -76019,6 +76040,8 @@ class ScoutPage:
             for index, (name, words) in enumerate(rows[:h]):
                 self.put(x + 1, y + index, name, "muted")
                 self.right(x + w - 1, y + index, words, "text", True)
+            if not rows:
+                self.put(x + 1, y, self.missing("schedule", "No games on record."), "muted")
             return
         if not found:
             self.put(x + 3, y, self.missing("roster", "Nobody is listed."), "muted")
@@ -138103,7 +138126,8 @@ def sb_best(tape):
 def sb_digest(event, league, source, timeout=15):
     """A game's summary (`source`, or its address or Loader) read for the Scoreboard's
     styles, on a fetcher's thread, and kept in its place: its `score` then, the
-    `scores` that made it [(where in the game, side, points, words, clock, away, home)],
+    `scores` that made it [(where in the game, 1 at the end of regulation, side, points, words,
+    clock, away, home)],
     the `last` plays [(clock, words, in fewer words, side)], newest first, each
     side's best `people`, the home side's `chance` to win, hockey's `shots` and whether
     it is a `power` play, the closing `line`, and a `note` (how a shootout went); `state`: the
@@ -138119,8 +138143,8 @@ def sb_digest(event, league, source, timeout=15):
     sport, newest = facts.sport, facts.plays[-1] if facts.plays else None
     out["score"] = facts.score["away"], facts.score["home"]
     out["people"] = sb_best(facts.tape)
-    out["scores"] = [(round(play.at, 5), play.scored, play.points, sb_deed(play, sport),
-                      play.clock, *play.score) for play in facts.scores]
+    out["scores"] = [(round(play.at * facts.clock.whole, 5), play.scored, play.points,
+                      sb_deed(play, sport), play.clock, *play.score) for play in facts.scores]
     out["chance"] = newest.chance if newest else None
     news = [play for play in facts.plays if play.kind not in SB_DULL.get(sport, ())]
     out["last"] = [(sb_clock(play, league), play.words, play.brief, play.side)
@@ -138168,8 +138192,7 @@ def sb_deed(play, sport):
                 "caught": "run on the bases"}.get(play.kind, "")
         if what:
             return ("An " if what[0] in "aeiou" else "A ") + what
-        return f"{pl_whose(last)} run batted in" if play.people and play.kind in ("out", "hit") \
-            else "A run"
+        return f"{pl_whose(last)} RBI" if play.people and play.kind in ("out", "hit") else "A run"
     if who and words.startswith(who):
         words = words[len(who):].strip()
     elif who and not words[:1].isdigit():
@@ -139436,15 +139459,18 @@ class SbShelf:
         return gt_hold(name, found[1]) if found else ""
 
     def arrived(self):
-        """How many logos and photos there are, and whether more are on their way."""
-        many = len(self.dresser.made) if self.dresser else len(self.logos.images)
+        """How many logos and photos there are, and whether more are on their way. A logo counts
+        when it lands and again once it is dressed (8.57.1): a page asks for one, and has it
+        dressed, only while it is laid out, so it has to hear of both."""
+        many = len(self.logos.images) + (len(self.dresser.made) if self.dresser else 0)
         return many + self.pictures.arrived, bool(
             self.logos.pending or self.pictures.pending or self.dresser and self.dresser.busy)
 
     def logo(self, league, team):
         """Nothing is asked for where the scoreboard names no logo: a small college ESPN has none
-        of, a playoff place nobody has yet. (College baseball's cap marks are not ESPN's.)"""
-        known = not self.bare and (team.get("logo") or league == "cbase")
+        of, a playoff place nobody has yet. (College baseball's cap marks are not ESPN's, and it
+        and softball have a list to look in.)"""
+        known = not self.bare and (team.get("logo") or league in ("cbase", "csoft"))
         png = self.logos.get(league, team, raw=True) if known else None
         if not png:
             return ""
@@ -139955,12 +139981,16 @@ def so_card(page, slate, game, x, y, w, h):
         lx, lw = left + 0.7, half - 1.4
         if bowl:
             lx, lw = left + (seam / 2 if n else 0.35), half - seam / 2 - 0.35
+        # the light line round a logo (sb_patch) is drawn outside of its box: a large one, on a
+        # day of one game, needs the room for it (8.57.1)
+        rim = min(lw / 2.1, room) / 34.0 if room > 10 else 0.0
+        box = lx + 2.1 * rim, y0 + 0.30 + rim, lw - 4.2 * rim, room - 2.0 * rim
         if won:
-            page.light(lx, y0 + 0.30, lw, room, team, hue)
+            page.light(*box, team, hue)
         else:
             pic.glow(lx + lw / 2, y0 + 0.30 + room / 2, lw * 0.62, room * 0.72, sb_up(hue, 0.45),
                      0.10 if lost else 0.30)
-        page.logo(lx, y0 + 0.30, lw, room, team, sb_down(hue, 0.72 if lost else 0.22),
+        page.logo(*box, team, sb_down(hue, 0.72 if lost else 0.22),
                   alpha=0.42 if lost else 1.0, grey=0.55 if lost else 0.0)
         if scored:
             pic.type(left + 0.5, y0 + 0.45 + room, half - 1.0, number, team.points,
@@ -140198,6 +140228,8 @@ def so_line(page, game, x, row, w):
     room, late = w - 5 - label, 3 if tail == 3 else 0       # hits run to two figures
     others = len(heads) - (tail if late else 0)
     step = min(int(w * 0.1), (room - late * tail) // max(1, others))
+    if step > late > 0:                         # hits and errors are as wide as an inning then
+        step = max(late, min(step, room // len(heads)))
     if step < 2 or step == 2 and len(heads) > 12:
         step = 2 if len(heads) <= 12 else 3
         cut = max(0, others - (room - late * tail) // step)
@@ -144301,12 +144333,13 @@ def ma_between(page, day, league, x, y, w, h):
 
 
 def ma_champion(champ, league):
-    """A champion as a scoreboard's team."""
+    """A champion as a scoreboard's team. College baseball's and softball's ids are their own:
+    under ESPN's address made of one is another school's logo (8.57.1: school_logo looks)."""
     folder = {"mls": "soccer", "nwsl": "soccer", "epl": "soccer"}.get(
         league, league if league in ("nfl", "nba", "wnba", "nhl", "mlb") else "ncaa")
     ident = champ["id"] if folder in ("soccer", "ncaa") else champ["abbr"].lower()
-    ident = {"538": "251"}.get(ident, ident) if league == "csoft" else ident
-    logo = champ.get("logo") or (MILB_LOGO.format(champ["id"]) if league == "milb" else
+    logo = champ.get("logo") or (MILB_LOGO.format(champ["id"]) if league == "milb" else "" if
+                                 league in ("cbase", "csoft") else
                                  f"https://a.espncdn.com/i/teamlogos/{folder}/500/{ident}.png")
     return {"id": champ["id"], "abbr": champ["abbr"], "color": champ["color"], "logo": logo,
             "name": f"{champ['sub']} {champ['main']}".strip(), "short": champ["main"],
@@ -146410,8 +146443,8 @@ def ul_digest(event, league, summary, facts):
     sport, newest = facts.sport, facts.plays[-1] if facts.plays else None
     out["score"] = facts.score["away"], facts.score["home"]
     out["people"] = sb_best(facts.tape)
-    out["scores"] = [(round(play.at, 5), play.scored, play.points, sb_deed(play, sport), play.clock,
-                      *play.score) for play in facts.scores]
+    out["scores"] = [(round(play.at * facts.clock.whole, 5), play.scored, play.points,
+                      sb_deed(play, sport), play.clock, *play.score) for play in facts.scores]
     told = [one for one in pl_records(summary.get("winprobability"))
             if isinstance(one.get("homeWinPercentage"), (int, float))]
     out["chance"] = float(told[-1]["homeWinPercentage"]) if told else \
@@ -154688,6 +154721,7 @@ def lu_named(summary, ident, sport):
                     "spot": clean(dig(row, "position", "abbreviation", default="") or ""),
                     "place": _int(row.get("formationPlace") or row.get("batOrder")) or n + 1}
                    for n, row in enumerate(race_dicts(side.get("roster")))]
+            ro_spots(shape, men)
     if not men:
         for side in race_dicts(dig(summary, "boxscore", "players")):
             if str(dig(side, "team", "id", default="")) == ident:
@@ -222607,6 +222641,17 @@ def ro_hoops_lineup(out, league, team_id, ident, timeout):
                       for n, row in enumerate(race_dicts(rows)) if not row.get("didNotPlay")]
 
 
+def ro_spots(shape, men):
+    """A soccer team sheet's starters, each at a spot (8.57.1). From the naming of the elevens,
+    about an hour before the kick-off, until the match begins ESPN often has only their lines (G,
+    D, M, F): a starter's spot is that of his number in the formation then."""
+    spots = RO_SHAPES.get(shape, "").split()
+    if any(one["start"] and one["spot"] in ("D", "M") for one in men):
+        for one in men:
+            if one["start"] and 2 <= one["place"] <= len(spots) + 1:
+                one["spot"] = spots[one["place"] - 2]
+
+
 def ro_soccer_lineup(out, league, team_id, ident, timeout):
     for side in race_dicts(ro_summary(league, ident, timeout).get("rosters")):
         if str(dig(side, "team", "id", default="")) != team_id:
@@ -222617,6 +222662,7 @@ def ro_soccer_lineup(out, league, team_id, ident, timeout):
                        "spot": clean(dig(row, "position", "abbreviation", default="") or ""),
                        "place": _int(row.get("formationPlace"))}
                       for row in race_dicts(side.get("roster"))]
+        ro_spots(out["formation"], out["men"])
 
 
 def ro_cfb_lineup(out, league, team_id, ident, timeout):
@@ -224029,11 +224075,6 @@ class RoShelf(UlShelf):
 
     waits = None
 
-    def arrived(self):
-        """UlShelf's, with the photos that go on a page as they came, which it does not count."""
-        many, coming = super().arrived()
-        return many + len(self.logos.images), coming
-
     def coming(self, one):
         """UlShelf's; a league's own photos go by names that do not tell whose they are, so
         there it is whether any of them is on its way."""
@@ -224785,8 +224826,25 @@ RO_EVEN = {         # so many of them evenly across
 RO_TURNS = "h", "pr", "kr"          # what somebody does beside a place of their own
 RO_UNITS = {"LINES AND PAIRS": "LINES", "SPECIAL TEAMS": "KICKS"}       # as their tabs say it
 RO_LINES = {        # soccer's lines, from the goal: the spots in each as a team sheet has them
-    0: ("G",), 1: ("CD", "CB", "LB", "RB", "SW", "LWB", "RWB"), 2: ("DM", "CDM"),
+    0: ("G",), 1: ("CD", "CB", "LB", "RB", "SW", "LWB", "RWB", "D"), 2: ("DM", "CDM"),
     4: ("AM", "LAM", "RAM", "CAM"), 5: ("F", "CF", "ST", "LF", "RF", "LW", "RW")}
+RO_SHAPES = {       # soccer's formations: the spots of their numbers 2 to 11 (1 is the goalkeeper)
+    "3-1-4-2": "RM LM CD CD-R CD-L CM-R DM CF-R CF-L CM-L",
+    "3-4-1-2": "RM LM CD-L CD CD-R CM-R CM-L AM CF-R CF-L",
+    "3-4-2-1": "RM LM CD-L CD CD-R CM-R CM-L F CF-R CF-L",
+    "3-4-3": "RM LM CD-L CD CD-R CM-R CM-L F CF-R CF-L",
+    "3-5-2": "RM LM CD-L CD CD-R CM-R CM-L CF-L CF-R AM",
+    "4-1-2-1-2": "RB LB DM CD-R CD-L RM AM CF-L CF-R LM",
+    "4-1-4-1": "RB LB DM CD-R CD-L RM CM-R F CM-L LM",
+    "4-2-2-2": "RB LB CM-R CD-R CD-L AM-R CM-L CF-L CF-R AM-L",
+    "4-2-3-1": "RB LB LM CD-R CD-L AM-R RM F AM AM-L",
+    "4-3-1-2": "RB LB CM CD-R CD-L RM AM CF-R CF-L LM",
+    "4-3-2-1": "RB LB CM CD-R CD-L CM-L CM-R F CF-R CF-L",
+    "4-3-3": "RB LB CM CD-R CD-L RM LM F RF LF",
+    "4-4-1-1": "RB LB CM-R CD-R CD-L RM CM-L F AM LM",
+    "4-4-2": "RB LB CM-R CD-R CD-L RM CM-L CF-L CF-R LM",
+    "5-3-2": "RB LB CD-L CD CD-R CM-R CM CF-L CF-R CM-L",
+    "5-4-1": "RB LB CD-L CD CD-R RM CM-R F CM-L LM"}
 RO_PLACES = {       # what a place is called: the picked one's stands over the others there
     "football": {
         "qb": "quarterback", "rb": "running back", "fb": "fullback", "wr1": "wide receiver",
@@ -240098,7 +240156,7 @@ class App:
             else:
                 # the standings not in yet: the feeds' record, its conference unnamed
                 team["conf_record"], team["conf_name"] = own or filed, ""
-            if ranks.get(ident):
+            if current and ranks.get(ident):            # today's poll (8.57.1)
                 team["rank"] = ranks[ident]
             out[side] = team
         return out
