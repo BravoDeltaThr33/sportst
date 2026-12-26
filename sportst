@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.56.2"
+VERSION = "8.56.3"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -144669,7 +144669,11 @@ class MaScreen:
                 return kept["day"]
             due = max(kept["at"] + (1.5 if clock - self.since < 12 else MA_PACE),
                       self.rest[1] + MA_HOLD)
-            if clock < due and not front:
+            # 8.56.3: a day made while its answers were on their way is made anew the moment
+            # they are here, where no page stands yet: else the first page was that day's,
+            # a league's alone with nothing under its title until the next one was painted
+            late = kept["waits"] and not self.waits and not self.stood
+            if clock < due and not front and not late:
                 self.app.sx_again(due)
                 return kept["day"]
         still = [one.key for one in kept["day"].all] if kept and \
@@ -144775,6 +144779,15 @@ class MaScreen:
             self.pages.pop(next(iter(self.pages)))
         return kept
 
+    @staticmethod
+    def something(day, league):
+        """Whether a day has anything a page is made of: what is on or to come, or the last
+        champions of the league that has the page to itself. 8.56.3: those of a league of
+        teams only between two seasons, when the page shows them (OvDay.rests); in its
+        season the page waits for its next days, and without any the lists are drawn."""
+        return bool(day.all or any(day.later.values()) or league and day.champs.get(league) and (
+            league not in SLATE_LEAGUES or day.rests(league)))
+
     def page(self, width, height):
         """App.sb_laid's answer (the newest page, the one to draw, its lines, how many rows of it
         there are); None while the first is on its way, False where there is nothing to show.
@@ -144794,7 +144807,7 @@ class MaScreen:
         held, day = app._sb_held.get(place[0]) or {}, self.day(league, clock)
         if self.pick and not day.picked(self.pick):     # it is gone: another day, say
             self.pick, self.rest = None, (None, clock)
-        something = day.all or any(day.later.values()) or league and day.champs.get(league)
+        something = self.something(day, league)
         if not held.get("shown") and not held.get("coming"):
             if self.since < clock - 60:         # it is a while since this page was asked for
                 self.since = clock
