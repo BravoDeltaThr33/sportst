@@ -306,7 +306,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.56.1
+sportst --version               # sportst 8.56.2
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -359,7 +359,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.56.1
+py sportst --version            # sportst 8.56.2
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -374,7 +374,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.56.0 to 8.56.1)
+### Upgrading from an earlier version (for example 8.56.1 to 8.56.2)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -398,10 +398,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.56.1
+sportst --version               # sportst 8.56.2
 ```
 
-4. Optional: clear the cache. Nothing in 8.56.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.56.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -588,7 +588,7 @@ The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a wi
 
 **The list.** The day's games on the left (● marks one being played) and the picked game's detail on the right: the line score, the last play, the line and, once it has started, the recap's headline and each team's leaders; in baseball the count, outs and runners while live and the probable pitchers before. A final shows the winner's logo. In college football the detail's top right corner shows what the game is played for, before, during and after it: a rivalry's trophy with its name (drawn, or your own photo of it: section 14), a conference title game's logo over CHAMPIONSHIP lettered in the conference's colours, or the bowl's logo: every bowl's, fetched from Wikipedia as sportst runs, with the College Football Playoff's own mark on a first-round game and its title game's logo on the National Championship, and a logo lettered in black with its black made white so it shows on the dark screen, as the playoff bracket shows the Playoff's marks. A College Football Playoff game, from the first round to the National Championship, shows the Playoff's trophy as well once you keep a photo of it (section 14), beside the game's logo, at the same size in every Playoff game: the corner keeps eleven rows, and the lines beside it wrap or move down to leave the room. Men's and women's college basketball, college hockey and college baseball show their rivalries' trophies there the same way (Braggin' Rights, the Beanpot, the Governor's Cup ...; I lists the league's). Without pictures it is a drawn trophy, the conference's badge, or the bowl's name; Team logos off hides it. o shows only the games being played (a click on the ● LIVE ONLY chip too) and stays on as you change league or day; c filters to a conference or division (section 8); enter opens Scouting before a game and the Boxscore after. Hockey and basketball list the night's top scorers under the games.
 
-`T` turns the page, or the list, into the whole week's games and back to today's. In football the week is ESPN's (Week 16, the bowls); every other league's is the calendar week, Sunday to Saturday as the calendar (`C`) draws it: seven days' games in one list, in order of their starts, your teams' first, each with its day in front of its time or result (Sun 12:00 PM, Sat Final), under a caption such as Week of Dec 20–26, 2026. `h` / `l` then step a week, `W` goes back to the day (or from a day to its week), and `T` again shows today's games. From another day `T` comes back to today, and from another week to this week, as before. Scouting, the Boxscore, Game Stats and Plays follow the picked game through the week; Betting reads one day at a time, so it keeps to the day. The Television Schedule shows the picked game's day.
+`T` turns the page, or the list, into the whole week's games and back to today's. In football the week is ESPN's (Week 16, the bowls); every other league's is the calendar week, Sunday to Saturday as the calendar (`C`) draws it: seven days' games in one list, in order of their starts, your teams' first, each with its day in front of its time or result (Sun 12:00 PM, Sat Final), under a caption such as Week of Dec 20–26, 2026. `h` / `l` then step a week (past a football season's last week, the bowls or the Super Bowl, and before its first there is none to go to: the board and the picked game stay, and the bottom line says so), `W` goes back to the day (or from a day to its week), and `T` again shows today's games. From another day `T` comes back to today, and from another week to this week, as before. Scouting, the Boxscore, Game Stats and Plays follow the picked game through the week; Betting reads one day at a time, so it keeps to the day. The Television Schedule shows the picked game's day.
 
 Under them, the **Television Schedule** lays the evening out like a cable box's guide: a row a game, half hours across the top, each game a cell over its slot with LIVE and the score or FINAL, and under it where to watch: the national broadcasts, each team's local channel, then Canada's (from the NHL's own listing); the AHL streams on FloHockey. The picked game is gold, the ones on now amber and the finals grey; a click on a row picks its game.
 
@@ -1481,6 +1481,7 @@ Everything else stays text and works the same, and a pop-up hides the pictures u
 **How it knows.** Before the app starts, sportst asks the terminal its name and version, whether it takes Kitty pictures and whether it draws each frame whole (synchronized output), and each terminal gets the best it can show:
 
 - Kitty 0.28 or newer and Ghostty draw the pictures in Unicode placeholder cells; an older Kitty gets text art.
+- Kitty before 0.33 holds a frame back only while it is under 1 MB, so there a heavy page's pictures follow its words instead of coming with them.
 - WezTerm draws no placeholder cells, so sportst lays each picture over its own cells after every frame.
 - Ghostty before 1.4 keeps one frame a picture, so there the CRT glass's flicker and grain go as strips of frames.
 - Every other terminal gets text art, and so do Kitty, Ghostty and WezTerm inside tmux or screen, which do not pass the questions on.
