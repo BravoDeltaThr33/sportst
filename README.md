@@ -83,7 +83,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The Plays tab in The Film Room style, an NFL game: every play of the game in a list by drive, the picked touchdown pass named in block letters and drawn on the field with the drive so far, the photos of the players in it, the chance to win before and after it, and the whole game as a strip of film along the foot](screenshots/plays-film-room-football.png) | ![The Plays tab in The Timeline style, an NBA game: a wall of lights for the chance to win from left to right, the plays that moved it most as cards with the players' photos hung on strings to their moments, and every minute's points along the foot](screenshots/plays-timeline-basketball.png) | ![The Plays tab in The Notebook style, an MLB game: a spiral notebook with a page for each team, a true scorecard in pencil with every time at bat, the pitchers beside it and the picked play marked in yellow and told on a card at the foot](screenshots/plays-notebook-baseball.png) |
 
-| Scouting: every number (PgDn) | Plays: shot chart (PgDn) | Plays: pitch by pitch (PgDn) |
+| Scouting: every number (PgDn) | Plays: shot chart (PgDn twice) | Plays: pitch by pitch (PgDn twice) |
 | --- | --- | --- |
 | ![The second page of the Scouting styles, a college basketball game: each attack against the defence it meets, every number side by side with its rank, the headlines, how the teams come in and their last games](screenshots/scouting-every-number.png) | ![The Plays tab: scoring plays with clips beside the basketball shot chart](screenshots/08-plays-shot-chart.png) | ![The Plays tab: an MLB at-bat pitch by pitch with the strike zone](screenshots/09-plays-pitch-by-pitch.png) |
 
@@ -99,9 +99,9 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![College football's Playoffs tab as Center Stage: the first round's scores by quarter, the quarterfinals under their bowls' logos with each team's odds, who could be in the semifinals and the final, and the next games](screenshots/playoffs-college-football.png) | ![Baseball's postseason on Center Stage: the Brewers' name in lights under the trophy over a gold ribbon, with everyone they beat, every series with a light a game, and the World Series' five games with their pitchers along the foot](screenshots/playoffs-champion.png) | ![Men's college basketball on Center Stage in December: the whole field of 64 if Selection Sunday were today, six rounds from both sides, each school's chance to go through and the first four out](screenshots/playoffs-march.png) |
 
-| Ask Kim ($) | Olympics: Event Center | Calendar (C) |
+| Ask Kim ($) | Olympics: the podium (Z) | Calendar (C) |
 | --- | --- | --- |
-| ![Ask Kim: the week's three best bets in a speech bubble](screenshots/13-ask-kim.png) | ![The Event Center: the podium and results of an Olympic downhill](screenshots/14-olympics-event-center.png) | ![The pop-out calendar over the Scoreboard](screenshots/15-calendar.png) |
+| ![Ask Kim: the week's three best bets in a speech bubble](screenshots/13-ask-kim.png) | ![Medal Night's podium: the men's downhill at Milano Cortina 2026 by itself, the three medalists' photos over gold, silver and bronze steps with their times, the winning time in light bulbs and the next six along the foot](screenshots/14-olympics-event-center.png) | ![The calendar as a wall of tiles: December 2026 in the NBA, the Celtics' games on their days with the opponent's logo and the score, the other days with how many games they have, and the picked day's five games as cards at the right](screenshots/15-calendar.png) |
 
 | Hockey's rink and game flow | Baseball's diamond and strike zone | Basketball's court |
 | --- | --- | --- |
@@ -127,7 +127,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![F1's Results tab in the Photo Finish style, the Abu Dhabi Grand Prix: the winner in block letters and the margin in light bulbs, the last straight with each car its gap behind the line, how the race was won with a lamp a lap for who led, the whole order and six cards for who stood out](screenshots/racing-results-photo-finish.png) | ![NASCAR's Results tab in The Big Board style, the Truck Series' last race: a split-flap board with a row a driver and a flap a race, coloured by where each finished, over the winner, the moments that decided the race and the championship after it](screenshots/racing-results-big-board.png) | ![F1's Results tab in The Pylon style: the finishing order on a tall LED pylon beside the picked driver's place on every lap, pace lap by lap, stops, ranks in the field and season](screenshots/racing-results-pylon.png) |
 
-| F1: the weekend's tables (PgDn) | NASCAR: a race's results | The Premier League's title race |
+| F1: the weekend's tables (PgDn twice) | NASCAR: a race's results | The Premier League's title race |
 | --- | --- | --- |
 | ![The tables under the Race styles, F1's: the Abu Dhabi weekend, the title settled, and the Grand Prix under it (Yas Marina's map, the race and the circuit in a table, who has won there) beside the second practice's order](screenshots/f1-race-weekend.png) | ![NASCAR's Results tab in the Photo Finish style, the Cup finale: the winning margin in light bulbs, the field on the last straight, how the race was won with its cautions, the whole order by car number and six cards for who stood out](screenshots/nascar-results.png) | ![The Premier League's Title Race tab as Center Stage: the leader and the trophy in the middle, every other club as many rings away as it is wins behind, with a tail from where it stood five matches ago, and the picked club's last six matches, its next three and its chance of the title along the foot](screenshots/premier-league-title-race.png) |
 
@@ -139,15 +139,15 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![Tennis's Matches tab in The Contenders style, the US Open: a match in full with both players large, the sets between them, their seasons and whom each beat on the way, over the rest of the day's matches](screenshots/tennis-match.png) | ![Tennis's Draw tab in The Old Club style: Wimbledon's whole draw on the sheet on the clubhouse wall, everybody's way through it in pencil](screenshots/tennis-draw.png) | ![Tennis's Draw tab in The Grounds style: Wimbledon's last 32 at the two ends of a grass court, every winner a step nearer the net, and the final across it](screenshots/tennis-court.png) |
 
-| F1: a driver's page | NASCAR: a driver's page | Golf: a player's season (PgDn) |
+| F1: a driver's page | NASCAR: a driver's page | Golf: a player's season (PgDn twice) |
 | --- | --- | --- |
 | ![F1's Standings: the champion in full beside the drivers and the constructors in order, on one screen: his photo and who he is with his team's car in the top right corner, the season's numbers, every finish as a column beside his points against the runner-up's, against his teammate in rows of lamps, his career, and every round's grid, finish and points](screenshots/f1-driver-profile.png) | ![NASCAR's Standings: the Cup champion in full beside the Chase's sixteen and who missed it, on one screen: his photo and who he is, the car's photo small in the top right corner, the season's numbers, every finish as a column beside his driver rating race by race, his career, and every race's start, finish, laps led and rating](screenshots/nascar-driver-profile.png) | ![Golf's Standings: the FedExCup with its lines at the top 30, 50, 70 and 100, beside its leader under Season: his photo, the season in tiles, his rank on tour in each part of his game, his last events and his career](screenshots/golf-player-profile.png) |
 
-| Tennis: a player's page (PgDn) | The Premier League's table (PgDn) | The NWSL's playoffs |
+| Tennis: a player's page (PgDn twice) | The Premier League's table (PgDn twice) | The NWSL's playoffs |
 | --- | --- | --- |
-| ![Tennis's Rankings: the ranking with its lines beside the world No. 1 in full: the photo, the ranking around them, the career, the Grand Slams, doubles and the team cups](screenshots/tennis-player-profile.png) | ![The Premier League's Standings, the page behind the Cut Line: the table, the Golden Boot and attack against defence, drawn, beside the leader's overview and the season so far in columns](screenshots/premier-league-standings.png) | ![The NWSL's playoffs on Center Stage: three rounds from both sides, the trophy, Kansas City the champion with everyone it beat, and the final's goals along the foot](screenshots/nwsl-playoffs.png) |
+| ![Tennis's Rankings: the ranking with its lines beside the world No. 1 in full: the photo, the ranking around them, the career, the Grand Slams, doubles and the team cups](screenshots/tennis-player-profile.png) | ![The Premier League's Standings, the tables behind the Cut Line and The Whole League: the table, the Golden Boot and attack against defence, drawn, beside the leader's overview and the season so far in columns](screenshots/premier-league-standings.png) | ![The NWSL's playoffs on Center Stage: three rounds from both sides, the trophy, Kansas City the champion with everyone it beat, and the final's goals along the foot](screenshots/nwsl-playoffs.png) |
 
-| Racing Results: every number (PgDn) | Golf: a tournament (PgDn) | Tennis: a tournament (PgDn) |
+| Racing Results: every number (PgDn) | Golf: a tournament (PgDn twice) | Tennis: a tournament (PgDn twice) |
 | --- | --- | --- |
 | ![The second page of the racing Results styles, the Abu Dhabi Grand Prix: every driver's laps, best lap, qualifying and stops, everybody's place lap by lap, who led how many laps and the season's races](screenshots/f1-results.png) | ![Golf's Schedule tab: the season beside this week's tournament: its story, the course's facts (m draws its map, large), the scorecard, the leaderboard and its champions](screenshots/golf-tournament.png) | ![Tennis's Schedule tab: the year beside a tournament in full: its venue's photo beside its facts, the final and the semifinals, how the seeds did, its past champions and who has won it most](screenshots/tennis-tournament.png) |
 
@@ -155,9 +155,9 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![NASCAR's track pop-up: the picked race's track from above as large as the screen allows, its turns numbered, its start line and the way they go, and the lap, the race, its stages, the banking and the seats under it](screenshots/nascar-track-map.png) | ![F1's circuit pop-up: the picked round's circuit, Yas Marina, its map from Wikipedia as large as the screen allows on a light plate, the lap, the race, the lap record and when it opened under it, and the map's file on Wikimedia Commons](screenshots/f1-circuit-map.png) | ![Golf's course pop-up: this week's course drawn from OpenStreetMap as large as the screen allows, every hole numbered in a badge ringed in its par's colour, greens flagged, bunkers, water, trees and cart paths, a compass and a scale](screenshots/golf-course-map.png) |
 
-| College hockey: the shot map | College hockey: every table (PgDn) | College hockey: the playoffs |
+| College hockey: the shot map | College hockey: every table (PgDn twice) | College hockey: the playoffs |
 | --- | --- | --- |
-| ![College hockey's Plays tab: the scoring summary over the shot map in a box of its own as wide as the left pane, beside the shots by period and the penalties](screenshots/college-hockey-plays.png) | ![College hockey's Standings, the page behind the Cut Line: every conference on one screen, two to a row](screenshots/college-hockey-standings.png) | ![College hockey's Playoffs tab as Center Stage in December: the sixteen the NPI would pick, in four regionals, each team's chance, who is likeliest to win it and the first ones out](screenshots/college-hockey-playoffs.png) |
+| ![College hockey's Plays tab: the scoring summary over the shot map in a box of its own as wide as the left pane, beside the shots by period and the penalties](screenshots/college-hockey-plays.png) | ![College hockey's Standings, the tables behind the Cut Line and The Whole League: every conference on one screen, two to a row](screenshots/college-hockey-standings.png) | ![College hockey's Playoffs tab as Center Stage in December: the sixteen the NPI would pick, in four regionals, each team's chance, who is likeliest to win it and the first ones out](screenshots/college-hockey-playoffs.png) |
 
 | Roster (M): The Locker Room, football | Roster: The Depth Chart, basketball | Roster: The Depth Chart, hockey |
 | --- | --- | --- |
@@ -170,6 +170,34 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | Settings: the Control Room | The Control Room: a colour scheme | The Control Room: the CRT's phosphor |
 | --- | --- | --- |
 | ![The Settings tab as a control room, the NFL: two monitors with the Scouting tab as it is and as the next press makes it, a prompter that says what the setting does, a lamp for each source, and under them the desk with every setting as a lit button, switch, knob or fader](screenshots/settings-control-room.png) | ![The Control Room in the NHL with the colour scheme picked: the rail and a game on the monitors in the scheme that is on and in the next one](screenshots/settings-colour-scheme.png) | ![The Control Room in F1 with the CRT's phosphor picked: the Race tab on the monitors in its own colours as it is and in green as the next press makes it, and what does nothing in racing gone dark on the desk](screenshots/settings-crt-phosphor.png) |
+
+| Boxscore before a game: Starting Lineups | Game Stats before a game: The Weigh-In | A day without games: Next Up |
+| --- | --- | --- |
+| ![The Boxscore before a game, Starting Lineups: the Trail Blazers at the Wizards hours before the tip, both fives at their places on the Wizards' floor with their photos, numbers and averages, the start counting down in light bulbs, the benches and who is out at the sides, and between them the picked player's season with his places in the league and his last five games](screenshots/boxscore-starting-lineups.png) | ![Game Stats before a game, The Weigh-In: each side's best player on its colour, twelve numbers of both teams down the middle with their places in the league, the better one lit in its team's colour, a row of lamps that counts who leads, and under them who carries each side and its last ten games](screenshots/game-stats-weigh-in.png) | ![The Scoreboard of a day without games, Next Up: the NFL's next game as a poster, the Ravens at the Bengals on New Year's Eve, both sides' best players and logos, the start, the channel and the stadium, the days left in lamps, the line, the total and both chances](screenshots/scoreboard-next-up.png) |
+
+| Overview: The Full Slate (PgDn) | Boxscore: Player Poster (PgDn) | Plays: The Drive Chart (PgDn) |
+| --- | --- | --- |
+| ![The Overview's second page, The Full Slate: every game of the day, a band a league and a card a game in both teams' colours with its start, channel and line, seven days along the top with how many games each has, and the picked game as a poster at the right with the line, the chance and its leaders](screenshots/overview-full-slate.png) | ![The Boxscore's second page, Player Poster: the best player of a Celtics win as large as the page, his 30 points in gold beside his rebounds, assists and shooting, the season's averages with their places in the league, and a bar for each of his thirteen games over the opponents' logos](screenshots/boxscore-player-poster.png) | ![The Plays tab's second page, The Drive Chart: every drive of the Bills at the Broncos as an arrow on the field from where it began to where it ended, with its plays, its yards, how it ended and the score after it, the drive that won it at the right with its plays and its receiver's photo, the plays that swung the game most, and the chance to win along the foot](screenshots/plays-drive-chart.png) |
+
+| Standings: The Whole League (PgDn) | Rankings: Every Ballot (PgDn) | Stats: The Player Board (enter) |
+| --- | --- | --- |
+| ![The Standings' second page, The Whole League: the NBA's six divisions at once, each leader a poster with its best player, its streak and its lead, the other teams plates in their colours with their record, margin and streak and what they are in line for](screenshots/standings-whole-league.png) | ![The Rankings' second page, Every Ballot: college football's AP Top 25, Coaches Poll and Playoff committee ranking side by side, each school on its colours with a line from its place in one to its place in the next, and the picked school as a poster with its place in each and its next game](screenshots/rankings-every-ballot.png) | ![The Stats tab with a team opened, The Player Board: the Celtics, a column a player under his photo and a row a number, every number on a square coloured by how it stands in the league, gold for the top ten, then green, dark and red, and the picked number in words along the foot](screenshots/stats-player-board.png) |
+
+| Race: The Finishing Order (PgDn) | Racing Standings: The Paddock (g) | Betting: Title Shot (o) |
+| --- | --- | --- |
+| ![F1's Race tab one page further, The Finishing Order: the Abu Dhabi Grand Prix, a line a car in its team's colours with its gap to the winner as a bar, where it started, the places it gained and its points, beside the circuit in neon, the winner's car and who has won there most](screenshots/race-finishing-order.png) | ![F1's Standings on g, The Paddock: the constructors strung out by their points, each team's car as far along its lane as its points take it, its two drivers with theirs, and the leader as a poster with its car, its drivers and how far clear it is](screenshots/standings-paddock.png) | ![Title Shot, the title odds on o: college football's last eight, each team's best player as large as its chance to win the championship, the chance, the price and what ten dollars would win on a plate in its colours, and along the foot the quarterfinals they have to win next](screenshots/betting-title-shot.png) |
+
+| Golf: Hole by Hole (PgDn) | Tennis: Every Court (PgDn) | Olympics: Medal Night |
+| --- | --- | --- |
+| ![Golf's Leaderboard one page further, Hole by Hole: The Open's last round, a row a golfer and a square a hole, green for a birdie, gold for an eagle and red for a bogey, how the whole field played each hole along the foot, and the winner at the right with his four rounds, all 72 holes and his week in numbers](screenshots/golf-hole-by-hole.png) | ![Tennis's Matches one page further, Every Court: Wimbledon from the last sixteen to the semifinals, every match a court with a half in each player's country's colours and the sets between them, the final as a poster at the right and the first eight seeds' weeks along the foot](screenshots/tennis-every-court.png) | ![The Olympics as Medal Night, the Results tab: the men's downhill at Milano Cortina 2026, the three medalists on the podium with their photos and times, the winning time in light bulbs, beside it the race as if all had started together, each skier as far back as his time, and the sport's other events along the foot](screenshots/olympics-medal-night.png) |
+
+| The League Wall (P) | The League Wall: conferences (c) | Olympics: the medals |
+| --- | --- | --- |
+| ![The league picker as The League Wall: every league in season as a tile with its logo, how many games it has today and its next one with both logos and the start, and the leagues between seasons as pennants with the day they are back](screenshots/league-wall.png) | ![The conference picker on The League Wall: college football's conferences as tiles in their colours, each with its logo, how many teams it has and every one of their logos, the Top 25 first, the whole league across the top and the Sun Belt's two divisions in a row of their own](screenshots/conference-wall.png) | ![Medal Night's Medals tab: the table of Milano Cortina 2026 as a wall of flags, the first three teams as posters with their gold, silver and bronze medals, every other team a tile with its place, its medals and its total](screenshots/olympics-medals.png) |
+
+| Help: The Keyboard (?) | Info: The Tags (i) | Settings: The Credits |
+| --- | --- | --- |
+| ![Help as The Keyboard: the Scoreboard's keys lit and named on a keyboard, coloured by what kind of key each is, and under them what the pressed key, Y, does in the words of the list of keys, with what the mouse does on that screen](screenshots/help-keyboard.png) | ![Info as The Tags: what the pop-up says of The Whole League as gold tags laid on the page itself, each joined to the part it explains, the page dimmed under them](screenshots/info-tags.png) | ![Settings' credits as The Credits: a plate for every source sportst asks, with a lamp on those asked in this run, for what comes inside sportst and for the software it works with, and the picked source at the right with what sportst shows of it, its terms and the hosts asked](screenshots/settings-credits.png) |
 
 ## Contents
 
@@ -203,17 +231,18 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **What to watch.** The Overview opens on The Main Event: the one game, race, tournament or match of every sport that matters most right now, on a poster with both sides' best players and the reason on a gold ribbon. Under it a tile for each of your teams, drivers and players, with the game they are in, or how the last one went and when the next one is, and tiles for the next best things on; pick one and the poster is its own. One key gives a league the page to itself.
 - **Your teams first.** They count for more everywhere, and lists behind The Main Event have a card for each, with its latest result and next game, over every league's games today. The Favorites tab hangs a banner for each of them, drivers, players and nations too, round a scoreboard with the picked one's season.
 - **Every game.** A Scoreboard in three styles to pick from (Y) for every sport and league: Square Off, a card a game in both teams' colours; The Jumbotron, the picked game on an arena's big board and the others down its sides; and Home and Away, a line a game with the scores meeting in the middle. Live scores and clocks, line scores, box scores with a card for any player, a Tale of the Tape (every number side by side, a lamp for whoever won it, each side's four best with their photos and how the game swung), and every play of the game, drawn on its own field, set out from left to right or kept by hand in a notebook, with the drives, every shot on the rink, the pitches in the strike zone and a to-scale shot chart behind them. Pick a scoring play to hear its clip with the broadcast call; the whole game's highlights play in a card on the screen.
+- **One page further.** Behind most styles is a second page drawn as large, one PgDn away, and the plain lists and tables come after it: The Full Slate (a week of every league's games), a Player Poster, The Drive Chart, The Whole League, Every Ballot, The Finishing Order, golf's Hole by Hole and tennis's Every Court. Before a game starts the Boxscore has the Starting Lineups and Game Stats The Weigh-In, and on a day without games Next Up puts the league's next one on a poster with a countdown.
 - **The Game Center (Z).** Any game full screen and live, in three styles to pick from (Y) for every sport and league. Under the Lights puts you in the stands at night: the field, court, ice, pitch or diamond as wide as the screen, with every drive, shot, goal and hit drawn where it happened and the players' photos on it, under both teams' scores and the clock in light bulbs. Broadcast and Square cards set the same game out in parts: the drive chart, the shot charts, the timeline, the win probability, the numbers. A scoring team's logo glows, a player's new numbers light up, new shots blink, and the mark of the team with the ball pulses. On an Olympic event, the podium.
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a Stats tab in three styles (every stat of every team on one big board, each sport with a set of its own; the leaders on trading cards; one team in power meters), each team's players, standings that open on who would get in if the season ended today, with every conference and division on a page of its own, the picked team in its stadium beside the table in the teams' colours, the playoffs on one stage, the bracket closing in on the league's own trophy with every team's chance (or the odds, or the score) on it, with the championship odds behind it, and filters by conference, division and the Top 25.
 - **Every team:** a team page in two styles to pick from (Y): Full House, its own stadium or arena (in a photo of your own, if you keep one) with the next game, the table, its best players and every game of the season in front of it, and On Deck, five decks of cards to flip through (games, months, rivals, stars, numbers); and its Roster (M) in two more: The Locker Room, everybody's jersey in a stall with the picked player's open in the middle, or The Depth Chart, the starters at their places on their own field, court, ice, pitch or diamond with who is next under each.
 - **College rankings:** every ranked team of a college sport as a card, five to a row, beside a poster of the picked one: its place in every poll and computer ranking and in each week's poll, its last game and the next, and its best players.
 - **Betting:** every sportsbook's line (averaged, the best price, or one book) and the Kalshi and Polymarket exchanges' prices, the public's bets and money, line moves, Kalshi's price, sportst's own projection (a fair line from the books and the exchanges, moved by ESPN's predicted margin and adjusted ratings only as far as each has earned on past games, and by what still moves a line before the close: rest, back-to-backs, the wind at the start and the news) with value picks rated out of five stars at one of three levels of aggressiveness (Baseline, More aggressive, Most aggressive) and an edge too big to trust checked against the news, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs or from cron (had you bet them, won or lost, by how much and how each settled), each pick measured against the closing line with sportst's track record kept, and Ask Kim ($) for the week's three best bets; five styles to pick from (Y) for every sport and league: the Ledger, the Face-off, the Bet slips, the Stadium board and the Report.
-- **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a pop-out calendar, and the mouse.
+- **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a calendar of the month with every day's games, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs) in three styles to pick from (Y: Victory Lane, Trackside with every car on the track and the race to play back, or The Lap Chart), the season's calendar in three (Y: The Neon Wall, The World Tour or The Race Program), every race's results in three (Y: Photo Finish, The Big Board or The Pylon), both championships with the points still to race for, the circuit or track of the weekend and who has won there (a circuit's or track's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Golf and tennis come in three styles to pick from (Y): The Contenders, The Old Club and The Grounds. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
-- **The Olympics:** the team tournaments look like the pro leagues; every other sport has its events, podiums and results from Wikipedia; and a medal table.
+- **The Olympics:** the team tournaments look like the pro leagues; every other sport is Medal Night, from Wikipedia: a tile for every medal event with its three medalists, the podium over the final as it was run, jumped or scored, the medalists' faces, and the medal table in flags.
 - **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, compact or expanded, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, the Clubhouse's own colours, four retro broadcast colour schemes or twenty-nine team themes in a team's own colours (the Phoenix Suns' with a sunset gradient), meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
-- **Settings** in one place: the Control Room, a desk with every option on it, changed while the app runs, under two monitors that show what you have and what the next press gives you, and a lamp for how every data source is doing. Every screen also prints as plain text for scripts (section 18), and the keys for the screen in front of you are always on the bottom line.
+- **Settings** in one place: the Control Room, a desk with every option on it, changed while the app runs, under two monitors that show what you have and what the next press gives you, and a lamp for how every data source is doing. Every screen also prints as plain text for scripts (section 18), the keys for the screen in front of you are always on the bottom line, and ? draws them on a keyboard that says what each one does.
 
 ## 2. Install
 
@@ -306,7 +335,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.56.3
+sportst --version               # sportst 8.57.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -359,7 +388,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.56.3
+py sportst --version            # sportst 8.57.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -374,7 +403,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.56.2 to 8.56.3)
+### Upgrading from an earlier version (for example 8.56.3 to 8.57.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -398,10 +427,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.56.3
+sportst --version               # sportst 8.57.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.56.3 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.57.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -422,6 +451,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.cache/sportst/places.json` | where each football venue's town is, from Open-Meteo's geocoder, for the weather at a game's start; looked up once each |
 | `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
+| `~/.cache/sportst/logos/story-*.png` | the photos of the news stories read as The Headline: the newest 24 MB of them, none older than three days |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
 | `~/.cache/sportst/ncaa-icehockey-men-stats.json`, `mls-team-stats.json`, `nwsl-team-stats.json` and `epl-team-stats.json` | college hockey's, MLS's, the NWSL's and the Premier League's team stats, kept for 6 hours |
 | `~/.cache/sportst/board-*.json` | The Stat Board's further stats, a file a league and source, kept between six hours and a day (an Olympic tournament's, once it is over, a month) |
@@ -502,6 +532,8 @@ P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA
 
 The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same twenty-two in order. The picker lists every league all year, in season or not; the rail (section 6) shows only the leagues in season. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings. In the Clubhouse layout the wordmark at the top of the rail turns into the league's name for three seconds as you pick it (section 6).
 
+**The League Wall.** In Kitty, Ghostty and WezTerm the picker is a page in the tab's place and not a menu over it: a tile for every league in season, with how many games it has today, the one that is on and its score, or the day and the hour of its next ones; and a pennant for every league between two seasons, with its first day back and how many days off that is. The arrows go from tile to tile, enter picks, and a league's key still goes straight there. The conference and division list (c), the Olympic sport picker (E) and the calendar (C) are walls of the same kind (sections 5, 6 and 8). The wall needs a window of about 149x36 (152x38 with CRT mode on); in a smaller one it is the menu.
+
 ## 5. The Olympics
 
 **Picking a sport.** Press E in either Olympics. The menu lists that Games' team tournaments first (hockey, basketball, football and baseball, men's and women's separately), then every other sport, then the other Games on file; / filters it (skat finds figure skating and speed skating). Each Olympics reopens on the sport you picked last.
@@ -528,6 +560,17 @@ The Olympics add a Medals tab, have a Medal Round tab in place of Playoffs, and 
 | Results | every table on the event's page: heats to the final, both runs of a giant slalom, the short program, free skate and overall, round robin and draws |
 | Medalists | the sport's medal summary and its schedule |
 | Medals, Favorites | the Games' medal table; nations |
+
+**Medal Night.** In Kitty, Ghostty and WezTerm those tabs are drawn, under an arena's lights:
+
+| Tab | Medal Night shows |
+| --- | --- |
+| Events | a tile for every medal event with its three medalists, their flags and what they won it with (four where two shared a bronze); a sport with few events has them larger |
+| Results | the picked event: the podium with the three flags and results, beside the final as it was run, jumped or scored (a pool's or a track's lanes with everybody where they were at the line, the board of a jump or a throw, the bracket of a match), with the winning mark in light bulbs; under them every event of the sport, to pick another |
+| Medalists | a wall of everybody who won a medal in the sport, the most decorated first, each with a flag, a photo where Wikipedia's article has one and a medal for each won; the picked one large, with every medal and the result |
+| Medals | the Games' table in flags: the first three large, the others a tile each with their golds, silvers and bronzes; `g` has the picked sport's medals alone |
+
+Enter on an event opens its result, and enter again every round of it, as the list has them. Games still to come show their days. One PgDn has the lists of the table above. Medal Night needs a window of about 155x38 (158x40 with CRT mode on); anywhere else the tabs are the lists.
 
 Nations show as their IOC code in their own colour (USA, CAN, NOR); medal places are gold, silver and bronze; a favorite nation's rows are starred and bold everywhere. Z on an event opens its Event Center (section 6).
 
@@ -564,7 +607,9 @@ The arrow keys, j / k, the wheel or a click pick a tile: the gold frame moves to
 
 **T** gives the league on the rail the page to itself: its main event, everything else it has on today and its next days. Between two seasons that is its last champion, the ones before, and how many days it is until it is back.
 
-The page is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 149x33 (153x35 with CRT mode on). Anywhere else the tab is its lists, which are also the page behind this one (PgDn; PgUp from their top, or esc, comes back).
+The page is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 149x33 (153x35 with CRT mode on). Anywhere else the tab is its lists, which are also the last page behind this one (PgDn twice; PgUp from their top, or esc, comes back).
+
+**The Full Slate** is one PgDn behind The Main Event: every game of every league, a week at a glance. Seven days stand along the top, today first, each with how many games it has. Under them is a band for every league that plays on the picked day, with a card for each of its games: both teams with their logos and records, the score and the clock or the start, and the line. `f` gathers your teams' games in a band of their own at the top. Beside the bands the picked game is a poster: the score, the channel and where it is played, the points by period, each side's chance to win, its best players so far and the last play. h, j, k and l go from game to game, [ and ] from day to day; enter opens the game, Z its Game Center and 9 its Betting. It needs the same window as The Main Event.
 
 **The lists.** A card for each favorite team, side by side, as many as fit: the league and the team with its logo (or its badge), then the game it is playing now (● LIVE and the score) or its next one (NEXT at LAR, when, the TV), then its latest result (LAST W 27-20 and the date). Only teams with a game within three weeks either side of today get a card (the Favorites tab has them all), and Olympic nations stay on the Olympic tabs. When more of them have a game near than fit across, the cards take turns, the next page every 8 seconds and the first ones again to fill the last page; dots under them show which page is up, and a click on one brings it. Moving among the cards holds the page for 30 seconds. Settings → Game day → Cycle your teams sets how often (5 to 30 seconds), or off.
 
@@ -592,6 +637,8 @@ The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a wi
 
 Under them, the **Television Schedule** lays the evening out like a cable box's guide: a row a game, half hours across the top, each game a cell over its slot with LIVE and the score or FINAL, and under it where to watch: the national broadcasts, each team's local channel, then Canada's (from the NHL's own listing); the AHL streams on FloHockey. The picked game is gold, the ones on now amber and the finals grey; a click on a row picks its game.
 
+**A day without games** is not an empty page. **Next Up** puts the league's next game on a poster: both teams in their colours with their logos, their records and how they come in, each side's best player, a countdown to the start in light bulbs, where it is played and who shows it, the line and each side's chance to win. Under it are that day's other games as cards; j / k pick another, enter opens it, and h / l go to the day before or after. Scouting, the Boxscore, Game Stats, Plays and Betting show the same game until there is one today, so no tab says "Pick a game on the Scoreboard tab first" on an off day. Next Up stands for today and the days to come (a day gone by without games says so, as before); it needs Kitty, Ghostty or WezTerm and a window of about 149x36 (152x38 with CRT mode on).
+
 ### Scouting (2)
 
 The scouting report for the picked game (section 7), in one of three styles: The Chalkboard, The Pregame Show or The Scout's Report (Y picks). n / N pick a team news headline and enter opens the whole story.
@@ -603,9 +650,13 @@ Every player of the game, in one of two styles. Y turns one into the other, as a
 - **The Lineups**, the one it starts with: who played, where, and what each of them did. Both teams stand at their places, each player with his photo, his name on a plate in his team's colour and his main numbers, gold where one is the game's best. Basketball has the two starting fives on the court, with the benches and who did not play beside it; hockey the first line, the first pair and the goalie of each team on the rink, with everybody else beside it (in the NHL the real lines and pairs, worked out from the league's shift chart, with their time on the ice together); soccer each eleven in its formation, with who came on, when and for whom; football each offence against the other team's defence, the best game at each place, with everybody else, the kicks and the returns under them; baseball the two starting nines on their diamonds, with the bench and the bullpen. Along the foot is one player in full, the game's best until you pick another: every number of his game, when in it each came, his season and his last ten games.
 - **The Scorebook**: every number of every player, on a page for each team with its columns in plain words, the game's best in gold and the team's best in white. A strip beside each name is the game from left to right: when he was on, and a mark for each basket, goal, assist, shot, penalty or gain. In baseball each time at bat stands under its inning instead, a hit on the team's colour and a home run on white, with the pitchers beside the batters; football has both defences, the kicks and the returns under the players with the ball. The game's best three stand along the foot where there is room, and a player you pick takes the score's place.
 
-A game being played is drawn as it stands and follows the play. Picking the player already shown in full (a second click, or enter) opens his card in the tables, which are the second page of both styles (PgDn). College baseball and softball, Minor League Baseball and the Olympics have both styles too, though no cards; Minor League players have their photos, numbers, seasons and last games.
+A game being played is drawn as it stands and follows the play. Picking the player already shown in full (a second click, or enter) opens his card in the tables, which are the last page of both styles (PgDn twice). College baseball and softball, Minor League Baseball and the Olympics have both styles too, though no cards; Minor League players have their photos, numbers, seasons and last games.
 
 The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. Anywhere else the tab is its tables alone.
+
+**Player Poster** is one PgDn behind both styles: one player's night. The photo and the name in block letters, the game's line with the number that says most about it in gold, the season's numbers with their places in the league, and along the foot the picked number game by game through the season, each with the opponent and how the game ended. h / l go to the next player, tab to the other team's best, j / k to another number; enter has every game of the season as a list, and W opens the player's page. PgDn again has the tables.
+
+**Before a game starts** the tab is the **Starting Lineups**: both teams at their places on the court, the ice, the pitch, the field or the diamond, each player with the photo, the number, the place and what the season says (points, rebounds and assists a game, goals and assists, the average, the yards), with the benches and who is out beside them. They are the game's own line-ups once the teams have named them; until then the depth charts', or whoever started the last game, and the page says which. Over them are both records, how the teams come in, the line and a countdown to the start. h, j, k and l pick a player, enter opens the season of the one picked, and in football `g` turns the field round to the other team's offence. It needs a window of about 149x36 (152x38 with CRT mode on); smaller, or without pictures, the tab waits for the game as before.
 
 **The tables.** The home team on the left and the away team on the right, scrolling together: batting and pitching, skaters and goalies, or passing, rushing, receiving and defence. Tables too wide for half the screen drop their least useful columns.
 
@@ -639,7 +690,9 @@ The game as a **Tale of the Tape**, one full-screen poster of who had the better
 
 Its second page (PgDn) has what is not on the tape, in titled boxes packed to fit. A live game keeps the tape up to date. In a terminal without pictures it is drawn in text.
 
-The tape takes a window of about 155x40. In a smaller one, before a game starts, or with few numbers to show, the tab is its boxes alone, the least important ones first to go when they do not fit: TEAM STATS (two-colour bars), MORE TEAM STATS and GAME LEADERS in every sport, plus its own:
+**Before a game starts** the tab is **The Weigh-In**, the two teams as on a fight poster: each in its corner with the logo, the record, how it comes in, its best player's photo and numbers, who else carries it and its last ten games; between them twelve numbers of the season, each side's with its place in the league, and how many of them each side leads. j / k go down the numbers, and the page says who is the league's best in the picked one; h / l go to another game of the day, and enter opens that number for every team on Stats. It needs a window of about 149x36 (152x38 with CRT mode on); smaller, or without pictures, the tab is its boxes.
+
+The tape takes a window of about 155x40. In a smaller one, or with few numbers to show, the tab is its boxes alone, the least important ones first to go when they do not fit: TEAM STATS (two-colour bars), MORE TEAM STATS and GAME LEADERS in every sport, plus its own:
 
 | Sport | Boxes |
 | --- | --- |
@@ -659,7 +712,18 @@ Every play of the game, in one of three styles. Y lists them, each drawn behind 
 
 j / k go to the next and the previous play, . and , to the next and the previous score, n / N to the next and the previous play with a clip, and enter plays it; a click picks a play too. The one you pick stays picked from one style to the next, and esc lets go of it. A game being played is followed play by play. Where there is no win probability (the NHL, the AHL, the minors, college baseball and softball, the Olympics) the lead takes its place, and a shootout is kept apart from the goals, a row of lamps for each side.
 
-The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. PgDn opens the plain lists behind them (drives, shot charts, the flow, every at-bat), which are all the tab has anywhere else.
+The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40. PgDn opens The Drive Chart behind them, and again the plain lists (drives, shot charts, the flow, every at-bat), which are all the tab has anywhere else.
+
+**The Drive Chart** is the whole game on one page, a row for each piece of it:
+
+| Sport | A row is |
+| --- | --- |
+| Football | a drive: an arrow down the field from where it began to where it ended, in the team's colour, with its plays, its yards, its time and how it ended |
+| Basketball | a run: what each side scored from one change of the lead to the next, and the score after it |
+| Hockey, soccer | five minutes: every shot where it came in them, the goals marked, with the shots and the score |
+| Baseball | a half inning: every batter and what came of it, the runs marked |
+
+Along the foot runs who was going to win, from the first play to the last (where there is no win probability, who was in front). j / k go from row to row and enter opens the picked one's plays, , and . go to the scores, [ and ] to another game of the day, and v plays the picked score's clip. A game being played grows a row at a time.
 
 **The plain lists.** A line for the score, status, venue, crowd and weather, then two panes of titled boxes:
 
@@ -727,7 +791,9 @@ The clips come from ESPN (one-play clips in college football, the NBA, college b
 
 In F1, NASCAR, golf and tennis it is the list on the left, with the picked driver or player in full beside it. Golf and tennis have it behind their own styles, or in their place if you pick it (below).
 
-PgDn goes on to the full tables and PgUp comes back. The Cut Line is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 157x38 (150x38 in those four). Anywhere else, and with a search (/) on, the tab is the tables.
+PgDn goes on to The Whole League, then to the full tables, and PgUp comes back. The Cut Line is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 157x38 (150x38 in those four). Anywhere else, and with a search (/) on, the tab is the tables.
+
+**The Whole League** is every division or conference at once. Who leads each one is a poster, with the team's best player, the streak in big letters and how far clear it is; under it every other team is a plate in its colours with its place, its record, its margin in points, goals or runs and its streak, and what it is in line for (IN THE PLAYOFFS, IN THE PLAY-IN, 2 GAMES OUT). A college league, with more conferences than fit, has a line a team. h, j, k and l go from team to team; enter opens the picked team's division as Home Field (below), `t` its page, and `s` puts the teams in another order. In F1 and NASCAR the page behind the Cut Line is the championship as The Finishing Order, and `g` there has the constructors or the owners as The Paddock (both below).
 
 **Home Field** is one conference or division, once c, or [ and ], has picked it:
 
@@ -813,7 +879,7 @@ Every college sport has a Rankings tab after Betting. It opens on **Five by Five
 | College baseball | D1Baseball's Top 25 | the NCAA's RPI |
 | College softball | USA Softball's Top 25 | the NCAA's RPI |
 
-PgDn goes on to the lists and PgUp comes back. There every poll is a column, as many side by side as fit, each team with its record and its move (new for one unranked the week before). Under football's is the **field by seed**: the committee's twelve once it has picked them, before that the twelve its latest rankings would pick (each automatic bid marked, then the next in line), each with its record, the committee's rank and its conference. Under men's basketball's is **if the season ended today**: the AP poll's top 24 laid out as the NCAA tournament's top six seed lines with today's records, and each conference's ranked teams counted as a meter, a picture of where the top teams stand and not a bracketology. Hockey's, baseball's and softball's one poll has the NCAA's own ranking beside it, the ranked teams by conference, who else got votes and who dropped out.
+PgDn goes on to **Every Ballot**: every poll side by side, a column each, and a line from a school's place in one to its place in the next, so that who is ranked alike everywhere and who is not shows at a glance; the picked school is a poster beside them, with its place in each. j / k go from school to school, h / l from poll to poll, [ and ] a week back or on, and enter opens the school's page. PgDn again goes on to the lists, and PgUp comes back. There every poll is a column, as many side by side as fit, each team with its record and its move (new for one unranked the week before). Under football's is the **field by seed**: the committee's twelve once it has picked them, before that the twelve its latest rankings would pick (each automatic bid marked, then the next in line), each with its record, the committee's rank and its conference. Under men's basketball's is **if the season ended today**: the AP poll's top 24 laid out as the NCAA tournament's top six seed lines with today's records, and each conference's ranked teams counted as a meter, a picture of where the top teams stand and not a bracketology. Hockey's, baseball's and softball's one poll has the NCAA's own ranking beside it, the ranked teams by conference, who else got votes and who dropped out.
 
 Five by Five is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 151x39 (154x41 in CRT mode). Anywhere else the tab is the lists.
 
@@ -840,6 +906,8 @@ On Trackside a race that is over plays back: space runs it, the cars going round
 
 PgDn opens every table of the weekend, as the table above has it, and PgUp comes back. NASCAR's cars are on the track while a race is on, from its own live timing. OpenF1, where F1's gaps come from, is closed to the public while a session is on: until it ends F1 has the running order alone.
 
+**The Finishing Order** is one PgDn behind the Race tab's styles, and behind the Cut Line on Standings: the plain lists, drawn. On Race every car of the picked session is a line in its team's colours (in NASCAR its make's), with the driver's photo, the car or its number, and a bar for how far behind the winner it finished, or why it did not; beside them are the track and who has won on it. On Standings it is the championship, a line a driver with the wins and the points and how far behind the leader, the picked one a poster with every race of the season as a square in the colour of the finish; in NASCAR the Chase's sixteen stand apart from those who missed it. j / k go from driver to driver, enter opens the driver's page, [ and ] another race, and `g` the weekend's other sessions. `g` on Standings has **The Paddock**: F1's constructors as cars in lanes, each as far along as its points, the picked one a poster with its two drivers; NASCAR's owners a line a car, and its makes as bars. PgDn again has the plain list.
+
 The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40.
 
 **F1's and NASCAR's Schedule** comes in three styles. Y lists them, each drawn behind the list as the cursor comes to it, and the one you keep is used for F1 and NASCAR's three series alike (Settings → Game day → Racing Schedule style too).
@@ -862,7 +930,7 @@ h / l go from race to race, or a click on a tile of the season along the top; j 
 
 The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 120x30 (three rows more in CRT mode). Anywhere else Results is the season's list with the picked race in full beside it, as the table above has it.
 
-Each also has a **Betting** tab of Kalshi's open markets as chances (the next race's or tournament's winner, an F1 race's by its Grand Prix, an F1 podium, a tennis match, the championships), the picked one's whole field as bars on a scale of chances with its lines marked (drawn in Kitty and Ghostty; F1's in the teams' colours, NASCAR's in the makes'; section 9), and a **Favorites** tab of drivers or players.
+Each also has a **Betting** tab (F1's and NASCAR's as **The Contenders**: everybody in the picked market as large as the chance Kalshi's traders give, the likeliest in the middle with the photo, and what $10 would win on each; h / l go along the row, j / k to another market, PgDn to every price) of Kalshi's open markets as chances (the next race's or tournament's winner, an F1 race's by its Grand Prix, an F1 podium, a tennis match, the championships), the picked one's whole field as bars on a scale of chances with its lines marked (drawn in Kitty and Ghostty; F1's in the teams' colours, NASCAR's in the makes'; section 9), and a **Favorites** tab of drivers or players.
 
 **Golf and tennis in three styles (Y).** The one you keep is used on every golf and tennis tab but Favorites, men's and women's. Y lists them, each drawn behind the list as the cursor comes to it: enter keeps it, esc puts the one before back. So does a click on the style's name over the tab, and Settings → Game day → Golf and tennis style.
 
@@ -879,9 +947,15 @@ Each also has a **Betting** tab of Kalshi's open markets as chances (the next ra
 | Betting | the nine likeliest, each as large as the chance | the field and its prices in chalk | closest to the pin; the court shared out by the chances |
 | Favorites | each one's season as a line | a locker for each | the season course by course, or court by court |
 
-PgDn goes on to the lists, with every number, at whoever was picked; PgUp comes back. On golf's Standings and tennis's Rankings that is the Cut Line, which Y can also put in the style's place for that tab alone. On golf's Stats tab Y has The Stat Board, The Card Set and Team Select too, for that tab alone. Favorites opens on The Rafters as in every league (section 15), and Y has these three there for that tab alone. The picker's last choice, The Lists, leaves the styles out altogether. Between a tour's tournaments the tabs stay on the last one played and say what comes next; a season's Schedule goes on to the next one once the last tournament is over.
+PgDn goes on to **Hole by Hole** in golf and **Every Court** in tennis (below), then to the lists, with every number, at whoever was picked; PgUp comes back. On golf's Standings and tennis's Rankings the lists are the Cut Line, which Y can also put in the style's place for that tab alone. On golf's Stats tab Y has The Stat Board, The Card Set and Team Select too, for that tab alone. Favorites opens on The Rafters as in every league (section 15), and Y has these three there for that tab alone. The picker's last choice, The Lists, leaves the styles out altogether. Between a tour's tournaments the tabs stay on the last one played and say what comes next; a season's Schedule goes on to the next one once the last tournament is over.
 
 The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 169x43 (172x45 with CRT mode on). Anywhere else the tabs are the lists. Each player's season is put together from how every tournament of it ended, which takes about a minute the first time and is then kept.
+
+**Hole by Hole** is golf one PgDn behind a style. The Leaderboard has every hole of every golfer as a square in the colour of its score (an eagle gold, a birdie green, a bogey red), a round at a time or the whole week, with how the field played each hole along the foot and the picked golfer beside it: the photo, the rounds, all 72 holes and the week in numbers. The Scorecard is one golfer's week, a line a round, against the field's average, with the score hole by hole as a line beside the leader's. The Schedule is a wall of the season's tournaments, each with its winner; the FedExCup, the Stats and the odds are boards. j / k go from golfer to golfer, h / l from round to round, enter opens the card, and [ and ] go to another tournament.
+
+**Every Court** is tennis one PgDn behind a style. Matches has each match of the picked round as a court in its players' countries' colours, with the flags, the seeds and the sets, and the final or the picked match large beside them; the Draw is the way to the champion, who beat whom from the groups or the first round on; the Schedule is a wall of the season, a tile a tournament with its last champion's photo, the Grand Slams in gold; the Rankings and the odds are boards. h, j, k and l go from match to match, [ and ] from round to round, enter opens the player, `d` the draw and `n` another tournament.
+
+Both need the styles' own window; in a smaller one PgDn goes straight to the lists.
 
 ### Settings (O, the last tab)
 
@@ -904,7 +978,7 @@ A change is used at once and saved as you go. `/` finds a control by its name, b
 
 The room needs a terminal that shows pictures (section 14) and a window of about 173x43. Anywhere else the tab is a list of titles, each opening a card:
 
-**The titles and cards.** On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). Enter, space or a second click opens a title's card.
+**The titles and cards.** On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). In Kitty and Ghostty the credits are **The Credits**, a wall of plates, one for each source, with a lamp on those asked in this run and the picked one's credit, terms and addresses beside them. Enter, space or a second click opens a title's card.
 
 A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail (compact or expanded), Rail leagues (those it lists: the ones in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), League bands on Today (the faint bands behind the Overview's Today list), the Colour scheme (enter lists them all under their headings, and the app behind the list shows each one as you move to it), Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
@@ -997,15 +1071,19 @@ Clicks pick and open things throughout and the wheel scrolls what is under the p
 
 ### The calendar (C, on any tab)
 
-A month pops out over the screen: game days lit, the days your teams play with a ★, today underlined, the day on screen in [brackets], and under the month the picked day's games for your teams. Going to a day keeps you on a game's tab (showing that day's first game, your team's when it plays) or opens the Scoreboard; football switches to day view. Game days come from ESPN's season calendar (football's month schedule) and HockeyTech's for the AHL. The Olympics already show their whole schedule, so C does nothing there.
+In Kitty, Ghostty and WezTerm the calendar is a wall of **The League Wall** (section 4) in the tab's place: the month, each day with how many games the league has, and your team's games in the other team's colours with where they are played and how they went or when they start; today and the picked day in gold, the day on the screen behind marked in blue. Beside the month are the picked day's games as cards, yours and the ones most worth a look first, and a click on one opens the day on that game. Anywhere else a month pops out over the screen: game days lit, the days your teams play with a ★, today underlined, the day on screen in [brackets], and under the month the picked day's games for your teams. Going to a day keeps you on a game's tab (showing that day's first game, your team's when it plays) or opens the Scoreboard; football switches to day view. Game days come from ESPN's season calendar (football's month schedule) and HockeyTech's for the AHL. The Olympics already show their whole schedule, so C does nothing there.
 
 ### The bottom line
 
 Beside the name and version, the bottom line always lists the keys that matter on the screen in front of you, taking turns when they do not all fit (›2/3). Messages take its right-hand end.
 
+### Help (?, on any screen)
+
+In Kitty and Ghostty `?` opens **The Keyboard**: a keyboard with every key that does something on the screen in front of you, coloured by what it is for (the screen's own keys in gold, the ones that open a screen in blue, the ones that move you about in green, the ones that work anywhere in grey), each cap with a word or two, and a second line in gold for the same key with shift. Press a key and the board says in full what it does there; press it again and it does it. Tab shows the next screen's keys, `/` finds a word, `?` again has the whole list of every key of sportst, and esc closes. It needs a window of about 159x37 (162x39 with CRT mode on); anywhere else `?` is the list.
+
 ### Info (I, on any screen)
 
-A pop-up that explains the screen in front of you (the league, game, player view, team page or Game Center): every column and abbreviation, every symbol and colour, how each number is worked out, and the sport's terms. j / k scroll it; any other key closes it.
+It explains the screen in front of you (the league, game, player view, team page or Game Center): every column and abbreviation, every symbol and colour, how each number is worked out, and the sport's terms. In Kitty and Ghostty it is **The Tags**: each part of the page is named where it stands, on a gold tag with a few words under it, a handful at a time; j / k bring the next ones, `i` again has all of it as text, and any other key closes them. Betting, Settings and the Game Center keep the text, and so do WezTerm and every terminal without pictures: a pop-up that j / k scroll and any other key closes.
 
 ## 7. Scouting reports
 
@@ -1029,6 +1107,8 @@ Before a season's first games the numbers are last season's where the source sti
 
 n lights a headline (n and N step through both teams') and enter opens the whole story over the report: the headline, byline and date, then the text with its headings, lists and quotes (no pictures or ads). sportst lays out ESPN's HTML itself, so no text browser is needed; o opens the story on espn.com. A ▶ video, or a story that carries one, plays on enter through your clip player (sound only unless Settings → Clips shows the video too); X stops it. Items with no text (bracketology, a gallery) say so. An ESPN+ story is marked, and if ESPN sends only its opening the rest is on espn.com for subscribers.
 
+In Kitty and Ghostty the story is **The Headline**, a page in the tab's place: ESPN's photo of it across the top with the headline over it in block letters, the byline and the day, the story under it, and beside it the game it is about with its score, who it is about (a player's photo and season) and the game's other stories, the next one a key away. j / k read on, n / N go to the next and the last story, and the other keys are the card's. It needs a window of about 159x38 (162x40 with CRT mode on); in a smaller one, in WezTerm and without pictures the story opens in the card.
+
 ## 8. The Stats tab, Top 25 and conference filters
 
 The Stats tab (7) is a league's season in numbers, in one of three styles. Y lists them, each drawn behind the list as the cursor comes to it, and the one you keep is used for every sport and league (Settings → Game day → Stats style too).
@@ -1044,6 +1124,8 @@ College leagues show the Top 25's teams until you pick a conference, their place
 The styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 155x40 (The Stat Board of a league of 30 teams or more, about 170 columns). Anywhere else, and for an Olympics still to come, the tab is its table alone.
 
 **The table.** Every team in the league on one screen, a row a team and a column a season stat, the league's best fifth in green and worst fifth in red, with as many stat groups side by side as fit (g steps through them on a narrower screen). The pro leagues list the teams by league and division, best first within each; college ranks the whole league with a conference column. # is the rank in the sort column, and s picks the sort column or the order (by league and division, by conference, best first, A-Z). Best is always first, so the lowest ERA is #1.
+
+**The Player Board.** Enter on a team opens its players, and in Kitty, Ghostty and WezTerm they are a board like the league's own: a column a player, the photo over it, and a row a number of the season, each square gold where the player is among the league's best in it, green where it is good and red where it is poor (among everybody in the league who has played enough to count). The last line says what the picked number means and where the player stands in it. h, j, k and l go from square to square, `s` puts the players in the order of the picked row, enter opens the player's card on the Roster, `g` has the team's last game, and [ and ] go to the next team. Soccer's and college hockey's players have their seasons here too. PgDn has the plain tables. It needs a window of about 162x36 (165x38 with CRT mode on).
 
 **Players.** Enter on a team opens its players' season numbers: offense on the left, defense on the right, special teams underneath. [ and ] step to the previous or next team and esc goes back; g steps through the season, the team's **last game** (the same layout, players who did nothing left out and the bench dimmed) and its **team page** (section 6). The numbers come from ESPN's team pages (HockeyTech's for the AHL). The Olympic tournaments publish none, and college baseball's last game is on the Scoreboard and the calendar.
 
@@ -1372,7 +1454,9 @@ Every FBS poll and the field by seed (with each team's record, the committee's r
 
 Beside the bracket (below it under 150 columns), every team's chance of winning the title: Kalshi's championship market (the middle of the bid and the ask) blended with DraftKings' futures as ESPN carries them (the bookmaker's margin taken out), the field scaled to 100%. A strip draws the whole field to scale in the teams' colours; below it the top 25 each get a meter with the market's price (mkt) and the book's odds, and teams that are out drop off. In soccer, in Kitty and Ghostty, the strip and the meters are drawn bars. Prices refresh every 10 minutes (the book every 30).
 
-The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's and men's and women's college basketball's odds are on Center Stage and in a pop-up on the Betting tab (o), and their list is the bracket alone.
+The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's and men's and women's college basketball's odds are on Center Stage and behind `o` on the Betting tab, and their list is the bracket alone.
+
+**Title Shot** is what `o` opens on college football's and college basketball's Betting tab, in Kitty, Ghostty and WezTerm: the eight likeliest champions in a row, each team's best player as large as its chance, on the team's colours with its logo, its place in the poll, the chance in big figures, the book's price and its next game; everybody else with a chance stands in a strip under them. h / l go from team to team and j on to the rest, [ and ] show Kalshi's or the book's odds alone, enter opens the team's page (esc there comes back), and `o` or esc goes back to the games. PgDn has the list, which is all a smaller window or a terminal without pictures shows, in a pop-up.
 
 ### The title race (the Premier League)
 
@@ -1474,6 +1558,7 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo (or your own photo of it, below) and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo, its track and the track's map (large in its own pop-up), a golf course drawn from its map in its own pop-up, golf's and tennis's styles whole (below), and **Kim's** original 8-bit portrait;
 - **pictures under the text:** The Main Event's poster and tiles, the Scoreboard styles' cards, boards and banners with the logos and photos on them, the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the Plays styles' fields, lights and notebook, the Stats styles' board, cards and meters with their logos and photos, Rankings' cards and poster, Center Stage's trophies, plates, lights and champions, the Race styles' posters, tracks, cars and charts, the racing Schedule styles' neon signs, maps and posters, the racing Results styles' letters, bulbs, lamps, flaps, cars and charts, golf's and tennis's styles (the courses, courts, boards, cards and lockers with the players' photos in them), the Favorites tab's banners and scoreboard, the Roster styles' lockers and jerseys, grounds and photos, Home Field's posters and bands on the Standings tab, the Control Room's desk and monitors on the Settings tab, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
+- **the pages one PgDn behind the styles, and the ones before a game:** The Full Slate, Next Up, the Starting Lineups, Player Poster, The Weigh-In, The Drive Chart, The Whole League, The Player Board, Every Ballot, The Finishing Order, The Paddock, racing's Contenders, Hole by Hole, Every Court, Medal Night and Title Shot; and what used to be menus and cards: The League Wall (the pickers and the calendar), The Headline, The Keyboard, The Tags and The Credits;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
 Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
@@ -1482,7 +1567,7 @@ Everything else stays text and works the same, and a pop-up hides the pictures u
 
 - Kitty 0.28 or newer and Ghostty draw the pictures in Unicode placeholder cells; an older Kitty gets text art.
 - Kitty before 0.33 holds a frame back only while it is under 1 MB, so there a heavy page's pictures follow its words instead of coming with them.
-- WezTerm draws no placeholder cells, so sportst lays each picture over its own cells after every frame.
+- WezTerm draws no placeholder cells, so sportst lays each picture over its own cells after every frame. Text cannot stand on a picture there, so a news story, help, info and the credits keep their plain cards in WezTerm.
 - Ghostty before 1.4 keeps one frame a picture, so there the CRT glass's flicker and grain go as strips of frames.
 - Every other terminal gets text art, and so do Kitty, Ghostty and WezTerm inside tmux or screen, which do not pass the questions on.
 - Windows gives a program no way to ask, so there pictures need Settings → Display → Pictures → real images, or `SPORTST_PICTURES=images` (section 17), which sportst's own window sets.
@@ -1727,6 +1812,18 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | esc | clear the filter, then close (the key that opened the picker, P, E, c, s or B, closes it too) |
 | ctrl-u | at any prompt (D, /, a setting): clear the line |
 
+### The League Wall: the pickers, with pictures
+
+| Key | Does |
+| --- | --- |
+| ← → ↑ ↓, `j` `k` | from tile to tile (`h` `l` too, where they are no league's keys) |
+| PgDn PgUp | five on |
+| enter, space | pick |
+| `1` ... `9`, `0`, a league's letter | the league picker: that league at once, the letter small or capital |
+| `/` | type a name |
+| `?` | its keys |
+| esc | back to the tab (a click beside the wall too) |
+
 ### Time
 
 | Key | Does |
@@ -1756,7 +1853,19 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | `B` | the picked team of yours: its last result's Game Stats |
 | `T` | the league on the rail alone on the page, and every sport again |
 | esc | back to the main event, then to every sport |
-| PgDn | the lists; PgUp from their top, or esc, comes back |
+| PgDn | The Full Slate, then the lists; PgUp from their top, or esc, comes back |
+
+### Overview tab: The Full Slate
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, ← → ↑ ↓ | the game beside, under or over the picked one |
+| `[` `]` | the day before / after, of the seven |
+| enter, space | open the picked game: live, the Game Center; to come, Scouting; over, Game Stats |
+| `Z` | its Game Center |
+| `9` | its Betting |
+| `F` | your teams' games in a band of their own, at the top |
+| PgDn, PgUp | on to the lists; back to The Main Event (esc too) |
 
 ### Overview tab: the lists
 
@@ -1782,6 +1891,15 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | `o` | the games being played only; again, every game (a click on the ● chip at the list's top too) |
 | `U` | jump to the next game on upset watch |
 
+### A day without games: Next Up
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | another game of the league's next day |
+| enter | open it (its Scouting report) |
+| `h` `l` | the day before / after |
+| `C`, `T` | the calendar; the week |
+
 ### Scouting tab and the article card
 
 | Key | Does |
@@ -1806,6 +1924,26 @@ In the article card:
 | `X` | stop the video that is playing |
 | esc, `Q`, backspace | close the card (a click does too) |
 
+### The Headline: a story, with pictures
+
+| Key | Does |
+| --- | --- |
+| `j` `k`, ↓ ↑, space, PgDn PgUp | read on / back |
+| `n` `N` | the next / previous story of the game |
+| enter | play the story's video; with none, close |
+| `o` | open the story on espn.com |
+| `X` | stop the video that is playing |
+| esc, `Q`, backspace | back to the report |
+
+### Game Stats tab before a game: The Weigh-In
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | the next / previous number, and who is the league's best in it |
+| `h` `l` | another game of the day |
+| enter | that number of every team, on Stats |
+| `Z` | the Game Center |
+
 ### Game Stats tab: the Tale of the Tape
 
 | Key | Does |
@@ -1823,9 +1961,30 @@ In the article card:
 | enter | his card, in the tables behind the style (leagues with cards, below) |
 | `W` | open his page in the browser |
 | esc | let go of him |
-| PgDn, `J` | on to the tables |
+| PgDn, `J` | on to the Player Poster, then to the tables |
 | PgUp, `K` | from the top of the tables, back to the style (Home from anywhere) |
 | click | pick a player; click him again for his card |
+
+### Boxscore tab: Player Poster
+
+| Key | Does |
+| --- | --- |
+| `h` `l` | the next / previous player of the team |
+| tab | the other team's best |
+| `j` `k` | another number: its place in the league, and the season game by game |
+| enter | the whole season, game by game |
+| `W` | the player's page in the browser |
+| click | a number: pick it |
+| PgDn, PgUp | on to the tables; back to the style (esc too) |
+
+### Boxscore tab before a game: Starting Lineups
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l` | the player beside, under or over the picked one |
+| enter | the picked player's season |
+| `g` | football: the other team's offence on the field |
+| `Z` | the Game Center |
 
 ### Boxscore tab: the tables and a player's card (NHL, AHL, CHKY, NBA, WNBA, CBB, WCBB, NFL, CFB, MLB, MLS, NWSL, EPL)
 
@@ -1853,6 +2012,19 @@ In the article card:
 | PgDn | the plain lists (basketball: `V` goes to the shot chart there, `s` to the scoring plays) |
 | PgUp, `K` | from the top of the plain lists, back to the style (Home or esc from anywhere) |
 | click, wheel | a click picks a play, a second one plays its clip; the wheel goes through the plays |
+
+### Plays tab: The Drive Chart
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | the next / previous drive (basketball: run; hockey, soccer: five minutes; baseball: half inning) |
+| enter | its plays, one by one; enter again, the rows |
+| `,` `.` | the previous / next score |
+| `[` `]` | another game of the day |
+| `v` | the clip of the picked score |
+| `m` | the game's highlights |
+| `/` | find a player |
+| PgDn, esc | on to the plain lists; back to the style (PgUp too) |
 
 ### Plays tab: the plain lists
 
@@ -1900,10 +2072,21 @@ In the highlights card:
 | `c` | the list of them (a click on the conference's name over Home Field too) |
 | `h` `l` | the Cut Line: the team across from it in the list beside; Home Field: as `[` `]`; the tables: college's previous / next conference |
 | `/` | on Home Field: find a team and pick it, in its own conference where it is in another; elsewhere: only the teams that match |
-| PgDn, PgUp | from the Cut Line or Home Field on to the tables, and back (esc too) |
+| PgDn, PgUp | from the Cut Line on to The Whole League (racing: The Finishing Order), then to the tables, and back (esc too); from Home Field on to the tables |
 | esc | on Home Field: the whole league |
 | `m` | MLS, NWSL, Premier League: the picked club's Roster |
 | `J` `K` | scroll the tables: the league's own panes (Hot and cold, the pace, the poll ...) sit under them (over them in college) |
+
+### Standings tab: The Whole League
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, ← → ↑ ↓ | the team beside, under or over the picked one |
+| enter | its division or conference on its own, as Home Field |
+| `T` | its team page (esc there comes back) |
+| `s` | the teams in another order |
+| `/` | find a team or a conference |
+| PgDn, PgUp | on to every column of the tables; back to the Cut Line |
 
 ### A team's page
 
@@ -1976,6 +2159,19 @@ On the whole card, which is all there is in a small window and in a terminal wit
 | `[` `]` (a team) | the previous / next team |
 | esc, enter, backspace (a team) | back to the table |
 
+### Stats tab: The Player Board
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, ← → ↑ ↓ | the square beside, under or over the picked one: a player's number |
+| `s` | the players in the order of the picked row |
+| enter | the player's card, on the Roster |
+| `g` | the team's last game |
+| `[` `]` | the previous / next team |
+| `T` | the team's page |
+| PgDn | the plain tables, with every number |
+| esc | back to the league |
+
 ### Playoffs tab
 
 | Key | Does |
@@ -2005,6 +2201,17 @@ On the whole card, which is all there is in a small window and in a terminal wit
 
 In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, `R` asks again (everything fetched fresh), and esc, `Q` or `$` close.
 
+### Betting tab: Title Shot (college football and basketball)
+
+| Key | Does |
+| --- | --- |
+| `o` | open it; `o` again, or esc, goes back to the games |
+| `h` `l`, ← → | the next / previous team |
+| `j` `k` | on to the teams under the first eight, and back |
+| `[` `]` | whose odds: both, Kalshi's alone, the book's alone |
+| enter | the picked team's page (esc there comes back) |
+| PgDn | the list |
+
 ### Rankings tab (college)
 
 | Key | Does |
@@ -2015,6 +2222,17 @@ In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, 
 | enter | the team's page; esc comes back |
 | PgDn, PgUp | from Five by Five on to the lists, and back (esc too) |
 | `j` `k` | the lists: scroll |
+
+### Rankings tab: Every Ballot
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | the next / previous school |
+| `h` `l` | the poll beside |
+| `[` `]` | a week back / on |
+| enter | the school's team page |
+| `/` | find a school |
+| PgDn, PgUp | on to the lists; back to Five by Five |
 
 ### F1, NASCAR, golf and tennis
 
@@ -2103,6 +2321,60 @@ On F1's and NASCAR's Results in one of its styles (section 6):
 | `t` | back to the newest race; from there, the Race tab |
 | esc, backspace | let go of the driver; from the second page, back to the style |
 
+### F1 and NASCAR: The Finishing Order, The Paddock and The Contenders
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | the next / previous driver (The Paddock: team, or owner) |
+| enter | the driver's page (The Paddock: the team's season) |
+| `[` `]` | The Finishing Order on Race: another race |
+| `g` | on Race: the weekend's other sessions; on Standings: the next table (drivers, F1's constructors, NASCAR's owners and makes) |
+| `m` | the car, large |
+| `c` | NASCAR: the series |
+| `h` `l` | The Contenders: along the row; `j` `k` there: another market |
+| `F`, `/` | star the picked driver; find one |
+| PgDn, PgUp | on to the plain list, table or prices; back |
+
+### Golf: Hole by Hole
+
+| Key | Does |
+| --- | --- |
+| `j` `k` | the next / previous golfer |
+| `h` `l` | the round before / after, and the whole week (on the card: the golfer) |
+| enter | the golfer's card: the week, a line a round |
+| `[` `]` | another tournament |
+| `M` | the course, large |
+| `F`, `/` | star the picked golfer; find one |
+| `T` | back to now |
+| PgDn, PgUp | on to the plain list; back to the style |
+
+### Tennis: Every Court
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l` | the match (on the Schedule, the tournament) beside, under or over the picked one |
+| `[` `]` | the round before / after (the Draw: the part of it; the Schedule: the season) |
+| enter | the picked player; on the Schedule, the tournament's matches |
+| `D` | the tournament's draw |
+| `n` | another tournament |
+| `c` | ATP or WTA |
+| `F`, `/` | star the picked player; find one |
+| `T` | back to now |
+| PgDn, PgUp | on to the plain list; back to the style |
+
+### The Olympics: Medal Night
+
+| Key | Does |
+| --- | --- |
+| `h` `j` `k` `l`, ← → ↑ ↓ | the event, medalist or team beside, under or over the picked one |
+| enter | Events: the picked event's result; Results: every round of it; Medalists: the event; Medals: who won them |
+| `Z` | the podium alone (the Event Center) |
+| `g` | Medals: the picked sport's medals alone, and every sport's again |
+| `E` | another sport, on The League Wall |
+| `[` `]` | other Games |
+| `/` | find a name |
+| PgDn | the list |
+
 ### Favorites tab
 
 | Key | Does |
@@ -2165,6 +2437,15 @@ In a group's card:
 
 In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a page, `g` `G` the top and the end, tab and shift-tab the next and previous part, esc closes.
 
+### Settings: The Credits, with pictures
+
+| Key | Does |
+| --- | --- |
+| ← → ↑ ↓, `j` `k` | the source beside, under or over the picked one |
+| PgDn PgUp | the next / previous group of sources |
+| Home End | the first / last |
+| esc | back to Settings |
+
 ### The CRT effects card
 
 | Key | Does |
@@ -2195,6 +2476,8 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | enter, space | go to that day |
 | esc, `C`, `Q` | close |
 
+With pictures the calendar is a wall of The League Wall, with the same keys; a click picks a day, a second one goes to it, and a click on one of the picked day's games opens the day on that game.
+
 ### Mouse
 
 | Action | Does |
@@ -2213,8 +2496,8 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | `+` `-` | the refresh interval up or down five seconds (`=` works as +); live games refresh twice as often |
 | ctrl-l | repaint, if something garbles the screen (CRT mode's glass too) |
 | any key | skips CRT mode's power-on sweep and POST screen |
-| `I` | Info: what every column, symbol, colour and number on the screen means |
-| `?` | the key list (in the Game Center too) |
+| `I` | Info: what every column, symbol, colour and number on the screen means; as The Tags, `j` `k` bring more of them and `I` again has all of it as text |
+| `?` | the keys of the screen in front of you, as The Keyboard: a key says what it does there, the same key again does it, tab has the next screen's keys, `/` finds a word, `?` again the whole key list, esc closes; without pictures, and in the Game Center, the key list |
 | `Q` | quit; in a pop-up or the Game Center, close it |
 
 ## 17. Config
@@ -2416,22 +2699,22 @@ Every source is free and public: no key, no account.
 
 | Source | Host | Supplies |
 | --- | --- | --- |
-| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT, MLS, the NWSL and the Premier League; each team's schedule (for Rankings and for one conference's Standings the season's just over too); who starts for a team, for its Roster (the depth charts of the NFL, NBA, NHL and MLB, elsewhere the line-up of its last game), and a soccer team's players' season numbers; an F1 weekend's sessions, their running order and TV; tennis's matches, draws and rankings, and how each of its tournaments ended; everybody's holes at a golf tournament; soccer's season leaders for the Golden Boot; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news; each league's injury report (the NFL's, NBA's, WNBA's, NHL's and MLB's), for the Betting tab's news check |
-| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers (the best of them on a team's page too), football's, basketball's and MLB's season leaders for the Stats tab, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, how each tournament ended, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; college football's Football Power Index, for Rankings; the NASCAR Cup standings, for its drivers' photos; who a college baseball or softball player is, for the Boxscore; basketball's teams beside their opponents, and an Olympic tournament's box scores, for The Stat Board |
+| ESPN's site API | site.api.espn.com | scoreboards, box scores, plays (with every basketball shot's location), team stats, standings, teams, rankings and betting lines for the NFL, CFB, NBA, WNBA, CBB, WCBB, NHL, CHKY, MLB, CBASE, CSOFT, MLS, the NWSL and the Premier League; each team's schedule (for Rankings and for one conference's Standings the season's just over too); who starts for a team, for its Roster (the depth charts of the NFL, NBA, NHL and MLB, elsewhere the line-up of its last game), and a soccer team's players' season numbers; an F1 weekend's sessions, their running order and TV; tennis's matches, draws and rankings, and how each of its tournaments ended; everybody's holes at a golf tournament; soccer's season leaders for the Golden Boot; the lists of clips and highlights; each league's news wire, which Ask Kim reads for late injury news; each league's injury report (the NFL's, NBA's, WNBA's, NHL's and MLB's), for the Betting tab's news check; how many games a league has on each day of a month, a small answer a day, for the calendar |
+| ESPN's web API | site.web.api.espn.com | the spare ESPN host; every team's season numbers and its opponents', players' season numbers (the best of them on a team's page too), football's, basketball's and MLB's season leaders for the Stats tab, rosters with their injuries, team news, the Olympic hockey, basketball, football and baseball tournaments, and the player pages behind the player cards (MLS's, the NWSL's and the Premier League's too); golf's leaderboard, scorecards, schedule, how each tournament ended, FedExCup and players' season numbers, and each golfer's own page (who he is, his photo, his last events); each tennis tour's calendar; college football's Football Power Index, for Rankings; the NASCAR Cup standings, for its drivers' photos; who a college baseball or softball player is, for the Boxscore; basketball's teams beside their opponents, and an Olympic tournament's box scores, for The Stat Board; every player of a league with the season's numbers, a few lists a league kept six hours, for The Player Board's places |
 | ESPN's core API | sports.core.api.espn.com | betting lines after a game has started (the scoreboard drops them), championship futures, the dates of college baseball's championship rounds and of every league's postseason, MLS's, the NWSL's and the Premier League's team stats, their season leaders (the league's and each club's) for the Stats tab, and a match's play by play: every shot's spot and expected goals for the shot map, and each player's minutes, chances made, tackles and saves for the top performers; every action's spot and minute, for the Plays tab's momentum, xG race and average positions; the College Football Playoff committee's rankings and its seeds, for college football's bracket; for Rankings every week of the college polls, basketball's BPI, and football's and basketball's leaders of each team; ESPN's predicted margin (and, in the NBA, total) for a game still to start, for the Betting tab's read, in the NFL, CFB, NBA, WNBA, CBB and WCBB; a college baseball or softball player's season, for the Boxscore; every football, NBA and soccer team's season in full, and football's opponents' (yards after the catch, time with the ball, the red zone, tackles for loss, points in the paint, big chances), for The Stat Board on the Stats tab; the ground a team plays its home games on, for its page and its conference's Standings; who started a college football team's last game, for its Roster |
 | ESPN's CDN | cdn.espn.com | a standings fallback |
 | ESPN's content API | content.core.api.espn.com | the whole story behind a Scouting headline (kept for an hour), or a video's details and file |
-| ESPN's image CDN | a.espncdn.com | team logos, the leagues' logos on the rail, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...), the photos of NASCAR's Cup drivers, golfers and tennis players, and of the teams' own grounds for their pages |
-| MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket with each game's pitchers, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings (each half's too), schedules, rosters, team and player numbers, season leaders (for the Stats tab), and each level's postseason; each MLB game's park (where it is, its bearing to centre field, its roof) and the weather the park posts, for the Betting tab's read; and a minor leaguer's number, season and games, for the Boxscore; who was with a farm team at the season's end, who started its last game, and each player's card, for its Roster; every team with runners in scoring position, against left- and right-handers, its starters and its bullpen, for The Stat Board |
+| ESPN's image CDN | a.espncdn.com | team logos, the leagues' logos on the rail, national flags, players' headshots, college football's conference logos for a title game's corner on the Scoreboard, the caps' marks of the college baseball programs that wear their school's second logo (Florida's F, Texas's T ...), the photos of NASCAR's Cup drivers, golfers and tennis players, and of the teams' own grounds for their pages; a news story's photo, for The Headline, kept three days |
+| MLB Stats API | statsapi.mlb.com | MLB's Statcast (pitch speed and spin, exit velocity, launch angle, distance, each batter's zone), every MLB team's numbers, the MLB bracket with each game's pitchers, and every game's highlight clips, recap and condensed game; and all of Minor League Baseball, from the API MiLB.com uses: every level's games, live pitch-by-pitch feeds, box scores, standings (each half's too), schedules, rosters, team and player numbers, season leaders (for the Stats tab), and each level's postseason; each MLB game's park (where it is, its bearing to centre field, its roof) and the weather the park posts, for the Betting tab's read; and a minor leaguer's number, season and games, for the Boxscore; who was with a farm team at the season's end, who started its last game, and each player's card, for its Roster; every team with runners in scoring position, against left- and right-handers, its starters and its bullpen, for The Stat Board; every player of a level of the minors with the season's numbers, for The Player Board, and how many games the minors have on each day of a month, for the calendar |
 | Baseball Savant | baseballsavant.mlb.com | Statcast's numbers of the MLB teams, for The Stat Board on the Stats tab: how hard they hit the ball and are hit, what they should have had for it, the speed of the bat, the outs and the runs their fielders save; seven small CSV files, asked for every twelve hours at most |
 | MLB's images | img.mlbstatic.com | Minor League team logos, and the players' photos for the Boxscore, Plays and the Stats tab |
 | The NHL's web API | api-web.nhle.com | the playoff bracket; every goal's clip; each game's three stars, coaches, scratches and officials; Canada's TV channels; the live wire's goals, clock, power plays, empty nets, fights and majors; and the season's leaders, for the Stats tab; NHL Edge's tracking of each team (time in the other end, bursts of speed, miles skated, hard shots), for The Stat Board |
 | The NHL's stats API | api.nhle.com | team shots, faceoff %, power play and penalty kill for the Stats and Scouting tabs; a game's shift chart, for the Boxscore's lines and pairs; its reports on the teams (shot attempts, hits, blocks, takeaways, who scores first and who holds a lead), for The Stat Board |
 | The NHL's images | assets.nhle.com | the three stars' headshots |
-| HockeyTech | lscluster.hockeytech.com | everything for the AHL: scores, the clock, box scores, play by play with every shot's spot, standings, stats, rosters, player profiles and photos, game previews, schedules and the Calder Cup bracket; the league's own open stats service, with the public key theahl.com uses (section 21); who started an AHL team's last game, for its Roster; for The Stat Board every skater's and goalie's season summed by team, and the schedule's results |
+| HockeyTech | lscluster.hockeytech.com | everything for the AHL: scores, the clock, box scores, play by play with every shot's spot, standings, stats, rosters, player profiles and photos, game previews, schedules and the Calder Cup bracket; the league's own open stats service, with the public key theahl.com uses (section 21); who started an AHL team's last game, for its Roster; for The Stat Board every skater's and goalie's season summed by team, and the schedule's results; every skater and goalie of the AHL with the season's numbers, for The Player Board |
 | LeagueStat | assets.leaguestat.com | AHL team logos, and the season leaders' photos for the Stats tab |
 | NCAA.com, via ncaa-api | ncaa-api.henrygd.me | college baseball's team stats for all of Division I and the D1Baseball.com Top 25, college softball's team stats, and men's college hockey's box scores, play by play and team stats; all three's season leaders, for the Stats tab; for The Stat Board more of NCAA.com's lists (college football's red zone, baseball's and softball's hits, steals, walks and shutouts, hockey's power plays, blocks and NPI); for Rankings basketball's NET, baseball's and softball's RPI and the votes in hockey's and softball's polls; for Playoffs the NET again and men's basketball's bracket; a free, open-source service that reads NCAA.com's public stats pages and asks clients to stay under five requests a second, which sportst does |
-| College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field; a finished game's box score - its shot chart (every attempt's spot, for the rink), each team's expected goals and each skater's time on ice - found through the day's schedule page; and the teams' rosters (with each player's photo) and players' career pages behind the college hockey player cards, three stars and goal cards; the teams' stats pages, for the players on the Scouting tab and in Rankings and for the Roster; the page of all the teams' shots and saves and its KRACH ratings, for The Stat Board on the Stats tab |
+| College Hockey News | www.collegehockeynews.com | each men's college hockey conference's standings as the conference keeps them, and the NPI that picks the NCAA tournament's field; a finished game's box score - its shot chart (every attempt's spot, for the rink), each team's expected goals and each skater's time on ice - found through the day's schedule page; and the teams' rosters (with each player's photo) and players' career pages behind the college hockey player cards, three stars and goal cards; the teams' stats pages, for the players on the Scouting tab and in Rankings and for the Roster; the page of all the teams' shots and saves and its KRACH ratings, for The Stat Board on the Stats tab; its lists of every skater and goalie in the country, for The Player Board |
 | MLS's content API | dapi.mlssoccer.com | MLS's own list of each club's players, the one its site shows, for each player's photo on the cards, the top performers, the Stats tab and the Game Center (ESPN has a headshot of fewer than half of them) |
 | MLS's images | images.mlssoccer.com | those photos, sized and sent as PNGs by MLS's image server, and cached with the other photos |
 | The NWSL's sports data | api-sdp.nwslsoccer.com | the NWSL's own register of players, looked up by name for each player's photo on the cards, the top performers, the Stats tab and the Game Center (ESPN has a headshot of few of them) |
@@ -2453,8 +2736,8 @@ Every source is free and public: no key, no account.
 | PGA Tour stats | www.pgatour.com | the golfers' numbers of the season from the tour's statistics pages, for The Stat Board on the Stats tab: strokes gained by part of the game, driving, approaches by distance, scrambling, putts by length, scoring; 32 pages, asked for every twelve hours at most |
 | Open-Meteo | api.open-meteo.com | the hourly forecast at an outdoor NFL, college football or MLB game's venue in the three days before it (the wind, its gusts and direction, the temperature, the chance of rain), for the Betting tab's read of the total; free and keyless for non-commercial use, a place asked for every three hours at most (every hour in the last twelve before a start) |
 | Open-Meteo's geocoding | geocoding-api.open-meteo.com | where a football venue's town is, by its name and state, looked up once and kept in ~/.cache/sportst/places.json |
-| Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables (the IOC's own live results feed is licensed to broadcasters only); the careers of F1 and NASCAR drivers, golfers and tennis players, and a Grand Prix, its circuit or a NASCAR track; a golf tournament's story, champions, records and purse, and its course; a tennis tournament's story, facts and champions (a Grand Slam's from its lists of champions) and its venue; the captions of the photos in a NASCAR driver's article, to find his car; a Grand Prix's and a NASCAR race's story and history for the Schedule tabs, and everybody who has won the NASCAR race; read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/ |
-| Wikimedia Commons | upload.wikimedia.org | college football's bowl logos, for a game's corner on the Scoreboard and for the playoff bracket's games where the thumbnail host fails, asked for as sportst as Wikimedia's robot policy wants; each fetched once and cached with the other logos |
+| Wikipedia | en.wikipedia.org | the Olympic sports ESPN does not cover: events, medallists, results and medal tables (the IOC's own live results feed is licensed to broadcasters only); the careers of F1 and NASCAR drivers, golfers and tennis players, and a Grand Prix, its circuit or a NASCAR track; a golf tournament's story, champions, records and purse, and its course; a tennis tournament's story, facts and champions (a Grand Slam's from its lists of champions) and its venue; the captions of the photos in a NASCAR driver's article, to find his car; a Grand Prix's and a NASCAR race's story and history for the Schedule tabs, and everybody who has won the NASCAR race; read with the standard library's html.parser, one request a second at most, and kept in ~/.cache/sportst/wiki/; which photo stands at the head of an Olympic medalist's article, for Medal Night |
+| Wikimedia Commons | upload.wikimedia.org | college football's bowl logos, for a game's corner on the Scoreboard and for the playoff bracket's games where the thumbnail host fails, asked for as sportst as Wikimedia's robot policy wants; each fetched once and cached with the other logos; the Olympic medalists' photos, for Medal Night |
 | Wikimedia thumbnails | thumb.wikimedia.org | the caps' own marks of the college baseball programs that wear one (Arkansas's A, LSU's interlocking letters ...; section 14), as their Wikipedia articles show them, asked for as sportst as Wikimedia's robot policy wants; a Grand Prix's circuit map (for the circuit's pop-up again, at the width it needs: 500, 960, 1280 or 1920 pixels, kept for the run), a NASCAR track's picture, a NASCAR driver's car (from the photos in his article; for the car's pop-up again, at the width it needs, no wider than the photo), a NASCAR race's logo, a golf course's photo where its map is not to be had, a tennis venue's photo, a driver's, golfer's or tennis player's portrait where the sport's own sources have none (62 tennis players' for tennis's styles), every bowl's logo for a college football game's corner on the Scoreboard (with the Playoff's mark and its title game's logo), as a PNG even where the file is a WebP, and for college football's playoff bracket the six bowls' logos, the College Football Playoff's mark, its title game's logo and the trophy's photo (unless you keep your own: section 14); each fetched once and cached with the other logos |
 | SportsLogos.Net | content.sportslogos.net | college basketball's and college hockey's retro logos (section 14): 75 schools' marks from their past in men's and women's college basketball and 36 more in college hockey, as Chris Creamer's SportsLogos.Net shows them; each PNG fetched once and cached with the other logos |
 | OpenStreetMap Nominatim | nominatim.openstreetmap.org | where a golf tournament's course is, by its name and its town: one request a second at most, as its usage policy asks, under sportst's own name; only for a course sportst does not carry |
@@ -2491,6 +2774,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The Plays styles** share one reading of a game. PlFacts turns a league's play by play into plays (what each was in a word, in a few and in a sentence, who was in it, where, the score after it and the chance to win), grouped by drive, period or half inning. PlFilm, PlTimeline and PlNotebook lay a game out as cells over shapes, painted off the main thread as the Boxscore styles are; a field is painted once, and the pen over it for each play. A sport is one reader (pl_football and its like), one PlScreen (its field, and how a play is drawn on it), one PlLane (its lane along the Timeline's foot) and one PlSheet (its page of the Notebook).
 - **A team's page** is TbFacts, one reading of a season for both styles: tb_season puts it together from answers the app has anyway (the schedule, the standings, the Stats tab's numbers and Team Select's players, the poll, the title odds) and tb_ground adds the home ground. tb_house lays out Full House and tb_deck On Deck on the Scoreboard styles' SbPage and painter. A deck is a list of TbCards (tb_cards), each with a function that draws it into a box; a card is painted once at its full size and set smaller and darker beside the one on top. Without a photo of the ground tb_painted_ground paints the Game Center's under stands in the team's colours. TbScreen is the App's side of it: it asks for the answers, keeps what is picked, paints ahead what the next key is likely to need while nothing else is to do, and answers the keys and the mouse. The numbers a sport is told by are one line each in TB_RANKS. The plain page is season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines().
 - **The Roster** (M on a team's page) starts from RoSquad: a team's players as RoMan, in the groups of RO_WALLS, with the units and places that the depth chart or the last line-up gives (a method a sport, place_football and its like; ro_chart and ro_lineup ask for them). RoCard makes one short card of whatever the league's player page answers, by the numbers that RO_TILE and RO_CARD name for a sport and position. RoLocker and RoDepth lay a page out in cells over shapes, on RoPage, which has the parts they share; the grounds' places are in RO_STAGE, the jerseys' cut in RO_SHIRTS. RoScreen asks for the answers, keeps the pick, leaves the page before up until the next one is whole, and says when the list behind them (draw_roster) shows instead. A new style is a class in RO_PAGES and a name in RO_STYLES.
+- **The pages that stand in front of the lists** (Next Up, Starting Lineups, The Weigh-In, The Full Slate, Player Poster, The Drive Chart, The Whole League, Every Ballot, The Player Board, racing's, golf's and tennis's, Medal Night, Title Shot, The League Wall, The Headline, The Keyboard, The Tags and The Credits) share PgScreen. App.fronts holds one of each under its name in PG_SCREENS, and App.front is the one on the screen. A page's own part says what it is of and how it is laid out (lay, which gives its place, a sign of everything it shows, the painter and the pick); PgScreen has it painted off the main thread, keeps the last pages and what was worked out for them (keep, once), and knows the page's keys, its line of hints and its part of the i pop-up. The app reads the scoreboard anew for every frame, so what a page keeps is found by values (steady(event), tuples, ids), never by the objects themselves, or the page is laid out again on every frame; and a page asks for another frame only while something on it moves (rests). Where a page cannot be drawn (no pictures, a small window, an answer it does not understand) it says so and the plain page is there.
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
 - **A league from somewhere other than ESPN** is an adapter that speaks ESPN. Every API method returns (source, [fallbacks]), a source being a URL or a Loader, a function that makes its own requests and returns ESPN-shaped JSON through the same cache and background threads. The AHL adapter turns HockeyTech's games, summaries and standings into ESPN's payloads, so every NHL screen works for the AHL unchanged. Minor League Baseball is MLB's Stats API made to speak ESPN (milb_scoreboard, milb_summary with its pitch-by-pitch plays, milb_standings and the rest), its play text put into ESPN's past tense (MILB_TENSE) so that everything that reads a play's words reads it unchanged. MODEL_LEAGUE names the league each new one follows (the WNBA the NBA, women's college basketball men's, the minors MLB, softball college baseball), like() answers "which rules?" where the code asks, and _borrow_tables() fills every per-league table the new league lacks.
@@ -2567,7 +2851,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | [nflverse](https://github.com/nflverse/nfldata) | the NFL's final scores, for sportst's own team ratings, and its teams' advanced numbers, some of them charted by Pro Football Reference | Lee Sharpe's games file in nflverse's nfldata, and [nflverse-data](https://github.com/nflverse/nflverse-data)'s files, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [Open-Meteo](https://open-meteo.com) | the weather forecast at a game's venue, and where its town is | [Weather data by Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), free for non-commercial use; the towns from [GeoNames](https://www.geonames.org), under CC BY 4.0 |
 | Wikipedia | Olympic results; careers; tournaments', races' and venues' stories and facts, shortened, under a Wikipedia label | text under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), by the authors in each article's history |
-| Wikimedia Commons | bowl logos, caps' marks, circuit maps, tracks, cars, venues, race logos and some portraits | each picture's licence and author are on its own file page (on Commons or Wikipedia); some logos are not free and belong to their owners |
+| Wikimedia Commons | bowl logos, caps' marks, circuit maps, tracks, cars, venues, race logos, some portraits and the Olympic medalists' photos | each picture's licence and author are on its own file page (on Commons or Wikipedia); some logos are not free and belong to their owners |
 | Tennis photos | the photos in tennis's styles of 62 players ESPN has none of, cut out by sportst | from Wikimedia Commons: 29 by Hameltion, 17 by si.robi, two each by Kuberzog and Nuță Lucian, and by BugWarp, Crosscourt View, Daniel Cooper, Karney Hatch, Mideal, Navin75, Peter Arnold, SaidSimmons and Skyscraper2010, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) or [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/); by Raffaele Di Buono and the Philippine Sports Commission, free of any |
 | [SportsLogos.Net](https://www.sportslogos.net) | college basketball's and college hockey's retro logos, the schools' marks from their past | Credit: Chris Creamer's SportsLogos.Net, [www.sportslogos.net](https://www.sportslogos.net); shown for personal, non-commercial reference, as the site allows; the logos are the schools' trademarks |
 | The CFP | the College Football Playoff's mark, its title game's logo and a photo of its trophy, in college football's bracket and on its champion's stage (the photo not asked for when you keep your own) | from Wikimedia Commons: the trophy's [photo](https://commons.wikimedia.org/wiki/File:2019_CFP_-_trophy_on_the_sidelines_(crop).jpg) by Legoktm, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), cut out by sportst; the mark and the logo are the College Football Playoff's trademarks |
@@ -2597,13 +2881,16 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | f1-schedule-race-program.png | George Russell, Kimi Antonelli and Charles Leclerc; Australia's flag | the photos © Formula One World Championship Limited, the flag from ESPN |
 | nascar-track-map.png | Darlington Raceway's outline | drawn by sportst from map data © OpenStreetMap contributors (Open Database Licence 1.0) |
 | f1-driver-profile.png | Kimi Antonelli's photo and Mercedes' car | © Formula One World Championship Limited |
-| race-victory-lane.png, race-lap-chart.png | the drivers' pictures and the teams' cars | © Formula One World Championship Limited |
+| race-victory-lane.png, race-lap-chart.png, race-finishing-order.png, standings-paddock.png | the drivers' pictures and the teams' cars | © Formula One World Championship Limited |
 | race-trackside.png | the numbers off the cars' doors; the track's outline | © NASCAR; Ryan Blaney's headshot © ESPN; map data © OpenStreetMap contributors (Open Database Licence 1.0) |
 | racing-results-photo-finish.png, racing-results-pylon.png, f1-results.png | the drivers' pictures and the teams' cars | © Formula One World Championship Limited |
 | nascar-results.png, racing-results-big-board.png | the numbers off the cars' doors | © NASCAR; the Cup drivers' headshots © ESPN |
 | golf-courses.png | the season's courses | drawn by sportst from map data © OpenStreetMap contributors (Open Database Licence 1.0) |
 | tennis-match.png | the photos of Ben Shelton, Alejandro Tabilo, Alexander Blockx, Luciano Darderi and Quentin Halys | [Shelton's](https://commons.wikimedia.org/wiki/File:Ben_Shelton,_media_conference,_Swiss_Indoors_Basel_2025_%28cropped%29.jpg) by Peter Arnold, [Tabilo's](https://commons.wikimedia.org/wiki/File:Alejandro_Tabilo_-_Roland-Garros_2025_%28cropped%29.jpg) by Kuberzog and [Blockx's](https://commons.wikimedia.org/wiki/File:Alexander_Blockx_Cincinnati_Open_2026_%28cropped%29.jpg) by Navin75, cropped by Kacir, CC BY-SA 4.0; [Darderi's](https://commons.wikimedia.org/wiki/File:Darderi_RGQ23_%2852944097003%29.jpg) and [Halys's](https://commons.wikimedia.org/wiki/File:Halys_BOR22_%2852084206029%29.jpg) by si.robi, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/); each cut out and scaled down |
 | tennis-court.png | the photos of Arthur Fery and Flavio Cobolli | [Fery's](https://commons.wikimedia.org/wiki/File:Fery_WMQ22_%2813%29_%2852191184348%29.jpg) and [Cobolli's](https://commons.wikimedia.org/wiki/File:Cobolli_RGQ23_%2852944096963%29.jpg) by si.robi, CC BY-SA 2.0, cut out and scaled down |
+| tennis-every-court.png | the photos of Arthur Fery, Flavio Cobolli, Jiří Lehečka and Ben Shelton | Fery's and Cobolli's as in tennis-court.png and [Lehečka's](https://commons.wikimedia.org/wiki/File:Lehecka_MCM23_%285%29_%2852883527310%29.jpg) by si.robi, CC BY-SA 2.0; Shelton's as in tennis-match.png by Peter Arnold, CC BY-SA 4.0; each cut out and scaled down; the flags from ESPN |
+| olympics-medal-night.png, 14-olympics-event-center.png | the photos of Franjo von Allmen, Giovanni Franzoni and Dominik Paris | [von Allmen's](https://commons.wikimedia.org/wiki/File:Franjo_von_Allmen_%28SUI%29_-_Bormio_-_Alpine_skiing_at_the_2026_Winter_Olympics_%E2%80%93_Men%27s_downhill_-_13_%28cropped%29.jpg) by Dispe, cropped by Rhadamante, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); [Franzoni's](https://commons.wikimedia.org/wiki/File:Giovanni_Franzoni.jpg) by Vale93b, CC BY-SA 4.0; [Paris's](https://commons.wikimedia.org/wiki/File:Dominik_Paris_%28Milan_2014%29.JPG) by Vale93b, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); each cut to the head and shoulders and scaled down; the flags from ESPN |
+| olympics-medals.png, golf-hole-by-hole.png | the nations' flags | from ESPN |
 | golf-course-map.png | the course's map | drawn by sportst from map data © OpenStreetMap contributors (Open Database Licence 1.0) |
 | favorites-rafters.png, favorites-driver.png | the photos of Kimi Antonelli, Kyle Larson, Scottie Scheffler and Coco Gauff; Norway's flag | Antonelli's © Formula One World Championship Limited, the others' © ESPN, the flag from ESPN |
 | game-center-football.png | the ball beside the score | a photo of a Wilson football (The footballs, above); the headshots and logos © ESPN |
