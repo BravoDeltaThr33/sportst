@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.58.0"
+VERSION = "8.58.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -74189,9 +74189,11 @@ class ScoutFacts:
             self.whole[side] = self.olympic or len(games) >= 0.8 * played and not (games and older)
             self.season[side], self.recent[side] = games, extra if short else games
             self.form[side] = self.run(side, games, self.recent[side])
-            # its place before its first game is the last season's, or the alphabet's
-            self.said[side] = "" if said and not re.search("[1-9]", said) else \
-                self.standing(side, clean(data.get("standing") or ""))
+            # its place before its first game is the last season's, or the alphabet's; in the
+            # spring ESPN gives baseball and the WNBA no record at all then (8.58.1)
+            begun = re.search("[1-9]", said) if said else self.olympic or games and not older
+            self.said[side] = self.standing(side, clean(data.get("standing") or "")) \
+                if begun else ""
 
     def past(self, ident, date, opp, us, them, letter, home, neutral=False, detail="",
              rank=None):
@@ -146008,7 +146010,8 @@ UL_WORDS = {        # what a player's number is, in capitals: long, short
     "assist": ("ASSIST", "A"), "shots on goal": ("SHOTS", "SOG"), "shot on goal": ("SHOT", "SOG"),
     "saves": ("SAVES", "SV"), "save": ("SAVE", "SV"), "save rate": ("SAVE PCT", "SV%"),
     "strikeouts": ("STRIKEOUTS", "K"), "strikeout": ("STRIKEOUT", "K"),
-    "at the plate": ("TODAY", "TODAY"), "tackles": ("TACKLES", "TKL"), "tackle": ("TACKLE", "TKL"),
+    "at the plate": ("AT THE PLATE", "AT BAT"),         # 8.58.1: not TODAY, on whatever day
+    "tackles": ("TACKLES", "TKL"), "tackle": ("TACKLE", "TKL"),
     "shots": ("SHOTS", "SH"), "shot": ("SHOT", "SH"), "key passes": ("KEY PASSES", "KEY"),
     "key": ("KEY PASSES", "KEY"), "key pass": ("KEY PASS", "KEY"),
     "defensive plays": ("DEF. PLAYS", "DEF"), "defensive play": ("DEF. PLAY", "DEF"),
@@ -146042,7 +146045,7 @@ UL_STRENGTHS = (    # and a team's own numbers there
 def ul_number(one, sport):
     """The number to know a player's day by: (the number, what it is, the same shorter)."""
     if sport == "baseball" and re.search(r"HR|RBI|[12]B\b|BB", one["label"]):
-        return one["number"], "TODAY", "TODAY"          # '1 HR, 2 RBI' said as the label
+        return one["number"], *UL_WORDS["at the plate"]     # '1 HR, 2 RBI' said as the label
     held = UL_WORDS.get(one["label"]) or (one["label"].upper(),) * 2
     return (one["number"], *held)
 
@@ -171214,6 +171217,7 @@ class TsScreen(PgScreen):
         self.facts, self.at, self.by = None, {}, {}
         self.told = None                        # the odds as last asked for (`rows`)
         self.staged = None                      # the games to come as last looked up (`stage`)
+        self.hurried = None                     # whose logos went before the others' last
 
     def rows(self):
         """App.championship_rows, which reads every team's name against every market's each time
@@ -171274,6 +171278,13 @@ class TsScreen(PgScreen):
                 seen.add(one.next.id)
                 games.append(one.next)
         games = sorted(games[:4], key=lambda one: (one.plan.when or now, one.id))
+        shown = league, tuple(one.id for one in games)
+        if games and shown != self.hurried:     # 8.58.1: a hundred teams have odds, and a school's
+            self.hurried = shown                # old mark is a second's work: the page's go first
+            self.app.logos.first()
+            for team in [one.team for one in facts.stage] + [
+                    side for one in games for side in (one.away, one.home)]:
+                self.app._sb_shelf.logo(league, team.node)
         until = clock + (0.2 if self.waits else TS_LOOK)
         self.staged = until, facts, pick, games, looks, self.waits
         self.waits = self.waits or waited
@@ -175622,15 +175633,17 @@ class TcScreen(PgScreen):
     def follow(self, rows, first):
         """The picked game's id, with the tab's list on that game: a game picked on another tab
         since, or a key or a click that has moved the list's place, goes before the one picked
-        here; where nothing is, or only the board's first game, the `first` ticket."""
+        here; where nothing is, or only the board's first game, the `first` ticket. The leagues
+        share the list's place: right after another league it is that one's (8.58.1)."""
         app, league = self.app, self.app.league
         ids, pick = [row["event"]["id"] for row in rows], self.picks.get(league)
+        came = not self.told or self.told[0] != league
         fresh, self.told = self.told != (league, app.selected_id), (league, app.selected_id)
         opener = app.events[0]["id"] if app.events else None    # which is nobody's pick
         if app.selected_id in ids and app.selected_id != opener and pick != "" and (
                 fresh or pick not in ids):
             pick = app.selected_id              # what the other tabs have picked since
-        elif pick in ids and self.at.get(league) != app.bet_index:
+        elif pick in ids and self.at.get(league) != app.bet_index and not came:
             pick = ids[clamp(app.bet_index, 0, len(ids) - 1)]
         elif pick not in ids:
             pick = first
