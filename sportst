@@ -154721,6 +154721,7 @@ def lu_named(summary, ident, sport):
                     "spot": clean(dig(row, "position", "abbreviation", default="") or ""),
                     "place": _int(row.get("formationPlace") or row.get("batOrder")) or n + 1}
                    for n, row in enumerate(race_dicts(side.get("roster")))]
+            ro_spots(shape, men)
     if not men:
         for side in race_dicts(dig(summary, "boxscore", "players")):
             if str(dig(side, "team", "id", default="")) == ident:
@@ -222640,6 +222641,17 @@ def ro_hoops_lineup(out, league, team_id, ident, timeout):
                       for n, row in enumerate(race_dicts(rows)) if not row.get("didNotPlay")]
 
 
+def ro_spots(shape, men):
+    """A soccer team sheet's starters, each at a spot (8.57.1). From the naming of the elevens,
+    about an hour before the kick-off, until the match begins ESPN often has only their lines (G,
+    D, M, F): a starter's spot is that of his number in the formation then."""
+    spots = RO_SHAPES.get(shape, "").split()
+    if any(one["start"] and one["spot"] in ("D", "M") for one in men):
+        for one in men:
+            if one["start"] and 2 <= one["place"] <= len(spots) + 1:
+                one["spot"] = spots[one["place"] - 2]
+
+
 def ro_soccer_lineup(out, league, team_id, ident, timeout):
     for side in race_dicts(ro_summary(league, ident, timeout).get("rosters")):
         if str(dig(side, "team", "id", default="")) != team_id:
@@ -222650,6 +222662,7 @@ def ro_soccer_lineup(out, league, team_id, ident, timeout):
                        "spot": clean(dig(row, "position", "abbreviation", default="") or ""),
                        "place": _int(row.get("formationPlace"))}
                       for row in race_dicts(side.get("roster"))]
+        ro_spots(out["formation"], out["men"])
 
 
 def ro_cfb_lineup(out, league, team_id, ident, timeout):
@@ -224813,8 +224826,25 @@ RO_EVEN = {         # so many of them evenly across
 RO_TURNS = "h", "pr", "kr"          # what somebody does beside a place of their own
 RO_UNITS = {"LINES AND PAIRS": "LINES", "SPECIAL TEAMS": "KICKS"}       # as their tabs say it
 RO_LINES = {        # soccer's lines, from the goal: the spots in each as a team sheet has them
-    0: ("G",), 1: ("CD", "CB", "LB", "RB", "SW", "LWB", "RWB"), 2: ("DM", "CDM"),
+    0: ("G",), 1: ("CD", "CB", "LB", "RB", "SW", "LWB", "RWB", "D"), 2: ("DM", "CDM"),
     4: ("AM", "LAM", "RAM", "CAM"), 5: ("F", "CF", "ST", "LF", "RF", "LW", "RW")}
+RO_SHAPES = {       # soccer's formations: the spots of their numbers 2 to 11 (1 is the goalkeeper)
+    "3-1-4-2": "RM LM CD CD-R CD-L CM-R DM CF-R CF-L CM-L",
+    "3-4-1-2": "RM LM CD-L CD CD-R CM-R CM-L AM CF-R CF-L",
+    "3-4-2-1": "RM LM CD-L CD CD-R CM-R CM-L F CF-R CF-L",
+    "3-4-3": "RM LM CD-L CD CD-R CM-R CM-L F CF-R CF-L",
+    "3-5-2": "RM LM CD-L CD CD-R CM-R CM-L CF-L CF-R AM",
+    "4-1-2-1-2": "RB LB DM CD-R CD-L RM AM CF-L CF-R LM",
+    "4-1-4-1": "RB LB DM CD-R CD-L RM CM-R F CM-L LM",
+    "4-2-2-2": "RB LB CM-R CD-R CD-L AM-R CM-L CF-L CF-R AM-L",
+    "4-2-3-1": "RB LB LM CD-R CD-L AM-R RM F AM AM-L",
+    "4-3-1-2": "RB LB CM CD-R CD-L RM AM CF-R CF-L LM",
+    "4-3-2-1": "RB LB CM CD-R CD-L CM-L CM-R F CF-R CF-L",
+    "4-3-3": "RB LB CM CD-R CD-L RM LM F RF LF",
+    "4-4-1-1": "RB LB CM-R CD-R CD-L RM CM-L F AM LM",
+    "4-4-2": "RB LB CM-R CD-R CD-L RM CM-L CF-L CF-R LM",
+    "5-3-2": "RB LB CD-L CD CD-R CM-R CM CF-L CF-R CM-L",
+    "5-4-1": "RB LB CD-L CD CD-R RM CM-R F CM-L LM"}
 RO_PLACES = {       # what a place is called: the picked one's stands over the others there
     "football": {
         "qb": "quarterback", "rb": "running back", "fb": "fullback", "wr1": "wide receiver",
