@@ -101,7 +101,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Ask Kim ($) | Olympics: the podium (Z) | Calendar (C) |
 | --- | --- | --- |
-| ![Ask Kim: the week's three best bets in a speech bubble](screenshots/13-ask-kim.png) | ![Medal Night's podium: the men's downhill at Milano Cortina 2026 by itself, the three medalists' photos over gold, silver and bronze steps with their times, the winning time in light bulbs and the next six along the foot](screenshots/14-olympics-event-center.png) | ![The calendar as a wall of tiles: December 2026 in the NBA, the Celtics' games on their days with the opponent's logo and the score, the other days with how many games they have, and the picked day's games as cards at the right](screenshots/15-calendar.png) |
+| ![Ask Kim: the week's three best bets in a speech bubble](screenshots/13-ask-kim.png) | ![Medal Night's podium: the men's downhill at Milano Cortina 2026 by itself, the three medalists' photos over gold, silver and bronze steps with their times, the winning time in light bulbs and the next six along the foot](screenshots/14-olympics-event-center.png) | ![The calendar as a window over the Scoreboard: December 2026 in the NBA, the Celtics' games on their days with the opponent's logo and the score, the other days with how many games they have, and the picked day's games as cards along the foot](screenshots/15-calendar.png) |
 
 | Hockey's rink and game flow | Baseball's diamond and strike zone | Basketball's court |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | Race: The Finishing Order (PgDn) | Racing Standings: The Paddock (g) | Betting: Title Shot (o) |
 | --- | --- | --- |
-| ![F1's Race tab one page further, The Finishing Order: the Abu Dhabi Grand Prix, a line a car in its team's colours with its gap to the winner as a bar, where it started, the places it gained and its points, beside the circuit in neon, the winner's car and who has won there most](screenshots/race-finishing-order.png) | ![F1's Standings on g, The Paddock: the constructors strung out by their points, each team's car as far along its lane as its points take it, its two drivers with theirs, and the leader as a poster with its car, its drivers and how far clear it is](screenshots/standings-paddock.png) | ![Title Shot, the title odds on o: college football's last eight, each team's best player as large as its chance to win the championship, the chance, the price and what ten dollars would win on a plate in its colours, and along the foot the quarterfinals they have to win next](screenshots/betting-title-shot.png) |
+| ![F1's Race tab one page further, The Finishing Order: the Abu Dhabi Grand Prix, a line a car in its team's colours with its gap to the winner as a bar, where it started, the places it gained and its points, beside the circuit in neon, the winner's car and who has won there most](screenshots/race-finishing-order.png) | ![F1's Standings on g, The Paddock: the constructors strung out by their points, each team's car as far along its lane as its points take it, its two drivers with theirs, and the leader as a poster with its car, its drivers and how far clear it is](screenshots/standings-paddock.png) | ![Title Shot, the title odds on o, as a window over the Betting tab: college football's last eight, each team's best player as large as its chance to win the championship, the chance and the price on a plate in its colours, and along the foot the picked team's next game with each side's chance](screenshots/betting-title-shot.png) |
 
 | Golf: Hole by Hole (PgDn) | Tennis: Every Court (PgDn) | Olympics: Medal Night |
 | --- | --- | --- |
@@ -201,11 +201,11 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 
 | The Tunnel: the league picker (P) | The League Wall: conferences (c) | Olympics: the medals |
 | --- | --- | --- |
-| ![The league picker, The Tunnel: the NFL picked, its stadium at night dressed for the game that is on, both teams' logos and the league's standing over it as metal signs, each team's three best players along the top, the score and the clock under them, and every league on the strip along the foot, the ones between two seasons grey with the day they are back](screenshots/league-tunnel.png) | ![The conference picker on The League Wall: college football's conferences as tiles in their colours, each with its logo, how many teams it has and every one of their logos, the Top 25 first, the whole league across the top and the Sun Belt's two divisions in a row of their own](screenshots/conference-wall.png) | ![Medal Night's Medals tab: the table of Milano Cortina 2026 as a wall of flags, the first three teams as posters with their gold, silver and bronze medals, every other team a tile with its place, its medals and its total](screenshots/olympics-medals.png) |
+| ![The league picker, The Tunnel, as a window over the Scoreboard: the NFL picked, its stadium at night dressed for the game that is on, both teams' logos and the league's standing over it as metal signs, the score and the clock under them, and every league along the foot, the ones between two seasons in a strip of their own with the day they are back](screenshots/league-tunnel.png) | ![The conference picker on The League Wall, a window over the Standings: college football's conferences as tiles in their colours, each with its logo and how many teams it has, the whole league and the Top 25 first, and along the foot the picked one's teams with their records](screenshots/conference-wall.png) | ![Medal Night's Medals tab: the table of Milano Cortina 2026 as a wall of flags, the first three teams as posters with their gold, silver and bronze medals, every other team a tile with its place, its medals and its total](screenshots/olympics-medals.png) |
 
 | Help: The Keyboard (?) | Info: The Tags (i) | Settings: The Credits |
 | --- | --- | --- |
-| ![Help as The Keyboard: the Scoreboard's keys lit and named on a keyboard, coloured by what kind of key each is, and under them what the pressed key, Y, does in the words of the list of keys, with what the mouse does on that screen](screenshots/help-keyboard.png) | ![Info as The Tags: what the pop-up says of The Whole League as gold tags laid on the page itself, each joined to the part it explains, the page dimmed under them](screenshots/info-tags.png) | ![Settings' credits as The Credits: a plate for every source sportst asks, with a lamp on those asked in this run, for what comes inside sportst and for the software it works with, and the picked source at the right with what sportst shows of it, its terms and the hosts asked](screenshots/settings-credits.png) |
+| ![Help as The Keyboard, a window over the Scoreboard: its keys lit and named on a keyboard, coloured by what kind of key each is, and under them what the pressed key, Y, does in the words of the list of keys, with what the mouse does on that screen](screenshots/help-keyboard.png) | ![Info as The Tags: what the pop-up says of The Whole League as gold tags laid on the page itself, each joined to the part it explains, the page dimmed under them](screenshots/info-tags.png) | ![Settings' credits as The Credits, a window over the tab: a plate for every source sportst asks, with a lamp on those asked in this run, for what comes inside sportst and for the software it works with, and beside them the picked source with what sportst shows of it, its terms and how it answered in this run](screenshots/settings-credits.png) |
 
 ## Contents
 
@@ -343,7 +343,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.61.0
+sportst --version               # sportst 8.62.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -396,7 +396,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.61.0
+py sportst --version            # sportst 8.62.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -411,7 +411,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.60.2 to 8.61.0)
+### Upgrading from an earlier version (for example 8.61.0 to 8.62.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -435,10 +435,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.61.0
+sportst --version               # sportst 8.62.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.61.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.62.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -540,11 +540,13 @@ P opens a menu over whatever you are looking at: `1` NFL, `2` CFB (FBS), `3` NBA
 
 The key beside a league jumps straight to it; j and k (or the arrows) move and enter picks; / filters the list and esc closes it. L cycles through the same twenty-two in order. The picker lists every league all year, in season or not; the rail (section 6) shows only the leagues in season. You stay on the same tab where the new league has one: from the NHL standings, picking the AHL opens the AHL standings. In the Clubhouse layout the wordmark at the top of the rail turns into the league's name for three seconds as you pick it (section 6).
 
-**The Tunnel.** In Kitty, Ghostty and WezTerm the picker is a page in the tab's place and not a menu over it: the ground of the picked league at night, as the players see it when they come out of the tunnel. It is dressed for that league's game, the one that is on or its next (one of your teams' first): both teams' logos and the league's stand over it as metal signs, the stands are in the teams' colours with their letters in the seats, and each side's three best players of the season stand along the top. The plates below have the teams with their records and their OVR, a rating over all their numbers with 50 the league's average; once the game is on they have the score, with the clock between them. A race, a golf tournament or a tennis tournament has its first two, the Olympics the first two nations. Along the foot is every league: those in season with when they play next, those between two seasons in grey with their first day back, and with one of these picked the lights are down.
+**The Tunnel.** In Kitty, Ghostty and WezTerm the picker is a window over the page, which stays in sight behind it: the ground of the picked league at night, as the players see it when they come out of the tunnel. It is dressed for that league's game, the one that is on or its next (one of your teams' first): both teams' logos and the league's stand over it as metal signs, and the stands are in the teams' colours with their letters in the seats. Under them are the two teams with their records and when they play; once the game is on, the score of each and the clock between them. A race, a golf tournament or a tennis tournament has its first two, the Olympics the first two nations. Along the foot is every league: those in season with when they play next, and on a thinner strip those between two seasons in grey with their first day back; with one of these picked the lights are down.
 
 The arrows go from league to league and so does the wheel, enter opens the one you see (a click on its ground does too), and a league's key or a click on its tile goes straight there. / leaves only the leagues whose names have what you type. The first time a league comes up it takes a moment to paint; after that it is kept on disk (`~/.cache/sportst/tunnel`, at most 24 MB).
 
-**The League Wall.** The conference and division list (c), the Olympic sport picker (E) and the calendar (C) are walls of tiles in the tab's place (sections 5, 6 and 8). The Tunnel and the wall need a window of about 149x36 (152x38 with CRT mode on); in a smaller one they are the menus.
+**The League Wall.** The conference and division list (c, section 8), the Olympic sport picker (E, section 5) and the calendar (C, section 6) are walls of tiles in such a window. A conference's tile has its own logo and how many teams it has, and along the foot are the picked one's teams with their records, the best first. A sport's has a drawing of it, and along the foot is who won it, or the nations with the most of its medals.
+
+**The windows.** The pickers, the calendar, help (section 6), a news story (section 7), the title odds (section 12) and the credits (on the Settings tab) all lie over the page like this: it goes on behind them as it was, dimmed, the bottom line has the window's own keys, and esc or a click beside the window closes it. They need a terminal of about 123x34 (126x36 with CRT mode on); in a smaller one, and without pictures, they are menus and cards of text.
 
 ## 5. The Olympics
 
@@ -1002,7 +1004,7 @@ A change is used at once and saved as you go. `/` finds a control by its name, b
 
 The room needs a terminal that shows pictures (section 14) and a window of about 173x43. Anywhere else the tab is a list of titles, each opening a card:
 
-**The titles and cards.** On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). In Kitty and Ghostty the credits are **The Credits**, a wall of plates, one for each source, with a lamp on those asked in this run and the picked one's credit, terms and addresses beside them. Enter, space or a second click opens a title's card.
+**The titles and cards.** On the left, the setting groups (General, Display, Game day, Data sources, Betting, Upset watch, Clips and Actions), each with a gold count of its settings that differ from the default ("this run" in orange when A, + or - changed one for this run only). On the right, About sportst: its version, System (Python, the terminal's size, colours and pictures, CRT mode, uptime and requests, where config.json and the cache are and the cache's size, how clips and highlights play, your favorites), Data sources (every source, its host and how this run's requests to it went), Recent problems, Controls (every key), Command line, and Credits (whose the data, logos, photos and maps are, and on what terms: section 23). In Kitty and Ghostty the credits are **The Credits**, a window over the tab: a wall of plates, one for each source, with a lamp on those asked in this run, and beside them what sportst shows of the picked one, its credit and terms, and how often it was asked and answered; `/` finds one by its name. Enter, space or a second click opens a title's card.
 
 A group's card explains the picked setting: its default, its config.json name, and whether it takes effect now or at the next start; a gold value differs from the default. Display has the Layout (Clubhouse or Classic), Rail (compact or expanded), Rail leagues (those it lists: the ones in season, or every one), League name turns (the wordmark turning into a league's name as you pick it), League bands on Today (the faint bands behind the Overview's Today list), the Colour scheme (enter lists them all under their headings, and the app behind the list shows each one as you move to it), Meters and Terminal font: h / l step through the monospaced fonts installed and the terminal switches to each a moment after you stop (Kitty and Tilix; in Ghostty, and other terminals, enter copies the line for its config), enter lists them all, and R puts the terminal's own back. A new font changes the cell's shape, so the terminal's rows and columns change with it; Font size, just under it, brings them back near. Every change is saved at once and all but the start-up league apply immediately. In Display, enter on CRT effects opens its card (section 14). Actions: save now (with the auto-refresh state and interval), reload config.json after editing it by hand, refresh all data, clear the logo and page cache, clear the betting-line history, and reset every setting (favorites and team colour overrides are kept); clearing and resetting ask you to type yes.
 
@@ -1095,7 +1097,7 @@ Clicks pick and open things throughout and the wheel scrolls what is under the p
 
 ### The calendar (C, on any tab)
 
-In Kitty, Ghostty and WezTerm the calendar is a wall of **The League Wall** (section 4) in the tab's place: the month, each day with how many games the league has, and your team's games in the other team's colours with where they are played and how they went or when they start; today and the picked day in gold, the day on the screen behind marked in blue. Beside the month are the picked day's games as cards, yours and the ones most worth a look first, and a click on one opens the day on that game. Anywhere else a month pops out over the screen: game days lit, the days your teams play with a ★, today underlined, the day on screen in [brackets], and under the month the picked day's games for your teams. Going to a day keeps you on a game's tab (showing that day's first game, your team's when it plays) or opens the Scoreboard; football switches to day view. Game days come from ESPN's season calendar (football's month schedule) and HockeyTech's for the AHL. The Olympics already show their whole schedule, so C does nothing there.
+In Kitty, Ghostty and WezTerm the calendar is a wall of **The League Wall** (section 4), a window over the page: the month, each day with how many games the league has, and your team's games in the other team's colours with whether they are away and how they went or when they start; today and the picked day in gold, the days on the screen behind under a blue bar. Along the foot are the picked day's games as cards, up to fifteen of them (on a day with more, yours and the ones most worth a look), and a click on one opens the day on that game. Anywhere else a month of text pops out over the screen: game days lit, the days your teams play with a ★, today underlined, the day on screen in [brackets], and under the month the picked day's games for your teams. Going to a day keeps you on a game's tab (showing that day's first game, your team's when it plays) or opens the Scoreboard; football switches to day view. Game days come from ESPN's season calendar (football's month schedule) and HockeyTech's for the AHL. The Olympics already show their whole schedule, so C does nothing there.
 
 ### The bottom line
 
@@ -1103,7 +1105,7 @@ Beside the name and version, the bottom line always lists the keys that matter o
 
 ### Help (?, on any screen)
 
-In Kitty and Ghostty `?` opens **The Keyboard**: a keyboard with every key that does something on the screen in front of you, coloured by what it is for (the screen's own keys in gold, the ones that open a screen in blue, the ones that move you about in green, the ones that work anywhere in grey), each cap with a word or two, and a second line in gold for the same key with shift. Press a key and the board says in full what it does there; press it again and it does it. Tab shows the next screen's keys, `/` finds a word, `?` again has the whole list of every key of sportst, and esc closes. It needs a window of about 159x37 (162x39 with CRT mode on); anywhere else `?` is the list.
+In Kitty and Ghostty `?` opens **The Keyboard**, a window over the page: a keyboard with every key that does something on the screen in front of you, coloured by what it is for (the screen's own keys in gold, the ones that open a screen in blue, the ones that move you about in green, the ones that work anywhere in grey), each cap with a word or two, and a second line in gold for the same key with shift. Over another window it has that window's keys. Press a key and the foot of the window says in full what it does there; press it again and it does it. Tab shows the next screen's keys, `/` finds a word, `?` again has the whole list of every key of sportst, and esc closes. In a small window, in WezTerm and without pictures `?` is the list.
 
 ### Info (I, on any screen)
 
@@ -1131,7 +1133,7 @@ Before a season's first games the numbers are last season's where the source sti
 
 n lights a headline (n and N step through both teams') and enter opens the whole story over the report: the headline, byline and date, then the text with its headings, lists and quotes (no pictures or ads). sportst lays out ESPN's HTML itself, so no text browser is needed; o opens the story on espn.com. A ▶ video, or a story that carries one, plays on enter through your clip player (sound only unless Settings → Clips shows the video too); X stops it. Items with no text (bracketology, a gallery) say so. An ESPN+ story is marked, and if ESPN sends only its opening the rest is on espn.com for subscribers.
 
-In Kitty and Ghostty the story is **The Headline**, a page in the tab's place: ESPN's photo of it across the top with the headline over it in large letters, the byline and the day, the story under it, and beside it the game it is about with its score, who it is about (a player's photo and season) and the game's other stories, the next one a key away. j / k read on, n / N go to the next and the last story, and the other keys are the card's. It needs a window of about 159x38 (162x40 with CRT mode on); in a smaller one, in WezTerm and without pictures the story opens in the card.
+In Kitty and Ghostty the story is **The Headline**, a window over the report: ESPN's photo of it across the top with the headline over it in large letters, whose story it is, the day and the byline, the story under it, and beside it the game's other stories, the next one a key or a click away. j / k read on, and with the first line down the photo folds to a band, so that the story has the window; n / N go to the next and the last story, and the other keys are the card's. In a small window, in WezTerm and without pictures the story opens in the card.
 
 ## 8. The Stats tab, Top 25 and conference filters
 
@@ -1235,7 +1237,7 @@ The choice is saved. A book's number far from every other book's (another market
 
 **The detail.** THE BOOKS: every book's spread, total and moneyline (the best moneyline in green), Action Network's consensus and opening line, the Kalshi and Polymarket exchanges (their prices as a bet there would cost), Kalshi's own price and volume, how far the line has moved since the open (▲ the favourite stronger, ▼ weaker, ◆ the favourite flipped), and the public's share of the bets and money on each side (lit when the money runs 10 points ahead of the bets). SPORTST'S BETS: every bet sportst finds an edge in, its own bet first, each with sportst's chance, the edge, the edge rating and the stake, and why the others are not its bet (+300 or longer, an edge under the value bar, an edge over the warning and what the news check found, its poor record in the league); then the bets with no edge, and why sportst made its bet (a stale line, a move still to come, an early read, at the open, after news) with the reads and signals for and against. SPORTST'S READ: the projected margin, win chances and score, the fair line and each read with its weight and what it says, the adjustments, sportst's own line (where it expects the market to close) and the market signals. THE MATCH-UP: in hockey the **tale of the tape** and the **score odds** (the likeliest scores, the chance of overtime and, in the NHL, of winning by two or more); in basketball and football the tale of the tape and the **margin odds**: each side's chance to win, and to win by 1-5, 6-10, 11-15 or 16 and up (football: 1-3, 4-7, 8-14, 15 and up), drawn in every style that shows them (the Ledger's and the Face-off's match-up card, the Report's THE GAME) as bars that run out from the bands, the visitor's to the left and the home side's to the right, each in its colours, the same in every terminal; then the chance to cover, and to go over at the posted total and five points either side (football: three).
 
-**College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship in a pop-up over the tab: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market), as section 12 describes them. j / k scroll it and any other key closes it.
+**College title odds (o).** In college football and men's and women's college basketball, o opens each team's chance to win the national championship over the tab. With pictures that is **Title Shot** (section 12), the likeliest champions in a window; PgDn there, or o anywhere else, has the list: the market's strip and every team's meter with Kalshi's price and DraftKings' odds (Kalshi's alone where no sportsbook has the market). j / k scroll the list and any other key closes it.
 
 **Three for Three.** The results (V) stand in front of the styles too, a card a bet. Every bet is asked three things: did it win, did it beat the closing line, and was it in front most of the game. Three make its frame gold, two silver and one bronze. The bars across the middle are the game from start to end, green while the bet was winning and red while it was not (a total is held against the pace its number needs), so a good bet that went wrong can be told from a bad one. Over the cards are every question of every bet together and how many frames of each kind there are; where the page has room, the books' own week stands beside them, the favourites that covered, the overs, the upsets and sportst's record so far. On a day without a bet the cards are sportst's reads, asked whether it called the winner, was nearer than the books and led most of the way. A league that gives no scoring times asks two things. Enter opens the game's box score, and PgDn has every final in the style, as below.
 
@@ -1468,7 +1470,7 @@ Seeds are in brackets, the series or game score on the right, a check marks the 
 | College softball | the Women's College World Series stage by stage (its brackets cross over, so the games are not wired) |
 | Olympics | the knockout games, from the qualification playoffs to the gold medal game, on the Medal Round tab |
 
-In college football and men's and women's college basketball the list is the bracket alone (the polls are on the Rankings tab, the title odds a pop-up on Betting), and a game not played yet has each team's odds to the right of its name: its moneyline (-180, +150), else its side of the point spread (-6.5, +6.5, PK), as the Betting tab has them (Action Network's consensus, else the sportsbooks' average, else ESPN's own line). A game with no line, or with a team still to come, has none, and from the start its score takes their place. In a narrow box the team's letters and the odds stay and the seed gives way: (12) becomes 12 in college football's boxes, and basketball's bracket drops it.
+In college football and men's and women's college basketball the list is the bracket alone (the polls are on the Rankings tab, the title odds behind o on Betting), and a game not played yet has each team's odds to the right of its name: its moneyline (-180, +150), else its side of the point spread (-6.5, +6.5, PK), as the Betting tab has them (Action Network's consensus, else the sportsbooks' average, else ESPN's own line). A game with no line, or with a team still to come, has none, and from the start its score takes their place. In a narrow box the team's letters and the odds stay and the seed gives way: (12) becomes 12 in college football's boxes, and basketball's bracket drops it.
 
 In MLS and the NWSL each round's winner sits on a bar in its alternate colour, with every club's logo beside its abbreviation in Kitty, Ghostty and WezTerm. Under the bracket, the clubs still standing (the champion's road, once there is one), each with every round won, the score and against whom, and its next match; then the playoffs in numbers: the higher seeds through, the upsets, the games settled on penalties. The season's top scorers sit under the championship odds, or under the bracket on a screen too narrow for the odds beside it.
 
@@ -1482,7 +1484,7 @@ In the empty room under the National Championship's box, on the right of the bra
 
 Once the committee has picked the field, the bracket is its seeds, with each game's bowl and day (its kickoff in your time), each team's odds until it starts, the clock while it is on, the score and a check on the winner, and the champion with a ♛ at the top. Before that, the bracket is projected from the committee's latest rankings by its rules for 2026-27, and says so: the highest-ranked team of the ACC, the Big Ten, the Big 12 and the SEC (standing in for its champion), the highest-ranked team of the other six FBS conferences and Notre Dame when it is in the top 12 get the automatic bids, the rest go in by rank, and the twelve are seeded straight by rank. Before the committee's first rankings in November, the AP Top 25 stands in.
 
-Every FBS poll and the field by seed (with each team's record, the committee's rank and its conference, an asterisk on an automatic bid in a projection, and the next in line) are on the Rankings tab. Each team's chance to win the national championship is on the Betting tab: o opens it in a pop-up (section 9).
+Every FBS poll and the field by seed (with each team's record, the committee's rank and its conference, an asterisk on an automatic bid in a projection, and the next in line) are on the Rankings tab. Each team's chance to win the national championship is on the Betting tab: o opens it (section 9).
 
 ### Championship odds
 
@@ -1490,7 +1492,7 @@ Beside the bracket (below it under 150 columns), every team's chance of winning 
 
 The NHL has no sportsbook board on ESPN this season, so its odds are Kalshi's alone; the WNBA's, women's college basketball's, men's college hockey's, MLS's, the NWSL's and the Premier League's come from Kalshi (the WNBA's also from a sportsbook's futures). The AHL and college baseball have no market, so sportst estimates theirs (the AHL's from the standings, points % pulled toward .500 early on; college baseball's from the D1Baseball Top 25) and says so. Minor League Baseball, college softball and the Olympics have no odds panel; college football's and men's and women's college basketball's odds are on Center Stage and behind `o` on the Betting tab, and their list is the bracket alone.
 
-**Title Shot** is what `o` opens on college football's and college basketball's Betting tab, in Kitty, Ghostty and WezTerm: the eight likeliest champions in a row, each team's best player as large as its chance, on the team's colours with its logo, its place in the poll, the chance in big figures, the book's price and its next game; everybody else with a chance stands in a strip under them. h / l go from team to team and j on to the rest, [ and ] show Kalshi's or the book's odds alone, enter opens the team's page (esc there comes back), and `o` or esc goes back to the games. PgDn has the list, which is all a smaller window or a terminal without pictures shows, in a pop-up.
+**Title Shot** is what `o` opens on college football's and college basketball's Betting tab, in Kitty, Ghostty and WezTerm: a window over the tab with the eight likeliest champions in a row, each team's best player as large as its chance, and under each a plate in the team's colours with its logo, its place in the poll, the chance in big figures and the book's price. Along the foot is the picked team's next game, with the books' line and each side's chance to win it. h / l go from team to team and j on to every other team with a chance, [ and ] show Kalshi's or the book's odds alone, enter opens the team's page (esc there comes back), and `o` or esc closes the window. PgDn has the list, which is all a smaller window or a terminal without pictures shows.
 
 ### The title race (the Premier League)
 
@@ -1592,17 +1594,18 @@ Kitty, Ghostty and WezTerm can show real images, and sportst uses them when it f
 - **college football's playoff bracket:** each game's bowl logo in its box, and the champion's stage under the National Championship: the title game's logo, the champion's logo in a gold frame, the trophy cut out of its photo (or your own photo of it, below) and NATIONAL CHAMPION lettered in white, black and gold;
 - **players' photos** (drivers', golfers' and tennis players' too), **the cars** (F1's from formula1.com, NASCAR's from the photos in each driver's Wikipedia article; each large in its own pop-up too), a Grand Prix's circuit map (large in its own pop-up), a NASCAR race's logo, its track and the track's map (large in its own pop-up), a golf course drawn from its map in its own pop-up, golf's and tennis's styles whole (below), and **Kim's** original 8-bit portrait;
 - **pictures under the text:** The Main Event's poster and tiles, the Scoreboard styles' cards, boards and banners with the logos and photos on them, the Tale of the Tape's colours, bulbs, lamps, bars and chart, the Scouting styles' boards, the Boxscore styles' courts, rinks, pitches, fields and diamonds with their players' photos, the Plays styles' fields, lights and notebook, the Stats styles' board, cards and meters with their logos and photos, Rankings' cards and poster, Center Stage's trophies, plates, lights and champions, the Race styles' posters, tracks, cars and charts, the racing Schedule styles' neon signs, maps and posters, the racing Results styles' letters, bulbs, lamps, flaps, cars and charts, golf's and tennis's styles (the courses, courts, boards, cards and lockers with the players' photos in them), the Favorites tab's banners and scoreboard, the Roster styles' lockers and jerseys, grounds and photos, Home Field's posters and bands on the Standings tab, the Control Room's desk and monitors on the Settings tab, the drive chart, win probability, the game flow, a NASCAR driver's rating race by race, the rink, the court, the diamond and the strike zone, and soccer's charts: win probability's three bands, the Plays tab's momentum, xG race and average positions, the season so far, team stats, the Golden Boot, attack v defence, the title odds, the Game Center's timeline and possession, a player's last ten;
-- **the pages one PgDn behind the styles, and the ones before a game:** The Full Slate, Next Up, the Starting Lineups, Player Poster, The Weigh-In, The Drive Chart, The Whole League, The Player Board, Every Ballot, The Finishing Order, The Paddock, racing's Contenders, Hole by Hole, Every Court, Medal Night and Title Shot; and what used to be menus and cards: The Tunnel (the leagues), The League Wall (conferences, the Olympics' sports and the calendar), The Headline, The Keyboard, The Tags and The Credits;
+- **the pages one PgDn behind the styles, and the ones before a game:** The Full Slate, Next Up, the Starting Lineups, Player Poster, The Weigh-In, The Drive Chart, The Whole League, The Player Board, Every Ballot, The Finishing Order, The Paddock, racing's Contenders, Hole by Hole, Every Court and Medal Night;
+- **the windows over the page** (section 4): The Tunnel (the leagues), The League Wall (conferences, the Olympics' sports and the calendar), Title Shot, The Headline, The Keyboard and The Credits, with the shade that lies on the page behind them; and The Tags on the page itself;
 - **the lettering of all of these:** one typeface, Anybody, drawn by sportst from its outlines at the terminal's own pixel size, heavy and narrow for names and numbers, wide for labels (its makers and its licence: section 23). A scoreboard's bulbs and lamps, the handwriting and the neon signs keep letters of their own;
 - **rounded ends** on the picked tab, the chips and the bottom line's keys.
 
-Everything else stays text and works the same, and a pop-up hides the pictures until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
+Everything else stays text and works the same, and a menu or a card of text hides the pictures under it until it closes. Logos are fetched once more at 256 pixels for pictures and cached beside the others.
 
 **How it knows.** Before the app starts, sportst asks the terminal its name and version, whether it takes Kitty pictures and whether it draws each frame whole (synchronized output), and each terminal gets the best it can show:
 
 - Kitty 0.28 or newer and Ghostty draw the pictures in Unicode placeholder cells; an older Kitty gets text art.
 - Kitty before 0.33 holds a frame back only while it is under 1 MB, so there a heavy page's pictures follow its words instead of coming with them.
-- WezTerm draws no placeholder cells, so sportst lays each picture over its own cells after every frame. Text cannot stand on a picture there, so a news story, help, info and the credits keep their plain cards in WezTerm.
+- WezTerm draws no placeholder cells, so sportst lays each picture over its own cells after every frame. Text cannot stand on a picture there, so a news story, help, info and the credits keep their plain cards in WezTerm, and behind a picker, the calendar or the title odds the tab is its list, without the shade.
 - Ghostty before 1.4 keeps one frame a picture, so there the CRT glass's flicker and grain go as strips of frames.
 - Every other terminal gets text art, and so do Kitty, Ghostty and WezTerm inside tmux or screen, which do not pass the questions on.
 - Windows gives a program no way to ask, so there pictures need Settings → Display → Pictures → real images, or `SPORTST_PICTURES=images` (section 17), which sportst's own window sets.
@@ -1847,7 +1850,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | esc | clear the filter, then close (the key that opened the picker, P, E, c, s or B, closes it too) |
 | ctrl-u | at any prompt (D, /, a setting): clear the line |
 
-### The Tunnel and The League Wall: the pickers, with pictures
+### The Tunnel and The League Wall: the pickers as windows
 
 | Key | Does |
 | --- | --- |
@@ -1859,7 +1862,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | `1` ... `9`, `0`, a league's letter | the league picker: that league at once, the letter small or capital |
 | `/` | type a name |
 | `?` | its keys |
-| esc | back to the tab (a click beside the wall too) |
+| esc | close, as does a click beside the window; with a name typed, first all of them again |
 
 ### Time
 
@@ -1972,16 +1975,17 @@ In the article card:
 | `X` | stop the video that is playing |
 | esc, `Q`, backspace | close the card (a click does too) |
 
-### The Headline: a story, with pictures
+### The Headline: a story as a window
 
 | Key | Does |
 | --- | --- |
-| `j` `k`, ↓ ↑, space, PgDn PgUp | read on / back |
-| `n` `N` | the next / previous story of the game |
+| `j` `k`, ↓ ↑, space, PgDn PgUp | read on / back; one up from the top brings the photo back |
+| `G` End, Home | the end, the top |
+| `n` `N`, → ← | the next / previous story of the game (a click on one beside the story goes there) |
 | enter | play the story's video; with none, close |
 | `o` | open the story on espn.com |
 | `X` | stop the video that is playing |
-| esc, `Q`, backspace | back to the report |
+| esc, `Q`, backspace | close it (a click beside the window too) |
 
 ### Game Stats tab before a game: The Weigh-In
 
@@ -2118,7 +2122,7 @@ In the highlights card:
 | `R` | refresh now |
 | `X` | stop a clip that is playing |
 | `Y` | the Game Center style, for every sport and league: Under the Lights, Broadcast or Square cards, each drawn behind the picker as the cursor moves to it (enter keeps it, esc puts the one before back) |
-| `?` `I` | the key list, the Info pop-up (over the Game Center) |
+| `?` `I` | help (The Keyboard, or the key list), the Info pop-up (over the Game Center) |
 | esc, `Q`, `Z` | close |
 
 ### Standings tab
@@ -2268,7 +2272,7 @@ On the whole card, which is all there is in a small window and in a terminal wit
 | enter | in a style: the game's scouting report |
 | `$` | Ask Kim: the week's three best bets |
 | `U` | jump to the next game on upset watch |
-| `o` | college football and men's and women's college basketball: each team's chance to win the national championship, in a pop-up (`j` `k` scroll it, any other key closes it) |
+| `o` | college football and men's and women's college basketball: each team's chance to win the national championship: Title Shot (below), or without pictures the list (`j` `k` scroll it, any other key closes it) |
 
 In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, `R` asks again (everything fetched fresh), and esc, `Q` or `$` close.
 
@@ -2299,9 +2303,9 @@ In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, 
 
 | Key | Does |
 | --- | --- |
-| `o` | open it; `o` again, or esc, goes back to the games |
+| `o` | open it; `o` again, `Q`, esc or a click beside it closes it |
 | `h` `l`, ← → | the next / previous team |
-| `j` `k` | on to the teams under the first eight, and back |
+| `j` `k` | on to every other team with a chance, and back |
 | `[` `]` | whose odds: both, Kalshi's alone, the book's alone |
 | enter | the picked team's page (esc there comes back) |
 | PgDn | the list |
@@ -2531,14 +2535,16 @@ In a group's card:
 
 In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a page, `g` `G` the top and the end, tab and shift-tab the next and previous part, esc closes.
 
-### Settings: The Credits, with pictures
+### Settings: The Credits
 
 | Key | Does |
 | --- | --- |
-| ← → ↑ ↓, `j` `k` | the source beside, under or over the picked one |
+| ← → ↑ ↓, `h` `j` `k` `l` | the source beside, under or over the picked one |
+| `/` | find one by its name, or by a word of what sportst shows of it |
 | PgDn PgUp | the next / previous group of sources |
 | Home End | the first / last |
-| esc | back to Settings |
+| tab, shift-tab | the next / previous part of About sportst |
+| esc, `Q` | close it (a click beside it too) |
 
 ### The CRT effects card
 
@@ -2570,13 +2576,13 @@ In an About sportst card: `j` `k` scroll a line, `J` `K` (PgDn PgUp, space) a pa
 | enter, space | go to that day |
 | esc, `C`, `Q` | close |
 
-With pictures the calendar is a wall of The League Wall, with the same keys; a click picks a day, a second one goes to it, and a click on one of the picked day's games opens the day on that game.
+With pictures the calendar is a window of The League Wall, with the same keys; a click picks a day, a second one goes to it, one on the arrows beside the month's name turns the month, and one on a game along the foot opens the day on that game.
 
 ### Mouse
 
 | Action | Does |
 | --- | --- |
-| click | a screen, league or game on the rail or the strip: open it; the rail's foot: the rail compact or expanded; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; a tile of The Main Event: pick it (once more, or its poster: open it); a game on a Scoreboard style: pick it; a player on the Tale of the Tape: his card in the Boxscore; a team, a number or a card on the Stats styles, a team's card on Rankings, a series or a club on Center Stage: pick it; a poll's name there: show it; a team on the Standings: pick it (once more: open its page), the conference's name over Home Field: the list of them; on a team's page a game or a card: pick it (once more: open it), a deck's name: turn to it, a team of the table, a player or a number: open that team's page, the player on the Roster or the Stats tab, ROSTER: the Roster; on that a player: pick that one, a unit's tab: turn to it, the switch: the other style; a soccer club's overview beside the table: its page; a button, an arrow or a fader in the Control Room: put it on PREVIEW; a banner on the Favorites tab: pick it (a bare pole: the teams to add; a league on the ribbon: go to it); a session, a driver or a lap on a Race style, a race, a season or a series on a racing Schedule style, a race's tile or a driver on a racing Results style: go to it, pick that driver; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or the calendar: close it |
+| click | a screen, league or game on the rail or the strip: open it; the rail's foot: the rail compact or expanded; one of the dots under your teams' cards: that page of cards; a tab: open it; a game, team, Settings title or setting: pick it; a menu item or calendar day: choose it; a row of the Television Schedule: pick its game; a tile of The Main Event: pick it (once more, or its poster: open it); a game on a Scoreboard style: pick it; a player on the Tale of the Tape: his card in the Boxscore; a team, a number or a card on the Stats styles, a team's card on Rankings, a series or a club on Center Stage: pick it; a poll's name there: show it; a team on the Standings: pick it (once more: open its page), the conference's name over Home Field: the list of them; on a team's page a game or a card: pick it (once more: open it), a deck's name: turn to it, a team of the table, a player or a number: open that team's page, the player on the Roster or the Stats tab, ROSTER: the Roster; on that a player: pick that one, a unit's tab: turn to it, the switch: the other style; a soccer club's overview beside the table: its page; a button, an arrow or a fader in the Control Room: put it on PREVIEW; a banner on the Favorites tab: pick it (a bare pole: the teams to add; a league on the ribbon: go to it); a session, a driver or a lap on a Race style, a race, a season or a series on a racing Schedule style, a race's tile or a driver on a racing Results style: go to it, pick that driver; a game under Around the Leagues, on the BottomLine or on the live wire, or the picked game's cards beside Today: open it; outside a menu, a card or a window: close it |
 | click again, double-click | open what is picked, as enter would (on the Roster, the player's whole card); in the Control Room, take what PREVIEW has |
 | wheel | move through the list, or scroll the pane under the pointer; the next tile of The Main Event or game on a Scoreboard style; turn the Tale of the Tape's two pages; on a racing Schedule style, the next race; on a racing Results style, the next driver, or over the season's tiles the next race; on a Race style, the next driver, or over Trackside's tape the next lap; the next game or card on a team's page; the next number, card or team on the Stats styles; from Center Stage down to the lists and back up; the next team on Home Field; the next player on a team's Roster; the next control in the Control Room, or over the dial or fader you clicked, its value; the next banner on the Favorites tab |
 | shift-drag | select text while the mouse is on |
@@ -2591,7 +2597,7 @@ With pictures the calendar is a wall of The League Wall, with the same keys; a c
 | ctrl-l | repaint, if something garbles the screen (CRT mode's glass too) |
 | any key | skips CRT mode's power-on sweep and POST screen |
 | `I` | Info: what every column, symbol, colour and number on the screen means; as The Tags, `j` `k` bring more of them and `I` again has all of it as text |
-| `?` | the keys of the screen in front of you, as The Keyboard: a key says what it does there, the same key again does it, tab has the next screen's keys, `/` finds a word, `?` again the whole key list, esc closes; without pictures, and in the Game Center, the key list |
+| `?` | the keys of the screen in front of you, as The Keyboard: a key says what it does there, the same key again does it, tab has the next screen's keys, `/` finds a word, `?` again the whole key list, esc closes; without pictures the key list |
 | `Q` | quit; in a pop-up or the Game Center, close it |
 
 ## 17. Config
@@ -2868,7 +2874,8 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The Plays styles** share one reading of a game. PlFacts turns a league's play by play into plays (what each was in a word, in a few and in a sentence, who was in it, where, the score after it and the chance to win), grouped by drive, period or half inning. PlFilm, PlTimeline and PlNotebook lay a game out as cells over shapes, painted off the main thread as the Boxscore styles are; a field is painted once, and the pen over it for each play. A sport is one reader (pl_football and its like), one PlScreen (its field, and how a play is drawn on it), one PlLane (its lane along the Timeline's foot) and one PlSheet (its page of the Notebook).
 - **A team's page** is TbFacts, one reading of a season for both styles: tb_season puts it together from answers the app has anyway (the schedule, the standings, the Stats tab's numbers and Team Select's players, the poll, the title odds) and tb_ground adds the home ground. tb_house lays out Full House and tb_deck On Deck on the Scoreboard styles' SbPage and painter. A deck is a list of TbCards (tb_cards), each with a function that draws it into a box; a card is painted once at its full size and set smaller and darker beside the one on top. Without a photo of the ground tb_painted_ground paints the Game Center's under stands in the team's colours. TbScreen is the App's side of it: it asks for the answers, keeps what is picked, paints ahead what the next key is likely to need while nothing else is to do, and answers the keys and the mouse. The numbers a sport is told by are one line each in TB_RANKS. The plain page is season_numbers() (the season from the schedule), standings_index() (each team's standings row by id) and opponent_numbers() (the schedule against the standings), then one function per panel (team_card, chart_panel, next_up_panel, division_panel, splits_panel, numbers_panel, report_panel, road_panel, odds_panel), each returning Lines for a width, laid out by team_page_lines().
 - **The Roster** (M on a team's page) starts from RoSquad: a team's players as RoMan, in the groups of RO_WALLS, with the units and places that the depth chart or the last line-up gives (a method a sport, place_football and its like; ro_chart and ro_lineup ask for them). RoCard makes one short card of whatever the league's player page answers, by the numbers that RO_TILE and RO_CARD name for a sport and position. RoLocker and RoDepth lay a page out in cells over shapes, on RoPage, which has the parts they share; the grounds' places are in RO_STAGE, the jerseys' cut in RO_SHIRTS. RoScreen asks for the answers, keeps the pick, leaves the page before up until the next one is whole, and says when the list behind them (draw_roster) shows instead. A new style is a class in RO_PAGES and a name in RO_STYLES.
-- **The pages that stand in front of the lists** (Next Up, Starting Lineups, The Weigh-In, The Full Slate, Top Billing, Player Poster, Out of 99, The Drive Chart, The Card, Three for Three, The Gauntlet, The Whole League, Every Ballot, The Player Board, racing's, golf's and tennis's, Medal Night, Title Shot, The Tunnel, The League Wall, The Headline, The Keyboard, The Tags and The Credits) share PgScreen. App.fronts holds one of each under its name in PG_SCREENS, and App.front is the one on the screen. A page's own part says what it is of and how it is laid out (lay, which gives its place, a sign of everything it shows, the painter and the pick); PgScreen has it painted off the main thread, keeps the last pages and what was worked out for them (keep, once), and knows the page's keys, its line of hints and its part of the i pop-up. The app reads the scoreboard anew for every frame, so what a page keeps is found by values (steady(event), tuples, ids), never by the objects themselves, or the page is laid out again on every frame; and a page asks for another frame only while something on it moves (rests). Where a page cannot be drawn (no pictures, a small window, an answer it does not understand) it says so and the plain page is there. A number of Out of 99 is one line in NN_TABLES, and what puts a game where it is on Top Billing is bi_bill, the two records and what is at stake.
+- **The pages that stand in front of the lists** (Next Up, Starting Lineups, The Weigh-In, The Full Slate, Top Billing, Player Poster, Out of 99, The Drive Chart, The Card, Three for Three, The Gauntlet, The Whole League, Every Ballot, The Player Board, racing's, golf's and tennis's, Medal Night and The Tags) share PgScreen. App.fronts holds one of each under its name in PG_SCREENS, and App.front is the one on the screen. A page's own part says what it is of and how it is laid out (lay, which gives its place, a sign of everything it shows, the painter and the pick); PgScreen has it painted off the main thread, keeps the last pages and what was worked out for them (keep, once), and knows the page's keys, its line of hints and its part of the i pop-up. The app reads the scoreboard anew for every frame, so what a page keeps is found by values (steady(event), tuples, ids), never by the objects themselves, or the page is laid out again on every frame; and a page asks for another frame only while something on it moves (rests). Where a page cannot be drawn (no pictures, a small window, an answer it does not understand) it says so and the plain page is there. A number of Out of 99 is one line in NN_TABLES, and what puts a game where it is on Top Billing is bi_bill, the two records and what is at stake.
+- **The windows over the page** (The Tunnel, The League Wall, Title Shot, The Headline, The Keyboard and The Credits) are WinScreens: PgScreens with a size they are drawn for and a least one (room), that lie over the tab in place of standing for it. The tab is drawn as ever and goes on behind; App.window is the window that is up, App.front stays the tab's own page, and pg_facing says which of the two is before the reader. lay_window cuts the tab's pictures to go round it, takes away what can be clicked behind it and lays the shade, one picture over the text and under CRT mode's glass, with the window's rounded frame in it (win_shade). A page is laid out in the window's own cells (WnPage), by a drawing of 117 by 35, and in a large terminal the window grows with it.
 - **The Tunnel** (P) is tu_tunnel, which turns the picked league's game, race or tournament into a Tunnel (two TuSides, the clock, the words), and tu_page, which lays it out. Its ground is one picture behind the page's bands: everything in it is placed in metres and brought onto the page by one camera (TuCam), with a floor a sport (TU_FLOORS). What takes long is worked out once and kept on disk (TU_SHELF): the stands are a sheet of one byte a pixel that says what is there and in how much light, which a table of colours dresses for each game, and a metal sign is worked out of a logo as whole planes of bytes held as one large number each (tu_metal), so that a step is one sum over the picture and not one a pixel. A new league needs its floor, its mark and its name there.
 - **The painted letters** are one typeface's outlines, six cuts of it (the narrowest, the plain and the widest, each in the heaviest and the thinnest weight) packed in the file; gt_glyph blends any cut between them, gt_cast says which one a page's words take at their size (GT_CASTS has the ones with a name), and gt_width and gt_type_fit measure with the same outlines that are painted.
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
