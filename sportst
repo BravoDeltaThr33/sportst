@@ -762,7 +762,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.60.1"
+VERSION = "8.61.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -5733,6 +5733,7 @@ def milb_box_players(team_box, decisions, notes_for, seen=None):
         batting_rows.append({
             "athlete": {"id": str(person.get("id") or ""), "displayName": name,
                         "shortName": short_name(name),
+                        "jersey": clean(str(node.get("jerseyNumber") or "")),
                         "position": {"abbreviation": clean(dig(node, "position",
                                                                "abbreviation", default="")
                                                            or "")}},
@@ -5765,7 +5766,9 @@ def milb_box_players(team_box, decisions, notes_for, seen=None):
         name = clean(person.get("fullName") or "")
         role = "RP" if pitching_rows else "SP"
         row = {"athlete": {"id": str(person.get("id") or ""), "displayName": name,
-                           "shortName": short_name(name), "position": {"abbreviation": role}},
+                           "shortName": short_name(name),
+                           "jersey": clean(str(node.get("jerseyNumber") or "")),
+                           "position": {"abbreviation": role}},
                "starter": not pitching_rows, "position": {"abbreviation": role},
                "stats": [ip, str(values["H"]), str(values["R"]), str(values["ER"]),
                          str(values["BB"]), str(values["K"]), str(values["HR"]),
@@ -7083,7 +7086,7 @@ class Api:
 
     def standings(self, league, season=None):
         url, spares = self._for(league).standings(league, season)
-        if league == "cbase":           # 8.60.1: a few schools' records are a few games' there
+        if league in ("cbase", "csoft"):    # 8.60.1: a few schools' are a few games' there
             url, *spares = (Loader(source_host(one), espn_whole_records, one, league)
                             for one in [url] + list(spares))
         return url, spares
@@ -7252,7 +7255,8 @@ def parse_event(event):
 
     return {
         "id": str(event.get("id", "")),
-        "short_name": clean(event.get("shortName") or ""),
+        "short_name": clean(event.get("shortName") or "").replace(
+            " @ ", " VS " if comp.get("neutralSite") else " @ "),
         "name": clean(event.get("name") or ""),
         "date": event.get("date"),
         "time_tba": comp.get("timeValid") is False,
@@ -10587,7 +10591,8 @@ class LogoStore:
                 with open(path, "rb") as handle:
                     blob = handle.read()
                 with crunch:
-                    image = (blob if png_size(blob) else None) if raw else png_decode(blob)
+                    image = None if league == "photo" and no_face(team, blob) else (
+                        blob if png_size(blob) else None) if raw else png_decode(blob)
             except OSError:
                 image = None
             if image is None:
@@ -10603,6 +10608,8 @@ class LogoStore:
                             try:
                                 with self.shy[not on_wikimedia(url)]:
                                     blob = picture_bytes(url, self.timeout)
+                                if league == "photo" and no_face(team, blob):
+                                    break       # not kept: asked for again next time (8.61.0)
                                 with crunch:
                                     decoded = image_decode(blob)
                                     if decoded is not None and not png_size(blob) and \
@@ -18527,6 +18534,18 @@ def way_between(game):
     """Between a game's two teams: 'at', or 'vs' where neither is at home (8.60.1). `game`: a
     parsed one, or a summary's own competition."""
     return "vs" if game.get("neutral") or game.get("neutralSite") else "at"
+
+
+def letters_way(game):
+    """Between the letters of a game's two teams: '@', or 'v' where neither is at home, as
+    Betting's slate has it (8.61.0)."""
+    return "@" if way_between(game) == "at" else "v"
+
+
+def own_way(game):
+    """Before the opponent in a team's own game: 'at' on the road, 'vs' at home and where
+    neither is (8.61.0)."""
+    return "vs" if game.get("home") or game.get("neutral") else "at"
 
 
 def preview_lines(event, league, width, favorites=None, moves=8, leaders=True,
@@ -27984,17 +28003,27 @@ FEW_GAMES, WHOLE_RECORDS = 10, {}       # espn_whole_records: what it was told, 
 def espn_whole_records(url, league, timeout=15):
     """8.60.1: ESPN's table of college baseball has, of a few schools, only the games of the NCAA
     tournament: 0-2 of a season of 37-23. Those go by ESPN's own record of the school, which has
-    them all; what they won in their conference it does not tell."""
+    them all, its runs too (8.61.0), and so does one with all its games but the runs of that
+    tournament. Softball's knows no runs of a few schools: 0-0 in 57 games is taken out."""
     from concurrent.futures import ThreadPoolExecutor
     data, groups = http_json(url, timeout), []
     walk_standings(dig(data, "content", "standings", default=data) or data, [], groups)
     entries, year = [entry for _, some in groups for entry in some], standings_season(data)[0]
+    scored = ("pointsFor", "pointsAgainst", "pointDifferential", "differential")
+
+    def count(entry, *names):
+        table = stat_lookup(entry)
+        return sum(_int(stat_display(table, [name])) for name in names)
 
     def played(entry):
-        table = stat_lookup(entry)
-        return sum(_int(stat_display(table, [name])) for name in ("wins", "losses", "ties"))
+        return count(entry, "wins", "losses", "ties")
+
+    def short(entry):
+        """Whether its runs are those of a few games: there are eight to twelve in every one."""
+        return count(entry, *scored[:2]) < 2 * played(entry)
 
     def whole(entry):
+        """The school's own record, None where none has all its games."""
         ident, meta, now = entry_team(entry)["id"], LEAGUES[league], time.monotonic()
         kept = WHOLE_RECORDS.get((league, year, ident))
         if kept and now - kept[0] < 3600:
@@ -28005,30 +28034,40 @@ def espn_whole_records(url, league, timeout=15):
                     f"https://sports.core.api.espn.com/v2/sports/{meta['sport']}/leagues/"
                     f"{meta['path']}/seasons/{year}/types/{part}/teams/{ident}/record", timeout)
             except Exception:  # noqa: BLE001 - its line as the table has it
-                return []
+                return None
             for item in race_dicts(dig(said, "items", default=None)):
-                record = cut_record(item.get("summary"))
-                if item.get("type") == "total" and len(record) > 1:
-                    WHOLE_RECORDS[league, year, ident] = now, record
-                    return record
-        return []
+                games = sum(cut_record(item.get("summary")))
+                if item.get("type") == "total" and games >= max(FEW_GAMES, played(entry)):
+                    WHOLE_RECORDS[league, year, ident] = now, item
+                    return item
+        return None
 
-    few = [entry for entry in entries if played(entry) < FEW_GAMES]
-    if not year or not 0 < len(few) <= 12 or max(map(played, entries)) < 30:
-        return data                     # all of them whole, or a season that has just begun
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        records = list(pool.map(whole, few))
-    for entry, record in zip(few, records):
-        if sum(record) > played(entry):
-            won, lost, tied = (record + [0])[:3]
-            share, text = (won + tied / 2.0) / sum(record), "-".join(map(str, record))
-            told = {"wins": (won, str(won)), "losses": (lost, str(lost)), "ties": (tied, str(tied)),
-                    "winPercent": (share, f"{share:.3f}".lstrip("0")), "overall": (text, text)}
-            entry["stats"] = [
-                dict(stat, value=told[stat["name"]][0], displayValue=told[stat["name"]][1],
-                     summary=told[stat["name"]][1]) if stat.get("name") in told else stat
-                for stat in entry["stats"]
-                if stat.get("name") not in ("leagueWinPercent", "gamesBehind")]
+    def mend(entry, own):
+        """The table's line with the numbers of the school's own record."""
+        won, lost, tied = (cut_record(own["summary"]) + [0])[:3]
+        share, text = (won + tied / 2.0) / (won + lost + tied), clean(own["summary"])
+        told = {stat.get("name"): (stat.get("value"), str(stat.get("displayValue") or ""))
+                for stat in race_dicts(own.get("stats"))
+                if stat.get("name") not in ("gamesBehind", "playoffSeed")}
+        told.update({"wins": (won, str(won)), "losses": (lost, str(lost)),
+                     "ties": (tied, str(tied)), "overall": (text, text),
+                     "winPercent": (share, f"{share:.3f}".lstrip("0"))})
+        entry["stats"] = [
+            dict(stat, value=told[stat["name"]][0], displayValue=told[stat["name"]][1],
+                 summary=told[stat["name"]][1]) if stat.get("name") in told else stat
+            for stat in entry["stats"] if stat.get("name") in told or
+            stat.get("name") not in ("leagueWinPercent", "gamesBehind")]
+
+    if league == "cbase" and year and entries and max(map(played, entries)) >= 30:
+        few = [entry for entry in entries if played(entry) < FEW_GAMES or short(entry)]
+        if len(few) <= 12:              # else a season that has just begun
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for entry, own in zip(few, list(pool.map(whole, few))):
+                    if own:
+                        mend(entry, own)
+    for entry in entries:
+        if played(entry) >= FEW_GAMES and short(entry):
+            entry["stats"] = [stat for stat in entry["stats"] if stat.get("name") not in scored]
     return data
 
 
@@ -33982,7 +34021,7 @@ def _schedule_game(event, team_id):
         result = "W" if mine > theirs else "L" if mine < theirs else "T"
     return {"id": str(event.get("id") or comp.get("id") or ""),
             "date": event.get("date") or comp.get("date") or "",
-            "home": us.get("homeAway") == "home",
+            "home": us.get("homeAway") == "home", "neutral": bool(comp.get("neutralSite")),
             "opp": clean(dig(them, "team", "abbreviation", default="")
                          or dig(them, "team", "shortDisplayName", default="?")),
             "us": mine, "them": theirs, "result": result,
@@ -34044,7 +34083,7 @@ def last_game_caption(game):
         when = strf(moment.astimezone(), "%a %b %-d")
     except (ValueError, KeyError, TypeError):
         when = str(game.get("date") or "")[:10]
-    where = "vs" if game.get("home") else "at"
+    where = own_way(game)
     score = ""
     if game.get("us") is not None and game.get("them") is not None:
         score = f" {game['us']}-{game['them']}"
@@ -39208,7 +39247,8 @@ def cli_read(config, args, width, timeout):
                      .add(text, "normal"))
         for row in picks:
             event, pick = row["event"], row["pick"]
-            out = Line().add(f"    {event['away']['abbr']} @ {event['home']['abbr']}  ", "normal")
+            out = Line().add(f"    {event['away']['abbr']} {letters_way(event)} "
+                             f"{event['home']['abbr']}  ", "normal")
             out.add(f"{bet_label(pick, event)} {money_text(pick['price'])}", "bold")
             out.add(f" {BOOK_SHORT.get(pick['book'], pick['book'][:4])}", "dim")
             out.add(f"  {pick['ev'] * 100:+.1f}%  ", "good").extend_spans(star_spans(pick["stars"]))
@@ -39326,7 +39366,8 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
     lines.append(Line().add(f"Value picks ({len(picks)})", "accent"))
     for row in sorted(picks, key=lambda r: (-r["pick"]["stars"], -r["pick"]["ev"])):
         event, pick = row["event"], row["pick"]
-        out = Line().add(f"  {event['away']['abbr']} @ {event['home']['abbr']}  ", "normal")
+        out = Line().add(f"  {event['away']['abbr']} {letters_way(event)} "
+                         f"{event['home']['abbr']}  ", "normal")
         out.add(f"{bet_label(pick, event)} {money_text(pick['price'])}", "bold")
         out.add(f" {BOOK_SHORT.get(pick['book'], pick['book'][:4])}", "dim")
         out.add(f"  {pick['ev'] * 100:+.1f}%  ", "good").extend_spans(star_spans(pick["stars"]))
@@ -39354,7 +39395,8 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
             # 8.18.0: what the news check found on each
             event, best = row["event"], row["best"]
             if best.get("reason"):
-                lines.append(Line().add(f"    {event['away']['abbr']} @ {event['home']['abbr']}"
+                lines.append(Line().add(f"    {event['away']['abbr']} {letters_way(event)} "
+                                        f"{event['home']['abbr']}"
                                         f"  {bet_label(best, event)}: {best['reason']}",
                                         "muted"))
     if results:
@@ -39853,7 +39895,8 @@ def kim_speech(result, league, width):
         book = kim_book_name(bet.get("book"))
         stars = star_spans(bet["stars"], "star", "dim") or [("lean", "star")]
         room = sum(len(text) for text, _ in stars) + 2
-        game = f"{event['away']['abbr']} @ {event['home']['abbr']} · {bet_time(event)}"
+        game = f"{event['away']['abbr']} {letters_way(event)} {event['home']['abbr']} · " \
+               f"{bet_time(event)}"
         # the book and the stars out of five (or lean) end the bet's line;
         # what does not fit goes under it - the book on a line of its own,
         # the stars after the book or after the game
@@ -44803,6 +44846,8 @@ def info_box_style(league, style):
                 "football": "", "baseball": ""}.get(sport, "")),
             ("the foot", "one player in full, the game's best or the one picked: every number, "
                          f"when each came{season}")]
+        if league == "milb":
+            rows.append(("a number", "for a player of whom the league's site shows no photo"))
     best = {"basketball": "by game score", "hockey": "the three stars, else by game score"}.get(
         sport, "by fantasy points")
     rows.append(("the best", best + (
@@ -51740,6 +51785,7 @@ def team_dates_fold(out, events, team_id, draw="T"):
         day = game_day(game["date"], game.get("time_tba"))
         if day and day not in out:
             out[day] = {"id": game["id"], "opp": game["opp"], "home": game["home"],
+                        "neutral": game["neutral"],
                         "when": glance_when(game) if game["state"] == "pre" else
                         f"{game['result']} {game['us']}-{game['them']}".strip()}
 
@@ -54305,9 +54351,7 @@ def glance_when(game, with_time=True):
 
 
 def glance_opponent(game, league):
-    where = "vs" if game.get("home") else "at"
-    if game.get("neutral"):
-        where = "vs"
+    where = own_way(game)
     rank = f"#{game['opp_rank']} " if game.get("opp_rank") else ""
     name = game.get("opp") or "?"
     if league in COLLEGE_LEAGUES and game.get("opp_name"):
@@ -54456,7 +54500,7 @@ def score_alert(event, league, before, fav_sides):
     other = home if fav_sides[0] == "away" else away
     if state0 == "pre" and event["state"] == "in":
         tv = f" on {event['broadcast']}" if event.get("broadcast") else ""
-        return f"{STAR} {away['abbr']} @ {home['abbr']} is under way{tv}"
+        return f"{STAR} {away['abbr']} {letters_way(event)} {home['abbr']} is under way{tv}"
     if event["state"] == "post" and state0 != "post":
         us, them = mine["score"] or 0, other["score"] or 0
         verdict = "win" if us > them else "loss" if us < them else "tie"
@@ -62787,7 +62831,8 @@ def hockey_series_lines(summary, league, width):
             state = clean(dig(game, "statusType", "state", default="") or "")
             if len(parts) == 2:
                 (_, a, sa), (_, h, sh) = parts
-                result = f"{a} {sa} @ {h} {sh}" if state == "post" else f"{a} @ {h}"
+                way = letters_way(game)
+                result = f"{a} {sa} {way} {h} {sh}" if state == "post" else f"{a} {way} {h}"
                 lines.append(Line().add(f"  {when:<6}", "muted").add(
                     result, "normal" if state == "post" else "dim"))
         return [fit_line(line, width) for line in lines]
@@ -63843,7 +63888,7 @@ def tv_schedule_lines(events, league, width, room, now=None, channels=None,
                 label.add("▶" if picked else " ", "live")
                 label.add(f"{away['abbr']:>4}", THEME.style(league, away, bold=True,
                                                           fallback="accent"))
-                label.add(" @ ", "muted")
+                label.add(f" {letters_way(event)} ", "muted")
                 label.add(f"{home['abbr']:<4}", THEME.style(league, home, bold=True,
                                                           fallback="accent"))
             else:
@@ -65088,7 +65133,7 @@ def standings_game_line(event, league, width):
     line = Line()
     for index, team in enumerate((event["away"], event["home"])):
         if index:
-            line.add(" @ ", "dim")
+            line.add(f" {letters_way(event)} ", "dim")
         won = state == "post" and bool(team.get("winner"))
         line.add(f"{(team.get('abbr') or '?')[:5]:<5}",
                  THEME.style(league, team, bold=won, fallback="normal"))
@@ -65779,7 +65824,7 @@ def bball_form_lines(data, team, league, width, count=5, before=None):
     for game in reversed(last):
         won = game["result"] == "W"
         line = Line().add(f"    {card_day(game['date']):<6}", "muted")
-        line.add(f"{'vs' if game['home'] else '@':<3}{game['opp']:<6}", "normal")
+        line.add(f"{own_way(game).replace('at', '@'):<3}{game['opp']:<6}", "normal")
         line.add(f"{game['result']} ", "good" if won else "bad")
         line.add(f"{game['us']}-{game['them']}".ljust(8), "bold")
         detail = game.get("detail") or ""
@@ -70439,8 +70484,16 @@ def pane_tag(category, league):
 
 
 def pane_leader_row(tag, who, value, width):
+    """'PYDS B. Purdy 3476 YDS, 32 TD': where all of it is too wide, the name whole and the
+    numbers there is room for, football's yards and touchdowns before the rest (8.61.0)."""
+    parts = value.split(", ")
+    kept = sorted(range(len(parts)), key=lambda n: (
+        "YDS" in value and ("YDS" not in parts[n], "TD" not in parts[n]), n))
+    while len(kept) > 1 and len(who) + sum(len(parts[n]) + 2 for n in kept) - 2 > width - 6:
+        kept.pop()
+    value = ", ".join(parts[n] for n in sorted(kept))
     row = Line().add(f"{tag:<5}", "muted")
-    row.add(f"{who} "[: max(4, width - 5 - len(value))], "normal").add(value, "bold")
+    row.add(f"{who[:max(3, width - 6 - len(value))]} ", "normal").add(value, "bold")
     return fit_line(row, width)
 
 
@@ -71211,7 +71264,8 @@ def today_line(league, event, favorites, width, chosen=False):
         if college and team.get("rank"):
             name = f"{team['rank']} {name}"
         if index:
-            line.add(" @ " if state == "pre" else "  ", "seldim" if chosen else "muted")
+            line.add(f" {letters_way(event)} " if state == "pre" else "  ",
+                     "seldim" if chosen else "muted")
         loser = state == "post" and not team.get("winner")
         line.add(name, THEME.style(league, team, selected=chosen, bold=not loser, dim=loser))
         if team["score"] is not None and state != "pre":
@@ -81833,15 +81887,21 @@ class BxScorebook(BxPage):
 # -- players the app has no cards for: the minor leagues, college baseball and softball --
 
 # a minor leaguer's photo, from the site his team's logo comes from: it stands in for one
-# it does not have with a picture of its own, always BX_NO_FACE pixels
+# it does not have with a picture of its own, which no photo has the size of
 BX_MILB_PHOTO = ("https://img.mlbstatic.com/mlb-photos/image/upload/w_213,q_auto:best,f_png/"
                  "v1/people/{}/headshot/milb/current")
-BX_NO_FACE = (213, 318)
+BX_NO_FACES = {(213, 318), (240, 358), (360, 537)}      # at the widths the app asks for
 BX_MILB_NAMES = {"AB": "atBats", "R": "runs", "H": "hits", "HR": "homeRuns", "RBI": "rbi",
                  "BB": "baseOnBalls", "SO": "strikeOuts", "K": "strikeOuts", "2B": "doubles",
                  "3B": "triples", "SB": "stolenBases", "AVG": "avg", "OBP": "obp",
                  "SLG": "slg", "OPS": "ops", "IP": "inningsPitched", "ER": "earnedRuns",
                  "ERA": "era", "WHIP": "whip"}
+
+
+def no_face(person, png):
+    """Whether a picture is what Minor League Baseball's site has in the place of a photo it
+    does not have, of a player ({"logo": the address}) of its own."""
+    return "/headshot/milb/" in str(person.get("logo")) and png_size(png) in BX_NO_FACES
 
 
 def bx_milb_shirts(game, timeout=15):
@@ -136533,8 +136593,7 @@ def raf_net(game):
 
 def raf_versus(game, name=False):
     """'vs DEN', 'at DEN'; `name`: 'at Broncos'."""
-    return f"{'vs' if game.get('home') else 'at'} " \
-           f"{name and game.get('opp_name') or game.get('opp') or '?'}"
+    return f"{own_way(game)} {name and game.get('opp_name') or game.get('opp') or '?'}"
 
 
 def raf_group(one):
@@ -136623,8 +136682,11 @@ def raf_numbers(one):
             kind = "OT" if one["league"] in ("nhl", "ahl") else "L"
         elif kind == "T" and one["league"] in SOCCER_LEAGUES:
             kind = "D"
-        cells = [("HOME", raf_split(one, [g for g in games if g.get("home")])),
-                 ("ROAD", raf_split(one, [g for g in games if not g.get("home")])),
+        home, road, other = [], [], []
+        for game in games:
+            (other if game.get("neutral") else home if game.get("home") else road).append(game)
+        cells = [("HOME", raf_split(one, home)), ("ROAD", raf_split(one, road)),
+                 *([("NEUTRAL", raf_split(one, other))] if other else []),
                  ("LAST 10", raf_split(one, games[-10:])), ("STREAK", f"{kind}{run}")]
         return cells if games else [(name, "-") for name, _ in cells]
     if one["league"] == "tennis":
@@ -142534,7 +142596,7 @@ def ov_fan_team(one, node, now):
         row["form"] = [{"W": 1, "T": 0}.get(game["how"], -1) for game in one["season"][-5:]]
     if after:
         row.update(opp=after.get("opp") or "", home=bool(after.get("home")),
-                   game=str(after.get("id") or ""))
+                   neutral=bool(after.get("neutral")), game=str(after.get("id") or ""))
     before = raf_when(last)[0] if last else None
     row["far"] = not (when and (when.date() - now.date()).days <= OV_LATELY or
                       before and (now.date() - before.date()).days <= OV_LATELY or
@@ -143547,7 +143609,7 @@ def ov_yours_wide(page, row, team, who, hue, said, x, y, w, h):
         days = (when.date() - page.day.now.date()).days
         label = "TODAY" if days <= 0 else strf(when, "%a") if days < 7 else strf(when, "%b %-d")
         at = strf(when, "%-I:%M %p") if days < 7 and row["timed"] else ""
-        side = ("VS" if row["home"] else "AT") if team and row["opp"] else ""
+        side = own_way(row).upper() if team and row["opp"] else ""
         words = re.sub(" +", " ", f"{label} {at} {side} {row['opp']}").strip()
         room = w - 1.2 - page.plate(row["league"], 0.94)
         page.paint(x + 0.6, foot + 0.22, room, 0.72, words, SB_LAMP, 0.0, 18)
@@ -149463,8 +149525,7 @@ def tb_face_name(name):
 def tb_face_ready(league, blob):
     """A photo of a league's own source as it is kept: a PNG, without the wall behind the player;
     None for the picture a source has of players it has none of."""
-    import hashlib
-    if hashlib.md5(blob).hexdigest() == SX_NO_PHOTO:
+    if league == "milb" and png_size(blob) in BX_NO_FACES:
         return None
     image = image_decode(blob)
     if not image:
@@ -151722,18 +151783,22 @@ class HfTable:
     def read_conferences(self):
         """The records in the conference: the table's; baseball's and softball's has none but the
         share of them won, so they are counted, once every schedule is here. One that does not
-        come to that share stays a share. A table that leaves out some teams' goes by the whole
-        season, as the Cut Line has it (CutFacts.seeded)."""
+        come to that share stays a share, and so do all where most do not: the table has not the
+        whole conference (five of the Sun Belt's 14 in baseball, 2026), and a few games' share
+        may come to it by chance. A table that leaves out some teams' goes by the whole season,
+        as the Cut Line has it (CutFacts.seeded)."""
         if self.league in ("cbase", "csoft"):
             if any(team.t["inside"] is None for team in self.teams):
                 self.kind = "record"
                 return
-            ids, known = set(self.by), all(team.known for team in self.teams)
-            for team in self.teams:
+            ids, right = set(self.by), {}
+            for team in self.teams if all(team.known for team in self.teams) else ():
                 tally = hf_inside(team.games, ids - {team.id})
                 share = (tally[0] + tally[2] / 2.0) / max(1, sum(tally))
-                team.conf = hf_tally(tally) if known and \
-                    abs(share - team.t["inside"]) < 0.02 else ""
+                if abs(share - team.t["inside"]) < 0.02:
+                    right[team.id] = hf_tally(tally)
+            for team in self.teams:
+                team.conf = right.get(team.id, "") if len(right) * 2 > len(self.teams) else ""
         if not any(re.search(r"[1-9]", team.conf) or team.t["inside"] for team in self.teams):
             self.kind = "record"                # independents, or nobody has played one yet
 
@@ -154057,7 +154122,7 @@ def pg_head(app, league, one, team, size=600):
     else:
         found = PgScreen.safe(lambda: app.photo_for(league, {
             "id": one.get("id"), "name": one.get("name"), "jersey": one.get("jersey"),
-            "headshot": one.get("head") or "", "team": team.node}), ("", ""))
+            "headshot": one.get("head") or "", "team": team.node}, large=True), ("", ""))
         face = tb_face(shelf, league, *found) if found and found[0] else ""
     return PgStar(one.get("id"), one.get("name"), face, one.get("jersey"), one.get("spot") or "")
 
@@ -183391,7 +183456,7 @@ DATA_SOURCES = [
      "their fielders save; seven small CSV files, asked for every twelve hours at most",
      {"mlb"}),
     ("img.mlbstatic.com", "MLB images", "Minor League Baseball's team logos and (8.28.0) "
-     "its players' photos, for the Boxscore and (8.42.0) the Stats tab", {"milb"}),
+     "its players' photos, on every page that shows a player (8.61.0)", {"milb"}),
     ("api-web.nhle.com", "NHL web API", "the NHL playoff bracket, every goal's own clip, "
      "each game's three stars, coaches, scratches and officials, Canada's TV channels "
      "for the guide, and the live wire's goals, power plays, empty nets and majors; the "
@@ -183411,8 +183476,8 @@ DATA_SOURCES = [
      "uses; every skater and goalie of the league with the season's numbers, for The Player "
      "Board (8.57.0)",
      {"ahl"}),
-    ("assets.leaguestat.com", "LeagueStat images", "AHL team logos; the photos of its "
-     "season's leaders, for the Stats tab (8.42.0)", {"ahl"}),
+    ("assets.leaguestat.com", "LeagueStat images", "AHL team logos and (8.42.0) its "
+     "players' photos, on every page that shows a player (8.61.0)", {"ahl"}),
     ("ncaa-api.henrygd.me", "NCAA API (open source)",
      "college team stats (baseball's, softball's and men's hockey's), the college "
      "baseball top 25, and college hockey's box scores, play by play and day's games "
@@ -235458,7 +235523,7 @@ class App:
         away, home = event["away"], event["home"]
         title = Line().add(" ", "border")
         title.add(away["abbr"], THEME.style(league, away, bold=True))
-        title.add(" @ ", "muted")
+        title.add(f" {letters_way(event)} ", "muted")
         title.add(home["abbr"], THEME.style(league, home, bold=True))
         title.add(f" · {status_text(event)} · matchup ", "dim")
         return [(title, left), (Line().add(" Scouting report ", "accent"), right)]
@@ -235528,7 +235593,7 @@ class App:
         away, home = event["away"], event["home"]
         title = Line().add(" ", "border")
         title.add(away["abbr"], THEME.style(self.league, away, bold=True))
-        title.add(" @ ", "muted")
+        title.add(f" {letters_way(event)} ", "muted")
         title.add(home["abbr"], THEME.style(self.league, home, bold=True))
         title.add(f" · {status_text(event)} ", "dim")
         zone_title = Line().add(" Pitches ", "accent")
@@ -235554,7 +235619,7 @@ class App:
         away, home = event["away"], event["home"]
         title = Line().add(" ", "border")
         title.add(away["abbr"], THEME.style(self.league, away, bold=True))
-        title.add(" @ ", "muted")
+        title.add(f" {letters_way(event)} ", "muted")
         title.add(home["abbr"], THEME.style(self.league, home, bold=True))
         title.add(f" · {status_text(event)} ", "dim")
         return [(title, left), (right_title, right)]
@@ -235596,7 +235661,7 @@ class App:
         away, home = event["away"], event["home"]
         title = Line().add(" ", "border")
         title.add(away["abbr"], THEME.style(self.league, away, bold=True))
-        title.add(" @ ", "muted")
+        title.add(f" {letters_way(event)} ", "muted")
         title.add(home["abbr"], THEME.style(self.league, home, bold=True))
         title.add(f" · {status_text(event)} ", "dim")
         chart_title = Line().add("Shot chart", "title")
@@ -239107,14 +239172,14 @@ class App:
             return [(Line(), left), (Line(), right)]
 
         away, home = summary_teams(summary)
-        status = clean(dig(summary, "header", "competitions", 0, "status", "type",
-                           "shortDetail", default="") or "")
+        comp = dig(summary, "header", "competitions", 0, default={}) or {}
+        status = clean(dig(comp, "status", "type", "shortDetail", default="") or "")
         title = Line().add(" ", "border")
         for index, team in enumerate((away, home)):
             if not team:
                 continue
             if index:
-                title.add(" @ ", "muted")
+                title.add(f" {letters_way(comp)} ", "muted")
             title.add(team["abbr"], THEME.style(self.league, team, bold=True,
                                                 fallback="accent"))
             if team["score"] is not None:
@@ -239884,17 +239949,11 @@ class App:
     def sb_photo(self, one, team):
         """A player's photo from the league's own site or its feed's, held for the painter: its
         name, '' while it is on its way and without one."""
-        league, ident = team.league, one["id"]
-        if league == "milb":
-            url, kept = BX_MILB_PHOTO.format(urllib.parse.quote(ident)), f"milb-{ident}"
-        else:
-            url, kept = self.photo_for(league, {
-                "id": ident, "name": one["name"], "jersey": one["jersey"],
-                "headshot": one["head"], "team": team.node})
+        url, kept = self.photo_for(team.league, {
+            "id": one["id"], "name": one["name"], "jersey": one["jersey"],
+            "headshot": one["head"], "team": team.node})
         png = self.logos.get("photo", {"id": kept, "logo": url}, raw=True) if url else None
-        if not png or league == "milb" and png_size(png) == BX_NO_FACE:
-            return ""
-        return gt_hold(f"photo-{kept}", png)
+        return gt_hold(f"photo-{kept}", png) if png else ""
 
     def sb_silence(self, result, everything, shown):
         """What a page without a game says: (in large letters, the lines under it)."""
@@ -242546,24 +242605,18 @@ class App:
         league, part = facts.league, ("photo", side, ident)
         if part in held:
             return held[part]
-        if league == "milb" and not ident:
-            return ()
-        if league == "milb":
-            url, kept = BX_MILB_PHOTO.format(urllib.parse.quote(ident)), f"milb-{ident}"
-        else:
-            ref = {"id": ident, "name": name, "jersey": jersey, "headshot": headshot,
-                   "team": facts.team[side]}
-            url, kept = self.photo_for(league, ref)
-            if not url:
-                # one the league's own site is still being asked for
-                own = getattr(self, f"{league}_photo", None)
-                return None if own and own(ref) is None else ()
+        ref = {"id": ident, "name": name, "jersey": jersey, "headshot": headshot,
+               "team": facts.team[side]}
+        url, kept = self.photo_for(league, ref)
+        if not url:
+            # one the league's own site is still being asked for
+            own = getattr(self, f"{league}_photo", None)
+            return None if own and own(ref) is None else ()
         image = {"id": kept, "logo": url}
         png = self.logos.get("photo", image, raw=True)
         if not png:
             return () if self.logos.missing("photo", image, raw=True) else None
-        found = () if league == "milb" and png_size(png) == BX_NO_FACE else (kept, png)
-        held[part] = found
+        held[part] = found = kept, png
         return found
 
     def box_flip(self, style=None):
@@ -244988,7 +245041,7 @@ class App:
         found = mls_find_player(result.data, name, ref.get("jersey") or "")
         return (found or {}).get("photo") or ""
 
-    def photo_for(self, league, ref, profile=None):
+    def photo_for(self, league, ref, profile=None, large=False):
         """Where a player's photo comes from: (its address, the name it is
         kept under - photo_key), or ("", "") for none, or none yet. His
         card's photo or the box score's headshot as before; for an MLS
@@ -244996,7 +245049,9 @@ class App:
         ESPN fewer than half, and one source keeps the Game Center's faces
         alike), waited for so ESPN's is never shown and then swapped; for a
         college hockey player College Hockey News's. 8.4.0: the NWSL's and
-        the Premier League's own photos the same way as MLS's."""
+        the Premier League's own photos the same way as MLS's. 8.61.0: the
+        AHL's and the minor leagues' by his id, for their box scores name
+        none; `large`: as a painted page wants it."""
         url = (profile or {}).get("photo") or ref.get("headshot") or ""
         if league in SOCCER_LEAGUES:
             # only the league's own lookup is asked for
@@ -245006,6 +245061,10 @@ class App:
             url = own or url
         elif league == "chky" and not url:
             url = self.chky_photo(ref) or ""
+        elif league in PL_PHOTOS and str(ref.get("id") or "").isdigit():
+            url = url or PL_PHOTOS[league].format(ref["id"])
+            if large and url == BX_MILB_PHOTO.format(ref["id"]):
+                url = SX_MILB_PHOTO.format(ref["id"])
         if not url:
             return "", ""
         return url, photo_key(league, ref, url)
@@ -246799,7 +246858,7 @@ class App:
         detail.append(Line().add(label, "bold"))
         iso = cursor.isoformat()
         for team, info in favs.get(iso, []):
-            where = "vs" if info.get("home") else "at"
+            where = own_way(info)
             line = Line().add(STAR + " ", "star")
             line.add(team.get("name") or team.get("abbr") or "?",
                      THEME.style(self.league, team, bold=True))
@@ -261167,7 +261226,8 @@ def event_from_summary(data):
         return None
     event = parse_event({**header, "date": dig(header, "competitions", 0, "date")})
     if event and not event["short_name"]:
-        event["short_name"] = f"{event['away']['abbr']} @ {event['home']['abbr']}"
+        event["short_name"] = f"{event['away']['abbr']} {letters_way(event)} " \
+                              f"{event['home']['abbr']}"
     return event
 
 
