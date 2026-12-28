@@ -230490,6 +230490,11 @@ class PoFacts:
             return
         self.lay_rounds()
         records = {str(row["team"].get("id")): row.get("record") for row in info["field"]}
+        for _, event in info.get("games") or []:    # it grows with the Playoff (8.63.1)
+            for team in (event["away"], event["home"]):
+                ident = str(team.get("id"))
+                if ident in records:
+                    records[ident] = rk_longer(records[ident], team.get("record"))
         order = {"First Round": 0, "Quarterfinal": 1, "Semifinal": 2, "National Championship": 3}
         held = {}
         for name, entries in info["rounds"]:
