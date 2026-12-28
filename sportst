@@ -188402,14 +188402,121 @@ def iri_to_uri(url):
     return urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%~")
 
 
+# 8.63.2: windows_root's: the hosts Windows was sent to (when), the authorities' certificates
+# that it trusted them by, and the list of certificates with them in it
+WINDOWS_ROOTS = {"lock": threading.Lock(), "hosts": {}, "found": set(), "context": None}
+WINDOWS_ROOTS_AGAIN = 300           # seconds until Windows is sent to the same host again
+UNKNOWN_ROOT = (2, 19, 20, 21)      # how OpenSSL says that it does not know a site's authority
+
+
+def windows_greets(host, millis=5000):
+    """Have Windows itself open https://host/ (WinHTTP) and check its certificate, for which it
+    fetches the authority's own when it has to. The authority's certificate, if it trusts the
+    host by it and says so (Windows 10 2004 and later); else b""."""
+    import ctypes
+    from ctypes import POINTER, wintypes
+    handle, text, number, whole = ctypes.c_void_p, ctypes.c_wchar_p, wintypes.DWORD, ctypes.c_int
+
+    def shape(**fields):            # how wincrypt.h's structures begin
+        return type("Shape", (ctypes.Structure,), {"_fields_": list(fields.items())})
+    cert = shape(kind=number, data=handle, size=number)
+    link = shape(size=number, cert=POINTER(cert))
+    line = shape(size=number, error=number, info=number, count=number,
+                 links=POINTER(POINTER(link)))
+    chain = shape(size=number, error=number, info=number, count=number,
+                  lines=POINTER(POINTER(line)))
+    web, crypt = ctypes.WinDLL("winhttp"), ctypes.WinDLL("crypt32")
+    for library, name, gives, takes in (
+            (web, "WinHttpOpen", handle, (text, number, text, text, number)),
+            (web, "WinHttpSetTimeouts", whole, (handle, whole, whole, whole, whole)),
+            (web, "WinHttpConnect", handle, (handle, text, wintypes.WORD, number)),
+            (web, "WinHttpOpenRequest", handle, (handle, text, text, text, text, handle, number)),
+            (web, "WinHttpSendRequest", whole, (handle, text, number, handle, number, number,
+                                                ctypes.c_size_t)),
+            (web, "WinHttpQueryOption", whole, (handle, number, handle, POINTER(number))),
+            (web, "WinHttpCloseHandle", whole, (handle,)),
+            (crypt, "CertFreeCertificateChain", None, (handle,))):
+        call = getattr(library, name)
+        call.restype, call.argtypes = gives, takes
+    # the way that Python went: through the proxy it knows of, or straight there
+    proxy = urllib.request.getproxies().get("https", "").rpartition("//")[2].rpartition("@")[2]
+    if proxy and urllib.request.proxy_bypass(host):
+        proxy = ""
+    root, opened = b"", []
+    try:
+        opened.append(web.WinHttpOpen(APP, 3 if proxy else 1, proxy.strip("/") or None, None, 0))
+        web.WinHttpSetTimeouts(opened[0], millis, millis, millis, millis)
+        opened.append(web.WinHttpConnect(opened[0], host, 443, 0))
+        opened.append(web.WinHttpOpenRequest(opened[1], "HEAD", "/", None, None, None,
+                                             0x00800000))           # https
+        found, room = POINTER(chain)(), number(ctypes.sizeof(handle))
+        if web.WinHttpSendRequest(opened[2], None, 0, None, 0, 0, 0) and \
+                web.WinHttpQueryOption(opened[2], 147, ctypes.byref(found),
+                                       ctypes.byref(room)) and found:   # the chain it checked
+            if found.contents.count and not found.contents.error:
+                last = found.contents.lines[found.contents.count - 1].contents
+                if last.count:
+                    end = last.links[last.count - 1].contents.cert.contents
+                    root = ctypes.string_at(end.data, end.size)
+            crypt.CertFreeCertificateChain(found)
+    finally:
+        for one in reversed(opened):
+            if one:
+                web.WinHttpCloseHandle(one)
+    return root
+
+
+def windows_root(host, since):
+    """True where a request that began at `since`, and did not know the authority behind the
+    host's certificate, is worth another try. Windows fetches an authority's certificate the
+    first time one of its own programs meets it, and Python reads only those that are there: on
+    a new PC it trusted no site at all. So Windows goes there itself, and what it trusts the
+    host by counts from then on."""
+    if os.name != "nt":
+        return False
+    with WINDOWS_ROOTS["lock"]:
+        hosts = WINDOWS_ROOTS["hosts"]
+        if since - hosts.get(host, 0) > WINDOWS_ROOTS_AGAIN:
+            try:
+                WINDOWS_ROOTS["found"].add(windows_greets(host))
+                import ssl
+                context = ssl.create_default_context()              # what Windows has by now
+                context.set_alpn_protocols(["http/1.1"])            # as urllib's own
+                if any(WINDOWS_ROOTS["found"]):
+                    context.load_verify_locations(cadata=b"".join(WINDOWS_ROOTS["found"]))
+                WINDOWS_ROOTS["context"] = context
+            except Exception:  # noqa: BLE001 - the request's own error is told, then
+                pass
+            hosts[host] = time.time()
+        return hosts[host] >= since
+
+
+def net_open(request, timeout):
+    """urlopen, and once more where Windows had a certificate to fetch first (windows_root)."""
+    def ask(request):
+        known = {"context": WINDOWS_ROOTS["context"]} if WINDOWS_ROOTS["context"] else {}
+        return urllib.request.urlopen(request, timeout=timeout, **known)
+
+    since = time.time()
+    try:
+        return ask(request)
+    except urllib.error.URLError as exc:
+        if getattr(exc.reason, "verify_code", None) not in UNKNOWN_ROOT or \
+                not windows_root(urllib.parse.urlsplit(request.full_url).hostname, since):
+            raise
+    # a request of its own: a proxy leaves its mark on the one that was sent
+    return ask(urllib.request.Request(request.full_url, request.data, request.headers,
+                                      method=request.get_method()))
+
+
 def net_read(request, timeout):
-    """urlopen + read, with the outcome counted against the host."""
+    """net_open + read, with the outcome counted against the host."""
     if not request.full_url.isascii() or " " in request.full_url:
         request.full_url = iri_to_uri(request.full_url)
     host = urllib.parse.urlsplit(request.full_url).hostname or "?"
     start = time.time()
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net_open(request, timeout) as response:
             raw = response.read()
             headers = response.headers
     except urllib.error.HTTPError as exc:
