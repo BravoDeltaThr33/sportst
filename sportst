@@ -140,6 +140,11 @@ def _vt_curses_module():
             return found
         fg, bg = state["pairs"].get((attr & mod.A_COLOR) >> 8, (-1, -1))
         parts = ["0", colour_code(fg, 30), colour_code(bg, 40)]
+        if parts[1][1:] == parts[2][1:] and parts[1].startswith("38;2;"):
+            # 8.63.2: letters in the very colour of their cell's ground stand on a picture
+            # laid between the two; WezTerm leaves such letters out, so they are a shade off
+            shade = [int(part) for part in parts[1].split(";")[2:]]
+            parts[1] = "38;2;" + ";".join(str(c + 1 if c < 255 else 254) for c in shade)
         for flag, code in ((mod.A_BOLD, "1"), (mod.A_DIM, "2"), (mod.A_ITALIC, "3"),
                            (mod.A_UNDERLINE, "4"), (mod.A_BLINK, "5"),
                            (mod.A_REVERSE | mod.A_STANDOUT, "7"), (mod.A_INVIS, "8")):
@@ -176,7 +181,7 @@ def _vt_curses_module():
             return [[" ", attr] for _ in range(self.cols * self.rows)]
 
         def write(self, text):
-            data = text.encode("utf-8", "replace")
+            data = held_begin() + text.encode("utf-8", "replace")
             while data:
                 try:
                     done = os.write(self.fd_out, data)
@@ -261,6 +266,7 @@ def _vt_curses_module():
             if out:
                 out.append("\x1b[0m")
                 self.write("".join(out))
+                mod.written += 1
 
         # -- keys and the mouse ----------------------------------------------
 
@@ -741,6 +747,7 @@ def _vt_curses_module():
                  "noraw", "nonl", "nl", "flushinp", "set_escdelay"):
         setattr(mod, name, noop)
     mod.consoles = (PosixConsole, WindowsConsole)     # for the tests
+    mod.written = 0         # 8.63.2: how many frames had a new cell (Graphics.flush_laid)
     return mod
 
 
@@ -750,7 +757,8 @@ except ImportError:                 # Windows' Python (7.0.0): sportst's own sta
     curses = None
 # SPORTST_CURSES=vt asks for the stand-in anywhere, =curses for the real one;
 # macOS's own Python comes with a curses too old to tell the wheel's two
-# ways apart (no BUTTON5_PRESSED), so there the stand-in is used too
+# ways apart (no BUTTON5_PRESSED), Homebrew's too, so there the stand-in is
+# used too; and in WezTerm, for its pictures (steady_lines)
 _CURSES_WANTED = os.environ.get("SPORTST_CURSES", "").lower()
 if curses is None or _CURSES_WANTED == "vt" or (
         _CURSES_WANTED != "curses" and sys.platform == "darwin"
@@ -767,8 +775,31 @@ def strf(moment, fmt):
     platform spells them."""
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
+
+# Windows names a time zone in words (8.63.2)
+ZONE_WORDS = {"Eastern": "E", "Central": "C", "Mountain": "M", "Pacific": "P", "Atlantic": "A",
+              "Alaskan": "AK", "Hawaiian": "H", "Newfoundland": "N"}
+
+
+def zone_name(moment):
+    """A moment's time zone in letters: "CST", also where the system says "Central Standard
+    Time" (Windows); its hours from UTC for one without letters of its own there."""
+    name = moment.tzname() or ""
+    if " " not in name:
+        return name
+    found = re.fullmatch(r"(?:US |Canada )?(\w+) (Standard|Daylight) Time", name)
+    if found and found.group(1) in ZONE_WORDS:
+        return f"{ZONE_WORDS[found.group(1)]}{found.group(2)[0]}T"
+    if name.startswith("GMT "):                 # Britain's, in winter and in summer
+        return "BST" if "Daylight" in name else "GMT"
+    minutes = int(moment.utcoffset().total_seconds() // 60)
+    hours, rest = divmod(abs(minutes), 60)
+    return "UTC" if not minutes else \
+        f"UTC{'-' if minutes < 0 else '+'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
 APP = "sportst"
-VERSION = "8.63.1"
+VERSION = "8.63.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -4157,6 +4188,34 @@ def ht_team(ident, code, name, nickname, city):
             "location": clean(city), "logo": HT_LOGO.format(ident)}
 
 
+ZONES = {                       # 8.63.2: the time zones the feeds name, for a system without a
+    # database of them (Windows): the hours from UTC in winter, and whose summer time they keep
+    "America/St_Johns": (-3.5, "us"), "America/Halifax": (-4, "us"), "America/Moncton": (-4, "us"),
+    "America/New_York": (-5, "us"), "America/Toronto": (-5, "us"), "America/Montreal": (-5, "us"),
+    "America/Detroit": (-5, "us"), "America/Chicago": (-6, "us"), "America/Regina": (-6, ""),
+    "America/Denver": (-7, "us"), "America/Boise": (-7, "us"), "America/Phoenix": (-7, ""),
+    "America/Los_Angeles": (-8, "us"),
+    # (these three put their clocks ahead in 2026 and leave them there)
+    "America/Winnipeg": (-6, "stays"), "America/Edmonton": (-7, "stays"),
+    "America/Vancouver": (-8, "stays")}
+ZONES_STAY = datetime(2026, 11, 1, 7, tzinfo=timezone.utc)      # when the others put theirs back
+
+
+def zone_utc(text, name):
+    """A moment as the clocks in the time zone `name` have it ('2026-12-28T18:30:00'), as a UTC
+    ISO stamp. A zone that neither the system nor ZONES has is a KeyError."""
+    local = datetime.fromisoformat(text)
+    try:
+        from zoneinfo import ZoneInfo
+        return iso_utc(local.replace(tzinfo=ZoneInfo(name)))
+    except Exception:  # noqa: BLE001 - no database of time zones here
+        hours, rule = ZONES[name]
+    when = local.replace(tzinfo=timezone.utc) - timedelta(hours=hours)
+    if rule and (sked_summer("us", hours, when) or rule == "stays" and when >= ZONES_STAY):
+        when -= timedelta(hours=1)
+    return iso_utc(when)
+
+
 def ht_start(game):
     """Local puck drop -> UTC ISO, from the date, time and arena time zone."""
     stamp = game.get("GameDateISO8601") or game.get("game_date_iso_8601")
@@ -4167,10 +4226,8 @@ def ht_start(game):
     day = game.get("date_played") or game.get("Date") or ""
     clock = game.get("schedule_time") or game.get("ScheduledTime") or "19:00:00"
     try:
-        from zoneinfo import ZoneInfo
-        zone = ZoneInfo(game.get("timezone") or game.get("Timezone") or "America/New_York")
-        local = datetime.fromisoformat(f"{day}T{clock}").replace(tzinfo=zone)
-        return iso_utc(local)
+        return zone_utc(f"{day}T{clock}",
+                        game.get("timezone") or game.get("Timezone") or "America/New_York")
     except Exception:  # noqa: BLE001 - a bad zone name still leaves a date
         return f"{day}T00:00Z" if day else ""
 
@@ -7605,7 +7662,8 @@ def event_when(event, with_zone=False):
             return strf(day, "%a %b %-d") + " · time TBA"
         except ValueError:
             pass
-    return strf(when.astimezone(), "%a %b %-d, %-I:%M %p" + (" %Z" if with_zone else ""))
+    here = when.astimezone()
+    return strf(here, "%a %b %-d, %-I:%M %p") + (f" {zone_name(here)}" if with_zone else "")
 
 
 def status_text(event):
@@ -11965,8 +12023,17 @@ TERMINAL = {"name": "", "graphics": False, "images": False, "why": "not checked"
 # it, since its WezTerm passes pictures through. SPORTST_CELL_FILE names a
 # file holding a cell's size in pixels, "width height", for a terminal that
 # cannot say it otherwise (the bundle's WezTerm keeps it up to date).
+# SPORTST_GLASS=still has CRT mode's glass stand still in WezTerm, without
+# the flicker and the hum bar (8.63.2): sportst.exe says so on a PC without a
+# graphics card, whose processor draws the whole window for each step of them.
 PICTURES_ENV = "SPORTST_PICTURES"
 CELL_FILE_ENV = "SPORTST_CELL_FILE"
+GLASS_ENV = "SPORTST_GLASS"
+
+
+def glass_still():
+    """Whether CRT mode's glass is to stand still (WezTerm, SPORTST_GLASS)."""
+    return os.environ.get(GLASS_ENV, "").strip().lower() == "still"
 
 
 # What the start-up probe learnt beyond the terminal's name (7.5.0): whether
@@ -12011,6 +12078,9 @@ def probe_terminal(timeout=1.0):
         return "", False
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return "", False
+    if os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and \
+            not os.environ.get("KITTY_WINDOW_ID"):
+        return "", False        # 8.63.2: macOS's Terminal writes the question on the screen
     fd = sys.stdin.fileno()
     try:
         saved = termios.tcgetattr(fd)
@@ -12044,6 +12114,11 @@ def probe_terminal(timeout=1.0):
     mode = re.search(rb"\x1b\[\?2026;(\d)\$y", data)
     PROBED["sync"] = bool(mode) and mode.group(1) in (b"1", b"2")
     graphics = b"\x1b_Gi=31;OK" in data
+    if not graphics:
+        try:                    # whatever a terminal made of the question (Terminal by ssh)
+            os.write(sys.stdout.fileno(), b"\r\x1b[K")
+        except OSError:
+            pass
     PROBED["frames"] = bool(re.search(rb"\x1b_Gi=32[^;\x1b]*;OK", frames)) if graphics else None
     return name, graphics
 
@@ -13108,6 +13183,8 @@ class Graphics:
         self.laid = set()        # (placements) the pictures laid last frame
         self.covered = set()     # (placements) picture cells text took back this frame
         self.under_laid = set()  # (placements) the pictures under the text laid last frame
+        self.laid_as = None      # (placements) the codes that laid them, and how many frames
+        #                          had written a cell by then (8.63.2)
         self.hold = False        # (placements) CRT mode powering on: no pictures yet
         self.glass = None        # (placements) CRT mode's glass, which lays them in turn
         self.moving = set()      # the pictures this frame that move (frames of a sheet)
@@ -13642,7 +13719,9 @@ class Graphics:
     def flush_laid(self):
         """(placements) flush for WezTerm: send the pictures this frame named,
         then lay each over its cells - by the glass, under its seal, while
-        CRT mode's glass is on."""
+        CRT mode's glass is on. 8.63.2: they stay as they lie where no cell
+        has been written since and none is new: WezTerm draws its whole window
+        again for anything it is told, and most frames tell it nothing."""
         sent = []
         if self.pending:
             sent.append(b"".join(self.pending))
@@ -13653,10 +13732,13 @@ class Graphics:
         if sent and self.write:
             self.write(b"".join(sent))
         text = self.lay() + self.lay_under()
+        wrote = getattr(curses, "written", None)        # (the system's curses does not say)
+        still = wrote is not None and not sent and self.laid_as == (text, wrote)
+        self.laid_as = text, wrote
         glass = self.glass
         if glass is not None and glass.geometry:
-            glass.lay_over(text)
-        elif text and self.write:
+            glass.lay_over(text, still)
+        elif text and not still and self.write:
             self.write(("\x1b7" + text + "\x1b8").encode())
 
     def wiped(self):
@@ -13685,7 +13767,7 @@ class Graphics:
         self.under_were = {}
         self.under_png, self.under_deep, self.pending_under = {}, set(), []
         self.sizes, self.cells, self.laid, self.pinned = {}, {}, set(), []
-        self.covered, self.under_laid = set(), set()
+        self.covered, self.under_laid, self.laid_as = set(), set(), None
         self.shaded, self.shade_sent = None, {}
         self.tags, self.tags_sent, self.tags_laid, self.light = {}, {}, {}, None        # 8.63.0
         self.boxes, self.late = {}, {}          # 8.62.1
@@ -13710,8 +13792,16 @@ HELD_MOST = 1024 * 1024         # what an older one holds, in bytes
 HELD_SPARE = 64 * 1024          # of them kept free
 HELD_CELL = 16                  # and left for what curses writes: so many a cell (5 at most, as seen)
 # room: the bytes a held frame may carry past curses (None: any number);
-# sent: how many it has so far (None: no frame is held)
-HELD = {"room": None, "sent": None}
+# sent: how many it has so far (None: no frame is held); begin: (WezTerm,
+# 8.63.2) the frame's beginning, kept until there is something in the frame
+HELD = {"room": None, "sent": None, "begin": b""}
+
+
+def held_begin():
+    """The beginning of the frame under way, once: it goes out ahead of the
+    first thing the frame changes (App.begin_sync)."""
+    begin, HELD["begin"] = HELD["begin"], b""
+    return begin
 
 
 def held_room(kind, version, rows, cols):
@@ -13731,6 +13821,8 @@ def write_terminal(data):
         if HELD["room"] is not None and HELD["sent"] > HELD["room"]:
             HELD["sent"] = None
             data = SYNC_END + bytes(data)
+    if HELD["begin"]:
+        data = held_begin() + bytes(data)
     fd = sys.stdout.fileno()
     view = memoryview(data)
     while view:
@@ -15417,7 +15509,7 @@ class CrtGlass:
         soft, so it is small - two pixels wide - and stretched over the
         screen."""
         cols, rows, cw, ch, phosphor = self.geometry
-        flicker, hum = crt_amount("flicker"), crt_amount("hum")
+        flicker, hum = (0, 0) if glass_still() else (crt_amount("flicker"), crt_amount("hum"))
         why = (self.geometry, flicker, hum)
         self.parts.discard(self.MOTION)
         if self.made.get("motion", (None,))[0] != why:
@@ -15449,13 +15541,14 @@ class CrtGlass:
             self.parts.add(self.MOTION)
         return data
 
-    def lay_over(self, pictures):
+    def lay_over(self, pictures, still=False):
         """(placements) The app's pictures this frame, as Graphics lays them:
-        laid at once when they have changed, else at the next mending."""
+        laid at once when they have changed, else at the next mending; `still`:
+        nothing has been written over them either (8.63.2)."""
         if pictures != self.pictures:
             self.pictures = pictures
             self.due = True
-        self.marred = True
+        self.marred = self.marred or not still
         self.settle()
 
     def settle(self):
@@ -52155,6 +52248,41 @@ CLIP_PLAYERS = {
 }
 
 
+def program_folders():
+    """Where a program's installer leaves it without telling the PATH (8.63.2): on a Mac
+    Homebrew's folders, which an app opened from the Dock is not told of, and VLC's app; on
+    Windows winget's folder and those that VLC's installer and mpv's make."""
+    if sys.platform == "darwin":
+        return ["/opt/homebrew/bin", "/usr/local/bin", "/Applications/VLC.app/Contents/MacOS"]
+    if sys.platform != "win32":
+        return []
+    places = (("LOCALAPPDATA", r"Microsoft\WinGet\Links"), ("ProgramFiles", r"VideoLAN\VLC"),
+              ("ProgramFiles(x86)", r"VideoLAN\VLC"), ("ProgramFiles", "MPV Player"))
+    return [os.path.join(os.environ[start], rest) for start, rest in places
+            if os.environ.get(start)]
+
+
+def program_path(name):
+    """Where an optional program is, None when it is not installed: on the PATH, or (8.63.2) in
+    program_folders. On Windows mpv.exe itself, not mpv.com beside it, which only starts it:
+    stopped, that one would leave the player running."""
+    names = [name + ".exe", name] if sys.platform == "win32" else [name]
+    folders = os.pathsep.join(program_folders())
+    for one in names:
+        found = shutil.which(one) or (shutil.which(one, path=folders) if folders else None)
+        if found:
+            return found
+    return None
+
+
+def program_install(*names):
+    """How to install these players here, for the hints (8.63.2); on Windows the first of them,
+    which is enough there, by its whole name: winget has several called mpv."""
+    if sys.platform == "win32":
+        return "winget install " + {"mpv": "mpv-player.mpv"}.get(names[0], names[0])
+    return ("brew install " if sys.platform == "darwin" else "sudo apt install ") + " ".join(names)
+
+
 def find_player(choice="auto"):
     """(name, path) of the media player to use, or (None, None)."""
     order = ["mpv", "ffplay", "vlc"] if choice in ("auto", "", None) else [choice]
@@ -52162,10 +52290,7 @@ def find_player(choice="auto"):
         spec = CLIP_PLAYERS.get(name)
         if not spec:
             continue
-        program = spec[0]
-        if name == "vlc" and not shutil.which("cvlc"):
-            program = "vlc"
-        path = shutil.which(program)
+        path = program_path(spec[0]) or (program_path("vlc") if name == "vlc" else None)
         if path:
             return name, path
     return None, None
@@ -52231,6 +52356,8 @@ def start_player(path, name, url, video=False, limit=None):
     args.append(url)
     if name == "vlc" and video and os.path.basename(path) == "cvlc":
         args[0] = shutil.which("vlc") or path
+    if name == "vlc" and not video and sys.platform == "win32":
+        args.insert(1, "--dummy-quiet")         # 8.63.2: no console window of its own
     return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -52251,7 +52378,8 @@ HIGHLIGHT_IMAGE = CRT_IMAGE_BASE + 20   # the card's picture (the glass has 900-
 HIGHLIGHT_SEEK = 10                     # seconds ← and → jump
 HIGHLIGHT_FPS = (24, 15)                # frames a second sportst draws: pictures, half blocks
 HIGHLIGHT_WIDTH = 640                   # the most pixels wide a picture frame is decoded
-HIGHLIGHT_PLAYERS = (("auto", "auto"), ("mpv", "mpv, in the card"),
+HIGHLIGHT_PLAYERS = (("auto", "auto"),
+                     ("mpv", "mpv" if sys.platform == "win32" else "mpv, in the card"),
                      ("ffmpeg", "ffmpeg, in the card"), ("window", "a player's window"),
                      ("browser", "the browser"))
 TOOLS = {}                              # the programs found, looked up once
@@ -52262,7 +52390,7 @@ CUBE_STEP = [min(5, (n + 25) // 51) for n in range(256)]
 def tool(name):
     """A program's path here, looked up once; None when it is not installed."""
     if name not in TOOLS:
-        TOOLS[name] = shutil.which(name)
+        TOOLS[name] = program_path(name)
     return TOOLS[name]
 
 
@@ -52344,7 +52472,9 @@ def ffmpeg_sound():
         except (OSError, subprocess.SubprocessError, TypeError, ValueError):
             pass
         if sys.platform == "darwin" and "audiotoolbox" in names:
-            TOOLS["sound"] = ["-f", "audiotoolbox", "-audio_device_index", "0", "-"]
+            # 8.63.2: no device named is the one chosen for sound; the first in ffmpeg's list,
+            # as before, can be a microphone or a screen
+            TOOLS["sound"] = ["-f", "audiotoolbox", "-"]
         elif "pulse" in names:
             TOOLS["sound"] = ["-f", "pulse", "-name", "sportst", "game highlights"]
         elif "alsa" in names:
@@ -52379,14 +52509,19 @@ def highlight_engine(item, pictures, choice="auto"):
     if youtube and not youtube_tool():
         return "browser"
     mpv, ffmpeg = tool("mpv"), tool("ffmpeg")
+    windows = sys.platform == "win32"
     if choice == "mpv":
-        return "mpv" if mpv and pictures else ("window" if mpv else "browser")
+        return "mpv" if mpv and pictures and not windows else ("window" if mpv else "browser")
     if choice == "ffmpeg":
         return "frames" if ffmpeg else "browser"
     if choice == "window":
         name, _ = find_player("mpv" if youtube else "auto")
         return "window" if name else "browser"
-    if mpv and pictures and (terminal_kind() == "kitty" or not ffmpeg):
+    # 8.63.2: on Windows ffmpeg has no way to play sound, and mpv is asked where it stands
+    # through a kind of socket that Python does not have there: a player's window first
+    if windows and find_player("mpv" if youtube else "auto")[0]:
+        return "window"
+    if mpv and pictures and not windows and (terminal_kind() == "kitty" or not ffmpeg):
         return "mpv"
     if ffmpeg:
         return "frames"
@@ -52465,7 +52600,7 @@ class HighlightPlayer:
         self.error = ""
         self.ended = False
         self.stopping = False
-        self.silent = False         # ffmpeg could not reach the sound server
+        self.silent = ""            # why there is no sound, where there is none
         self.lock = threading.Lock()
         self.latest, self.count, self.shown = None, 0, 0
         self.fps = HIGHLIGHT_FPS[0 if pictures else 1]
@@ -52634,6 +52769,9 @@ class HighlightPlayer:
         if self.tint:
             vf += "," + self.tint
         sound = ffmpeg_sound()
+        if not sound:                       # 8.63.2: it says so
+            self.silent = "no sound: ffmpeg has no way to play it " + \
+                ("on Windows, mpv has" if sys.platform == "win32" else "here")
         for with_sound in ((True, False) if sound else (False,)):
             if self.stopping:
                 break
@@ -52679,8 +52817,8 @@ class HighlightPlayer:
             except (OSError, ValueError):
                 said = []
             self.error = said[-1][:140] if said else "ffmpeg could not play it"
-            if with_sound:
-                self.silent = True          # again, without the sound
+            if with_sound:                  # again, without the sound
+                self.silent = "no sound: ffmpeg could not reach the sound server"
         self.ended = True
 
     @staticmethod
@@ -52721,8 +52859,10 @@ class HighlightPlayer:
             if self.local:
                 import tempfile
                 self.serial += 1
-                path = os.path.join(tempfile.gettempdir(), f"{self.frame_prefix()}"
-                                                           f"{self.serial % 1000}.rgb")
+                # (8.63.2: WezTerm on Windows reads the files and leaves them: fewer names)
+                name = f"{self.frame_prefix()}" \
+                       f"{self.serial % (50 if sys.platform == 'win32' else 1000)}.rgb"
+                path = os.path.join(tempfile.gettempdir(), name)
                 try:
                     with open(path, "wb") as handle:
                         handle.write(data)
@@ -110631,10 +110771,8 @@ def rc_race_start(stamp):
         return text, True
     if text[11:16] not in ("", "00:00"):
         try:
-            from zoneinfo import ZoneInfo
-            return iso_utc(datetime.fromisoformat(text).replace(
-                tzinfo=ZoneInfo("America/New_York"))), True
-        except Exception:  # noqa: BLE001 - no such zone here: its day
+            return zone_utc(text, "America/New_York"), True
+        except ValueError:                      # no such moment: its day
             pass
     return f"{text[:10]}T17:00Z", False         # noon there: that day in every state
 
@@ -142791,9 +142929,10 @@ class SbPage(GtPage):
 
     def title(self, x, y, w, h, words, align=0.0):
         """The page's title in gold; the column after it."""
-        self.pic.type(x, y, w, h, words, SB_GOLD, brush=19, shadow=("000000", 3), tight=0.78,
-                      align=align)
         wide = min(w, sb_wide(words, h, 19))
+        room = min(w, wide + 0.5)               # narrower where a cell is taller than two to one
+        self.pic.type(x + (w - room) * align, y, room, h, words, SB_GOLD, brush=19,
+                      shadow=("000000", 3), tight=0.78, align=align)
         self.point_once("page title", x + (w - wide) * align, y, wide, h)
         return x + wide + 1
 
@@ -187636,7 +187775,9 @@ SETTING_GROUPS = [
                      ("vlc", "VLC"), ("browser", "the browser")],
          "help": "What plays a scoring play's clip on the Plays tab. auto uses the first "
                  "installed of mpv, ffplay and VLC, else your browser; 'the browser' "
-                 "always opens the clip there. Debian, Ubuntu, Mint: sudo apt install mpv."},
+                 "always opens the clip there. " + {
+                     "darwin": "On a Mac: ", "win32": "On Windows: "}.get(
+                         sys.platform, "Debian, Ubuntu, Mint: ") + program_install("mpv") + "."},
         {"key": "clip_video", "label": "Show the video", "kind": "bool",
          "say": "On, a window with the picture. Off, only the sound, right in the terminal.",
          "help": "Off: just the sound, right here in the terminal. On: the player opens "
@@ -187644,13 +187785,19 @@ SETTING_GROUPS = [
         {"key": "highlight_player", "label": "Play highlights with", "kind": "choice",
          "say": "What plays a whole game's highlights.",
          "choices": list(HIGHLIGHT_PLAYERS),
-         "help": "The whole game's highlights (the Plays tab: m, then enter) play inside a "
-                 "card. In Kitty, mpv draws them there itself, sound and all; ffmpeg hands "
-                 "sportst the frames to draw (pictures in Ghostty, or in Kitty without "
-                 "mpv; coloured half blocks in any other terminal) and plays the sound "
-                 "itself. auto takes the best of those installed (sudo apt install mpv "
-                 "ffmpeg); a player's own window or the browser are the other ways. A "
-                 "YouTube video (the NFL's) needs yt-dlp as well."},
+         "help": ("The whole game's highlights (the Plays tab: m, then enter). On Windows auto "
+                  "opens them in the window of the first installed of mpv, ffplay and VLC (" +
+                  program_install("mpv") + "); 'ffmpeg, in the card' draws them right here, but "
+                  "has no way to play the sound. With none of them they open in your browser. A "
+                  "YouTube video (the NFL's) needs yt-dlp as well."
+                  if sys.platform == "win32" else
+                  "The whole game's highlights (the Plays tab: m, then enter) play inside a "
+                  "card. In Kitty, mpv draws them there itself, sound and all; ffmpeg hands "
+                  "sportst the frames to draw (pictures in Ghostty, or in Kitty without "
+                  "mpv; coloured half blocks in any other terminal) and plays the sound "
+                  "itself. auto takes the best of those installed (" +
+                  program_install("mpv", "ffmpeg") + "); a player's own window or the browser "
+                  "are the other ways. A YouTube video (the NFL's) needs yt-dlp as well.")},
         {"key": "youtube_clips", "label": "YouTube for NFL & AHL", "kind": "bool",
          "say": "Looks for plays and highlights on the leagues' YouTube channels as well.",
          "help": "Look for NFL and AHL plays and game highlights on the leagues' own "
@@ -188716,7 +188863,7 @@ def about_system(app, width):
             (" · video window" if app.config.get("clip_video") else " · sound only"))
     else:
         row("Clips", "no mpv, ffplay or VLC found: clips open in your browser "
-                     "(sudo apt install mpv to hear them here)", "warn")
+                     f"({program_install('mpv')} to hear them here)", "warn")
     sample = {"kind": "video", "url": ""}
     engine = highlight_engine(sample, bool(app.graphics.enabled),
                               app.config.get("highlight_player", "auto"))
@@ -188729,8 +188876,9 @@ def about_system(app, width):
             (f", the sound through {through}" if through else ", no way to the sound found")
     else:
         how = {"mpv": "in their card, drawn by mpv",
-               "window": "in a player's own window (mpv or ffmpeg plays them in the card)",
-               "browser": "in your browser (sudo apt install mpv ffmpeg to play them "
+               "window": "in a player's own window" + (
+                   "" if sys.platform == "win32" else " (mpv or ffmpeg plays them in the card)"),
+               "browser": f"in your browser ({program_install('mpv', 'ffmpeg')} to play them "
                           "here)"}[engine]
     row("Highlights", how, "warn" if engine == "browser" else "normal")
     fav_count = sum(len(v) for v in app.favorites.values())
@@ -240777,7 +240925,13 @@ class App:
         """The terminal told to hold what follows until end_sync (synchronized
         output), where it can."""
         if self.sync and not self.synced:
-            write_terminal(SYNC_BEGIN)
+            if getattr(getattr(self, "graphics", None), "placing", False) and \
+                    hasattr(curses, "written"):
+                # 8.63.2: WezTerm draws its whole window again for a frame with
+                # nothing in it, so it is told of one with the first thing new
+                HELD["begin"] = SYNC_BEGIN
+            else:
+                write_terminal(SYNC_BEGIN)
             self.synced = True
             term = getattr(self, "term", None)
             rows, cols = term.getmaxyx() if term is not None else (0, 0)
@@ -240790,7 +240944,8 @@ class App:
             if HELD["sent"] is None:    # 8.56.2: let go already, ahead of a heavy page's pictures
                 return
             HELD["sent"] = None
-            write_terminal(SYNC_END)
+            if not held_begin():        # 8.63.2: (nothing was in it)
+                write_terminal(SYNC_END)
 
     def present(self, full=True):
         """Put the frame drawn into stdscr on the screen: in CRT mode with its
@@ -249254,7 +249409,7 @@ class App:
         if state == "error":
             word = "⚠ " + (video.get("error") or "it would not play")[:max(10, width - 30)]
         elif state == "playing" and player is not None and player.silent:
-            word = "no sound: ffmpeg could not reach the sound server"
+            word = player.silent
         meter = max(0, min(40, width - len(clock) - len(word) - 6))
         lit = int(round(meter * min(1.0, at / total))) if total and meter else 0
         spans = [(clock + "  ", "accent")] + meter_block(lit, "accent") + \
@@ -255482,6 +255637,8 @@ class App:
             glass = crt.glass
             if glass and glass.placing and glass.MOTION in glass.parts and crt_amount("hum"):
                 return "WezTerm plays the hum bar on its own clock: it cannot start it again."
+            if glass and glass.placing and glass_still():
+                return f"The glass stands still here ({GLASS_ENV}): no graphics card moves it."
             if glass and glass.HUM in glass.parts:
                 glass.restart_hum()
                 return "The hum bar starts again at the top."
@@ -267163,6 +267320,45 @@ def enable_windows_vt():
         pass
 
 
+def plain_output():
+    """8.63.2: the one-shot prints have arrows and dots that an output's encoding may lack:
+    Windows writes a file or a pipe in its old code page and stopped at the first one. UTF-8
+    there, and elsewhere a ? for what does not go."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if os.name == "nt" and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            elif (stream.encoding or "").lower().replace("-", "") != "utf8":
+                stream.reconfigure(errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass                # a stream of a test's own, or none
+
+
+def mac_certificates(system="/etc/ssl/cert.pem"):
+    """8.63.2: python.org's Python for macOS trusts no site until its Install Certificates
+    is run: the system's own list of certificates, until then."""
+    if sys.platform != "darwin" or os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import ssl
+        paths = ssl.get_default_verify_paths()
+        if not paths.cafile and not (paths.capath and os.listdir(paths.capath)) and \
+                os.path.isfile(system):
+            os.environ["SSL_CERT_FILE"] = system
+    except (ImportError, OSError):
+        pass
+
+
+def steady_lines():
+    """8.63.2: WezTerm hangs its pictures on the lines they were laid on, and curses scrolls
+    lines to write less: rows of a page kept strips of an older one. sportst's own curses
+    writes every cell where it stands, so it draws there."""
+    global curses
+    if TERMINAL.get("images") and TERMINAL.get("placements") and \
+            _CURSES_WANTED != "curses" and not hasattr(curses, "consoles"):
+        curses = _vt_curses_module()
+
+
 def main(argv=None):
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -267170,6 +267366,8 @@ def main(argv=None):
         pass
     if os.name == "nt":
         enable_windows_vt()
+    plain_output()
+    mac_certificates()
     args = parse_args(argv if argv is not None else sys.argv[1:])
     problem = check_olympic_args(args)
     if problem:
@@ -267215,6 +267413,7 @@ def main(argv=None):
         choose_pictures(config)     # real images or text art: ask the terminal first
     except KeyboardInterrupt:
         return 0
+    steady_lines()
 
     def bootstrap(stdscr):
         app = App(stdscr, config, args)
