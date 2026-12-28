@@ -38,6 +38,7 @@ import itertools
 import json
 import locale
 import math
+import operator
 import os
 import platform
 import queue
@@ -162,7 +163,7 @@ def _vt_curses_module():
             self.saved = None
             self.buffer = ""
             self.escdelay = max(0.0, int(os.environ.get("ESCDELAY", "25") or 25) / 1000)
-            self.winch = False
+            self.winch = self.stale = False
 
         def size(self):
             try:
@@ -228,6 +229,9 @@ def _vt_curses_module():
             if self.shown is None or len(self.shown) != len(self.cells):
                 out.append("\x1b[0m\x1b[H\x1b[2J")
                 self.shown = [[None, None] for _ in self.cells]
+            elif self.stale:            # 8.62.1: a colour on the screen is another one now
+                self.shown = [[None, None] for _ in self.cells]
+            self.stale = False
             current = None
             cols = self.cols
             for y in range(self.rows):
@@ -668,6 +672,8 @@ def _vt_curses_module():
         return True
 
     def init_color(index, r, g, b):
+        if state["colours"].get(index, (r, g, b)) != (r, g, b) and state["term"] is not None:
+            state["term"].stale = True
         state["colours"][index] = (r, g, b)
         sgr_cache.clear()
 
@@ -762,7 +768,7 @@ def strf(moment, fmt):
     return moment.strftime(fmt if NOPAD == "%-" else fmt.replace("%-", NOPAD))
 
 APP = "sportst"
-VERSION = "8.62.0"
+VERSION = "8.62.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -12231,17 +12237,29 @@ PILL_LEFT, PILL_RIGHT = "\ue0b6", "\ue0b4"
 # that, so that the page behind is painted as ever. CRT mode's glass lies over it (at 10 and up).
 WIN_SHADE = 824                 # its picture number
 WIN_DEPTH = 5                   # over the text and what lies under it
-WIN_TONE, WIN_DIM = "04060C", 0.66      # what is laid over the page, and how thickly
+WIN_TONE, WIN_DIM = (6, 6, 6), 0.66     # what is laid over the page, and how thickly (8.62.1: a
+#                                 grey as the page is, on a tube of one colour too)
 WIN_FALL = 0.85                 # how much of what is left the window's shadow takes, at the most
 # the rim, from the outside in: how far out it reaches (pixels of a 22 pixel cell), its colour,
 # how solid it is
 WIN_RIM = (6, "FFFFFF", 0.35), (5, "0A0F1E", 1.0), (2, "FFFFFF", 1.0)
+# 8.62.1: the dark comes with the greys, step by step, as the copy of the pictures does (GreyCopy):
+# a thin picture of it for one step, a thick one for four of them, and the rim alone, which is
+# there from the first; without a window, on the way back, a pixel of each spread over the tab
+WIN_THIN, WIN_THICK, WIN_ONLY, WIN_FLAT, WIN_FLATS = 819, 820, 821, 822, 823
 
 
-def win_shade(cols, rows, hole, cw, ch, phosphor=None):
-    """The picture that dims cols x rows cells of cw x ch pixels round a window (`hole`: its
-    column, its row, how wide and how tall it is) and casts its shadow on them, as a PNG. In a
-    very large terminal it has half as many pixels each way, and the terminal draws it larger."""
+def win_part(solid, steps):
+    """How solid a picture for so many of the GREY_STEPS is, of 255, for all of them to be as solid
+    as `solid`, of 255, when they lie over each other."""
+    return int(255.0 * (1.0 - (1.0 - solid / 255.0) ** (steps / float(GREY_STEPS))) + 0.5)
+
+
+def win_shades(cols, rows, hole, cw, ch, phosphor=None):
+    """The pictures that dim cols x rows cells of cw x ch pixels round a window (`hole`: its
+    column, its row, how wide and how tall it is) and cast its shadow on them, as PNGs: the whole
+    one (8.62.0), and (8.62.1) that for one step, that for four and the rim alone. In a very large
+    terminal they have half as many pixels each way, and the terminal draws them larger."""
     by = 2 if cols * cw * rows * ch > 3 << 20 else 1
     unit, wide, tall = ch / 22.0 / by, cols * cw // by, rows * ch // by
     left, top = hole[0] * cw // by, hole[1] * ch // by
@@ -12260,46 +12278,598 @@ def win_shade(cols, rows, hole, cw, ch, phosphor=None):
         over = (max(left - x - 0.5, x + 0.5 - right), max(top - y - 0.5, y + 0.5 - foot))
         across, down = over[0] + turn, over[1] + turn
         return math.hypot(across, down) - turn if across > 0 and down > 0 else max(over)
-    tone, rim = color(WIN_TONE), [(far * unit, color(name), much) for far, name, much in WIN_RIM]
+    rim = [(far * unit, color(name), much) for far, name, much in WIN_RIM]
+    # a pixel is a number: in the shade, how solid that is; on the rim, one of those the shade
+    # does not need
+    least = int(255.5 - 255 * (1 - WIN_DIM))
+    inks, free = {}, list(range(1, least)) + list(range(255, 255 - int(10 * WIN_FALL), -1))
 
     def pixel(far, shade):
         """A pixel so far from the window, with the shade that lies there."""
-        rgb, solid = tone, shade / 255.0
+        rgb, solid = WIN_TONE, shade / 255.0
         for reach, own, much in rim:
             part = clamp(reach - far + 0.5, 0.0, 1.0) * much
             whole = part + solid * (1.0 - part)
             if part:
                 rgb = [(a * part + b * solid * (1.0 - part)) / whole for a, b in zip(own, rgb)]
             solid = whole
-        return bytes([int(part + 0.5) for part in rgb] +
-                     [int(255 * solid * clamp(far + 0.5, 0.0, 1.0) + 0.5)])
+        solid = int(255 * solid * clamp(far + 0.5, 0.0, 1.0) + 0.5)
+        if not solid:
+            return 0
+        ink = tuple(int(part + 0.5) for part in rgb) + (solid,)
+        if ink not in inks:
+            inks[ink] = free.pop() if free else inks[min(inks, key=lambda one: sum(
+                abs(a - b) for a, b in zip(one, ink)))]
+        return inks[ink]
     # the shadow is a blurred box: as dark as its two directions multiplied
     across = bytes(int(255 * shadow(x, left - 10 * unit, right + 10 * unit) + 0.5)
                    for x in range(wide))
     reach, bend = int(6 * unit + 1.5), int(turn + 1.5)
-    out, was, line, plain = [], None, b"", tuple(tone) + (0,)
+    out, was, line = [], None, b""
     for y in range(tall):
         level = int(255 * shadow(y - 40 * unit, top - 10 * unit, foot + 10 * unit) + 0.5)
         near, inside = -reach <= y - top < bend or -bend <= y - foot < reach, top <= y < foot
         if (level, inside, near and y) != was:
             was = level, inside, near and y
-            shades = bytearray(across.translate(bytes(int(255.5 - 255 * (1 - WIN_DIM) * (
-                1 - WIN_FALL * level * n / 65025.0)) for n in range(256))))
-            row = bytearray(bytes(plain) * wide)
+            dark = across.translate(bytes(int(255.5 - 255 * (1 - WIN_DIM) * (
+                1 - WIN_FALL * level * n / 65025.0)) for n in range(256)))
+            shades = bytearray(dark)
             if near:
                 middle = (left + right) // 2
-                row[left * 4:right * 4] = pixel(away(middle, y), shades[middle]) * (right - left)
+                shades[left:right] = bytes((pixel(away(middle, y), dark[middle]),)) * \
+                    (right - left)
+            elif inside:
+                shades[left:right] = bytes(right - left)
             if near or inside:
                 for x in (*range(max(0, left - reach), left + bend),
                           *range(right - bend, min(wide, right + reach))):
                     if near or not left <= x < right:
-                        row[x * 4:x * 4 + 4] = pixel(away(x, y), shades[x])
-                shades[max(0, left - reach):right + reach] = \
-                    row[max(0, left - reach) * 4 + 3:(right + reach) * 4:4]
-            row[3::4] = shades
-            line = bytes(row)
+                        shades[x] = pixel(away(x, y), dark[x])
+            line = bytes(shades)
         out.append(line)
-    return gt_png(wide, tall, b"".join(out), True, 1)
+    packed = zlib.compress(b"".join(b"\0" + line for line in out), 1)
+    colors, solid = bytearray(bytes(WIN_TONE) * 256), bytearray(range(256))
+    for ink, number in inks.items():
+        colors[number * 3:number * 3 + 3], solid[number] = bytes(ink[:3]), ink[3]
+    edge = set(inks.values())
+    return tuple(grey_png(wide, tall, packed, bytes(colors), bytes(clear)) for clear in (
+        solid, [0 if n in edge else win_part(n, 1) for n in range(256)],
+        [0 if n in edge else win_part(n, 4) for n in range(256)],
+        [solid[n] if n in edge else 0 for n in range(256)]))
+
+
+def win_shade(cols, rows, hole, cw, ch, phosphor=None):
+    """The whole picture that dims the page behind a window (win_shades)."""
+    return win_shades(cols, rows, hole, cw, ch, phosphor)[0]
+
+
+# What is behind a window goes from its colours to greys as the window opens, and back as it
+# closes (8.62.1), in GREY_STEPS steps. The letters are the easy part: their colours stand in the
+# terminal's palette, which is told others (Palette.grey). A picture cannot be given other colours
+# where it lies, so a copy of them all in greys is laid over them (GreyCopy), see-through at first
+# and solid at last. A step of it is no new picture but one more, or one less, of a thin and a
+# thick one of the copy's over each other, a line for the terminal each.
+GREY_STEPS, GREY_TIME = 16, 0.6     # the steps, and the seconds they take
+GREY_LEAP, GREY_BEAT = 2, 0.02  # how many steps at a time the pictures make up where they are
+#                                 behind the letters, and how often
+GREY_WAIT = 0.4                 # how long the way back waits for the copy, at most
+GREY_PACE = 0.12                # between two frames that bring news meanwhile, at least
+GREY_ROWS = 6                   # how many rows of the screen a picture of the copy has
+GREY_LARGE = 5 << 20            # a screen of more pixels has half as many in the copy, each way
+GREY_BASE, GREY_NUMBERS = 600, 200      # the numbers of its pictures: 600 to 799
+GREY_DEPTH, GREY_OVER = -2, 1   # how deep it lies, over the pictures under the text; that of the
+#                                 pictures in cells, which the terminal draws at -1
+GREY_DEEPER = 2                 # how much deeper the pictures under the text lie meanwhile
+GREY_SOLID = 16, 95, 255        # how solid its thin, thick and whole pictures are, of 255
+# how many thin and how many thick ones lie over each other after each step but the last, whose is
+# the whole one: they leave as much of the colours as there are steps to go
+GREY_STACK = ((0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (6, 0), (0, 1), (2, 1), (4, 1), (6, 1),
+              (1, 2), (3, 2), (0, 3), (4, 3), (3, 4), (0, 6))
+GREY_SEND = 48 * 1024           # how many bytes of new pictures go to the terminal at a time, so
+#                                 that the steps come in time between them
+# red, green and blue in a grey, as a black and white set shows them (what is grey stays as it is)
+GREY_OF = [bytes(int(value * part + 0.5) for value in range(256)) for part in (0.299, 0.114)]
+GREY_OF.insert(1, bytes(value - GREY_OF[0][value] - GREY_OF[1][value] for value in range(256)))
+GREY_LIGHT = [(value / 255.0) ** 2.2 for value in range(256)]   # how much light a value is
+GREY_RUNS = re.compile(rb"\xff+|[^\x00\xff]+")      # where a row of pixels is solid, or partly so
+
+
+def grey_left(step):
+    """How much of the colours is left after so many steps, 1 to 0."""
+    if step >= GREY_STEPS:
+        return 0.0
+    thin, thick = GREY_STACK[max(0, step)]
+    return (1 - GREY_SOLID[0] / 255.0) ** thin * (1 - GREY_SOLID[1] / 255.0) ** thick
+
+
+def grey_mix(rgb, left):
+    """A colour with so much of it left on the way to its grey, mixed by their light as the
+    terminal mixes the pictures."""
+    if left >= 1.0:
+        return rgb
+    grey = max(1, sum(table[part] for table, part in zip(GREY_OF, rgb)))
+    light = GREY_LIGHT[grey] * (1.0 - left)
+    return tuple(int(255 * (light + GREY_LIGHT[part] * left) ** (1 / 2.2) + 0.5) for part in rgb)
+
+
+def grey_png(width, height, packed, colors, solid):
+    """A PNG whose pixels are numbers, a byte each: `packed`, its rows as zlib has them, `colors`,
+    each number's red, green and blue, `solid`, how solid each is."""
+    import struct
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I",
+                                                                        zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",
+                                         struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0)) +
+            chunk(b"PLTE", colors) + chunk(b"tRNS", solid.rstrip(b"\xff") or b"\xff") +
+            chunk(b"IDAT", packed) + chunk(b"IEND", b""))
+
+
+class GreyPlane:
+    """A picture's greys, a byte a pixel, 1 to 255, and how solid each pixel is (`solid`, None
+    where all of it is). `found`: its width, its height, its pixels."""
+
+    def __init__(self, found):
+        self.width, self.height, pixels = found
+        parts = [int.from_bytes(bytes(pixels[k::4]).translate(table), "little")
+                 for k, table in enumerate(GREY_OF)]
+        self.grey = sum(parts).to_bytes(self.width * self.height, "little").replace(b"\0", b"\1")
+        solid = bytes(pixels[3::4])
+        self.solid, self.halved = None if solid.count(255) == len(solid) else solid, None
+
+    def half(self):
+        """The same with half as many pixels each way, each the mean of four."""
+        if self.halved is None:
+            wide, tall = self.width // 2, self.height // 2
+            low = int.from_bytes(b"\x7f" * wide, "little")
+
+            def halved(pixels):
+                out = []
+                for y in range(0, tall * 2 * self.width, 2 * self.width):
+                    a, b, c, d = (int.from_bytes(pixels[at:at + wide * 2:2], "little")
+                                  for at in (y, y + 1, y + self.width, y + self.width + 1))
+                    a, b = ((n & m) + ((n ^ m) >> 1 & low) for n, m in ((a, b), (c, d)))
+                    out.append(((a & b) + ((a ^ b) >> 1 & low)).to_bytes(wide, "little"))
+                return b"".join(out)
+            self.halved = GreyPlane.__new__(GreyPlane)
+            self.halved.width, self.halved.height, self.halved.halved = wide, tall, None
+            self.halved.grey = halved(self.grey)
+            self.halved.solid = halved(self.solid) if self.solid else None
+        return self.halved
+
+    def row(self, y, first, wide):
+        """(the greys, how solid) of so many pixels of a row, from the `first` on."""
+        at = y * self.width + first
+        return self.grey[at:at + wide], self.solid[at:at + wide] if self.solid else None
+
+
+def grey_twin(png):
+    """A picture (PNG) in greys, as solid as it is."""
+    plane = GreyPlane(png_decode(png))
+    pixels = bytearray(4 * len(plane.grey))
+    pixels[0::4] = pixels[1::4] = pixels[2::4] = plane.grey
+    pixels[3::4] = plane.solid or b"\xff" * len(plane.grey)
+    return gt_png(plane.width, plane.height, pixels)
+
+
+def grey_lay(line, at, grey, solid, ground):
+    """Pixels laid over those of `line` (a bytearray of greys, 0 where there is nothing and the
+    `ground` shows), from the one `at` on."""
+    if solid is None:
+        line[at:at + len(grey)] = grey
+        return
+    for run in GREY_RUNS.finditer(solid):
+        a, b = run.span()
+        if solid[a] == 255:
+            line[at + a:at + b] = grey[a:b]
+            continue
+        for x in range(a, b):
+            much = solid[x] / 255.0
+            line[at + x] = int(255 * (GREY_LIGHT[grey[x]] * much + GREY_LIGHT[
+                line[at + x] or ground] * (1.0 - much)) ** (1 / 2.2) + 0.5) or 1
+
+
+class GreyPicture:
+    """A picture of the copy. `what`: all that it shows, `spots`: where its parts go, [(row,
+    column, rows, columns, the part's first pixel across and down)], `depth`: how deep it lies,
+    `packed`: its rows as zlib has them, `lines`: as they are. `numbers`: those that the terminal
+    knows its thin, its thick and its whole picture by, as far as they are sent. `late`: it is
+    clear because the colours were on their way back when it came, or as it could not be made, and
+    is made with the next frame that has a window (GreyCopy.see)."""
+
+    def __init__(self, what, spots, depth, width=0, lines=(), late=False):
+        self.what, self.spots, self.depth, self.numbers = what, spots, depth, {}
+        self.late = late
+        self.places = None      # where it has something (GreyCopy.over, GreyCopy.cell)
+        self.size, self.lines = (width, len(lines)), lines
+        self.packed = zlib.compress(b"\0" + b"\0".join(lines), 1) \
+            if any(line.strip(b"\0") for line in lines) else b""
+
+    def png(self, kind):
+        return grey_png(*self.size, self.packed, bytes(n for n in range(256) for _ in range(3)),
+                        b"\0" + bytes((GREY_SOLID[kind],)) * 255)
+
+
+def grey_band(what, first, rows, cols, cell, planes, ground):
+    """The copy of the pictures in some rows of the screen. `what`: [(row, column, columns, a
+    cell's pixels in the picture, first pixel across, down, its PNG)], in the order they lie over
+    each other."""
+    (cw, ch), lines = cell, []
+    for row in range(rows):
+        here = [(planes[id(one[-1])][1], one) for one in what if one[0] == row]
+        here, wide = [one for one in here if one[0]], cols * cw
+        if not here:
+            lines += [bytes(wide)] * ch
+            continue
+        drawn = [bytearray(wide) for _ in range(ch)]
+        for plane, (_, col, across, (pw, ph), x, y, _) in here:
+            by, pick, rowed = 1, None, -1
+            if pw > 1.5 * cw and ph > 1.5 * ch:     # a very large screen (GREY_LARGE)
+                by, plane = 2, plane.half()
+            part = x // by, across * cw
+            if pw != cw * by or x % by:     # or fewer pixels than the screen has (UlSoft)
+                part = 0, plane.width
+                pick = operator.itemgetter(*(
+                    min(plane.width - 1, (2 * x * cw + (2 * n + 1) * pw) // (2 * cw * by))
+                    for n in range(across * cw)))
+            for down, line in enumerate(drawn):
+                at = (2 * y * ch + (2 * down + 1) * ph) // (2 * ch * by)
+                if at != rowed and at < plane.height:
+                    rowed, (grey, solid) = at, plane.row(at, *part)
+                    if pick:
+                        grey = bytes(pick(grey))
+                        solid = bytes(pick(solid)) if solid else None
+                if at < plane.height:
+                    grey_lay(line, col * cw, grey, solid, ground)
+        lines += map(bytes, drawn)
+    return GreyPicture(what, [(first, 0, rows, cols, 1, 1)], GREY_DEPTH, cols * cw + 2,
+                       grey_edged(lines))
+
+
+def grey_edged(lines):
+    """Rows of pixels with one more all round, as the one next to it: a terminal that draws them
+    larger mixes in what is beyond their edge, and there would be the colours beneath."""
+    lines = [line[:1] + line + line[-1:] for line in lines]
+    return lines[:1] + lines + lines[-1:]
+
+
+def grey_marks(what, bands, cell, planes, ground):
+    """The copy of the pictures in cells, one under another in one picture. `what`: [(row, column,
+    rows, columns on the screen, the columns and rows of its whole box, the first of them in sight,
+    its PNG)], `bands`: the copy of those they lie over, for their edges, which are partly clear."""
+    (cw, ch), lines, spots = cell, [], []
+    most, some = max(one[3] for one in what) * cw + 2, b"\0" + b"\xff" * 255
+    for row, col, rows, cols, (box_cols, box_rows), (from_row, from_col), png in what:
+        plane, wide = planes[id(png)][1], cols * cw
+        if not plane:
+            continue
+        # as the terminal fits it into its box: as large as it goes, in the middle
+        scale = min(box_cols * cw / float(plane.width), box_rows * ch / float(plane.height))
+        left, top = ((box_cols * cw - plane.width * scale) / 2.0,
+                     (box_rows * ch - plane.height * scale) / 2.0)
+        found = [int(math.floor((from_col * cw + x + 0.5 - left) / scale)) for x in range(wide)]
+        pick = operator.itemgetter(*(x if 0 <= x < plane.width else plane.width for x in found))
+        seen, rowed, clear = [], None, (b"\1" * wide, bytes(wide))
+        for y in range(rows * ch):
+            down = int(math.floor((from_row * ch + y + 0.5 - top) / scale))
+            if not 0 <= down < plane.height:
+                seen.append(clear)
+                continue
+            if down != rowed:
+                rowed, (grey, solid) = down, plane.row(down, 0, plane.width)
+                last = bytes(pick(grey + b"\1")), \
+                    bytes(pick((solid or b"\xff" * plane.width) + b"\0"))
+            seen.append(last)
+        # a pixel more all round than it has, as it is beneath it: no edge of its colours is left
+        there = [0] + [int.from_bytes(solid.translate(some), "little") for _, solid in seen] + [0]
+        spots.append((row, col, rows, cols, 1, len(lines) + 1))
+        part = []
+        for y, (grey, solid) in enumerate(seen):
+            number, down = divmod(row * ch + y, GREY_ROWS * ch)
+            line = bands[number].lines[1 + down][1 + col * cw:1 + col * cw + wide]
+            line = bytearray(line.replace(b"\0", bytes((ground,))))
+            grey_lay(line, 0, grey, solid, ground)
+            mask = there[y] | there[y + 1] | there[y + 2] | there[y + 1] << 8 | there[y + 1] >> 8
+            part.append((int.from_bytes(line, "little") & mask).to_bytes(
+                wide + 1, "little")[:wide])
+        lines += [line.ljust(most, b"\0") for line in grey_edged(part)]
+    return GreyPicture(what, spots, GREY_OVER, most, lines)
+
+
+def grey_beside(spot, holes, cell):
+    """What is left of a part of the copy beside the boxes over it (`holes`: [(row, column, rows,
+    columns)]), as parts of it."""
+    out, (cw, ch) = [spot], cell
+    for top, left, tall, wide in holes:
+        parts, out = out, []
+        for row, col, rows, cols, x, y in parts:
+            y0, y1 = (clamp(edge, row, row + rows) for edge in (top, top + tall))
+            x0, x1 = (clamp(edge, col, col + cols) for edge in (left, left + wide))
+            if y0 >= y1 or x0 >= x1:
+                out.append((row, col, rows, cols, x, y))
+                continue
+            out += [(a, b, c - a, d - b, x + (b - col) * cw, y + (a - row) * ch)
+                    for a, b, c, d in ((row, col, y0, col + cols), (y0, col, y1, x0),
+                                       (y0, x1, y1, col + cols), (y1, col, row + rows, col + cols))
+                    if c > a and d > b]
+    return out
+
+
+class GreyCopy:
+    """All the pictures on the screen in greys, laid over them so that they go from their colours
+    to greys in steps: behind a window, while that is open. Made off the main thread, GREY_ROWS rows
+    of the screen in a picture and those in cells (logos, photos) in one more; only what changed
+    is made again. Of each the terminal gets a thin, a thick and a whole one (GREY_SOLID), and a
+    pixel of each is laid where nobody sees it: it frees those that are laid nowhere."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.job, self.busy = None, False
+        self.planes = {}        # a PNG's id -> (the PNG, its greys)
+        self.wanted = {}        # which of its pictures -> all that it is to show
+        self.made = {}          # which of them -> the last one made (GreyPicture)
+        self.shown = {}         # which of them -> the one on the screen
+        self.laid = {}          # (number, which of its places) -> the line that laid it there
+        self.step = 0           # how many of GREY_STEPS it is on its way: behind the letters'
+        #                         while its pictures are still to come
+        self.frame = None       # the screen's rows and columns, a cell's pixels, the ground's grey
+        self.spent = set()      # the numbers of pictures that are not wanted any more
+        self.last = 0           # the last number given to one
+        self.wipes = 0          # how often the screen was cleared when the terminal got them
+
+    # -- what it is to show, and the making of it
+
+    def see(self, pieces, marks, frame, back=False):
+        """What the screen shows now: its pictures under the text, [(row, column, columns, a cell's
+        pixels in the picture, first pixel across, down, PNG)], the ones farther up later, those in
+        cells (grey_marks), and the `frame`: its rows, its columns, a cell's pixels, the grey of
+        what is behind them. What is new is made from now on; on the way `back` to the colours it
+        is seen in them at once."""
+        if frame != self.frame:
+            with self.lock:
+                self.spent |= self.numbers()
+                self.frame, self.made, self.wanted = frame, {}, {}
+            self.shown, self.laid = {}, {}
+        bands = {number: [] for number in range(-(-frame[0] // GREY_ROWS))}
+        for row, col, cols, size, x, y, png in pieces:
+            if row // GREY_ROWS in bands:
+                bands[row // GREY_ROWS].append((row % GREY_ROWS, col, cols, size, x, y, png))
+        wanted = {number: tuple(some) for number, some in bands.items()}
+        if marks:
+            wanted["marks"] = tuple(marks), tuple(wanted[number] for number in sorted(
+                {row // GREY_ROWS for mark in marks for row in range(mark[0], mark[0] + mark[2])}))
+        with self.lock:
+            self.wanted, self.job = wanted, None
+            for key, what in wanted.items():
+                if back and not self.fresh(key):
+                    self.keep(key, GreyPicture(what, [], 0, late=True))
+                elif not back and self.fresh(key) and self.made[key].late:
+                    del self.made[key]          # now it is made
+            if all(map(self.fresh, wanted)):
+                return
+            self.job = wanted, frame
+            if not self.busy:
+                self.busy = True
+                threading.Thread(target=self.work, name="greys", daemon=True).start()
+
+    def work(self):
+        """Makes what is new, the newest job's at any time."""
+        while True:
+            with self.lock:
+                job, self.job = self.job, None
+                self.busy = bool(job)
+            if not job:
+                return
+            try:
+                self.make(*job)
+            except Exception:  # noqa: BLE001 - greys are a nicety, never a crash
+                with self.lock:         # what could not be made is clear, until the next frame
+                    for key, what in job[0].items():
+                        if self.wanted.get(key) == what and not self.fresh(key):
+                            self.keep(key, GreyPicture(what, [], 0, late=True))
+
+    def keep(self, key, one):
+        """The one that is made of a part now, in place of the last one (under the lock)."""
+        if key in self.made and self.made[key] is not self.shown.get(key):
+            self.spent.update(self.made[key].numbers.values())
+        self.made[key] = one
+
+    def fresh(self, key):
+        """The one that is made of a part as it is now, None where that is still to come."""
+        one = self.made.get(key)
+        return one if one and one.what == self.wanted.get(key) else None
+
+    def make(self, wanted, frame):
+        rows, cols, cell, ground = frame
+        some = {id(one[-1]): one[-1] for key, what in wanted.items()
+                for one in (what[0] if key == "marks" else what)}
+        self.planes = {key: held for key, held in self.planes.items() if key in some}
+        bands = {}
+        for key, what in wanted.items():
+            if self.job:
+                return
+            one = self.made.get(key)
+            if one and one.what == what and not one.late:
+                bands[key] = one
+                continue
+            for *_, png in what[0] if key == "marks" else what:
+                if id(png) not in self.planes:
+                    found = png_decode(png)
+                    self.planes[id(png)] = png, GreyPlane(found) if found else None
+            if key == "marks":
+                found = grey_marks(what[0], bands, cell, self.planes, ground)
+                found.what = what
+            else:
+                found = bands[key] = grey_band(
+                    what, key * GREY_ROWS, min(GREY_ROWS, rows - key * GREY_ROWS), cols, cell,
+                    self.planes, ground)
+            with self.lock:
+                if self.wanted.get(key) == what and frame == self.frame:
+                    self.keep(key, found)
+
+    # -- where it lies
+
+    def over(self, row, col, cols):
+        """Whether it lies over so many cells of a row of the screen."""
+        one = self.shown.get(row // GREY_ROWS)
+        if not one:
+            return False
+        if one.places is None:
+            one.places = {}
+            for down, first, many, *_ in one.what:
+                one.places.setdefault(down, set()).add((first, first + many))
+        some = one.places.get(row % GREY_ROWS, ())
+        return (col, col + cols) in some or any(a <= col and col + cols <= b for a, b in some)
+
+    def cell(self, row, col):
+        """The cell of a picture in cells that it has at one of the screen: (the PNG's id, the
+        picture's row and column); None where there is none."""
+        one = self.shown.get("marks")
+        if not one:
+            return None
+        if one.places is None:
+            one.places = {(top + y, left + x): (id(png), first + y, across + x)
+                          for top, left, rows, cols, _, (first, across), png in one.what[0]
+                          for y in range(rows) for x in range(cols)} if one.what else {}
+        return one.places.get((row, col))
+
+    # -- what the terminal has of it
+
+    def ready(self, kinds):
+        """Whether all it is to show is made, and the terminal has its pictures of these kinds
+        (0 thin, 1 thick, 2 whole)."""
+        return all(one and (not one.packed or all(kind in one.numbers for kind in kinds))
+                   for one in map(self.fresh, self.wanted))
+
+    def lies(self, one, step):
+        """Whether the terminal has what one of its pictures takes to lie as it does after a
+        step."""
+        return bool(one) and (not one.packed or self.stack(one, step) is not None)
+
+    def able(self, step):
+        """Whether it can be laid as it is after a step: each of its parts as it is now, or as it
+        was."""
+        return all(self.lies(self.fresh(key), step) or self.lies(self.shown.get(key), step)
+                   for key in self.wanted)
+
+    def follow(self, step, late=False):
+        """How far it goes now that the letters are after `step`: as far, but a few steps at a time
+        where it was behind them, and not until the terminal has the pictures for it; or, that
+        being too `late`, back to the colours at once."""
+        far = self.step + clamp(step - self.step, -GREY_LEAP, GREY_LEAP)
+        if far == self.step or self.able(far):
+            return far
+        return 0 if late and step < self.step else self.step
+
+    def numbers(self):
+        """The numbers its pictures have."""
+        return {number for some in (dict(self.made), self.shown) for one in some.values()
+                for number in one.numbers.values()}
+
+    def number(self):
+        """The next number that none of its pictures has."""
+        taken = self.numbers() | self.spent
+        while True:
+            self.last = (self.last + 1) % GREY_NUMBERS
+            if GREY_BASE + self.last not in taken:
+                return GREY_BASE + self.last
+
+    def post(self, kinds):
+        """The escape codes that give the terminal those pictures of these kinds that it does not
+        have yet, some at a time."""
+        out, much = [], 0
+        with self.lock:
+            for kind in kinds:
+                for key in self.wanted:
+                    one = self.fresh(key)
+                    if not one or not one.packed or kind in one.numbers:
+                        continue
+                    number = one.numbers[kind] = self.number()
+                    out.append(kitty_store(number, one.png(kind)) + grey_pin(number))
+                    much += len(out[-1])
+                    if much > GREY_SEND:
+                        return b"".join(out)
+        return b"".join(out)
+
+    def due(self):
+        """Whether one that is new can be laid."""
+        return any(self.fresh(key) is not self.shown.get(key) and
+                   self.lies(self.fresh(key), self.step or 1) for key in self.wanted)
+
+    @staticmethod
+    def stack(one, step):
+        """[(number, how many of it)]: what lies over each other of a picture after a step; None
+        where the terminal does not have all of it."""
+        many = {2: 1} if step >= GREY_STEPS else dict(enumerate(GREY_STACK[step]))
+        found = [(one.numbers.get(kind), count) for kind, count in many.items() if count]
+        return None if any(number is None for number, _ in found) else found
+
+    def lay(self, holes, others, whole):
+        """The escape codes that lay it as it is after its step, beside the boxes over the screen
+        (`holes`), and `others` ({(number, which of its places): its line}): all of it where the
+        `whole` screen was drawn, else what is not there yet; and take away what is not to be."""
+        want, step = dict(others), self.step
+        with self.lock:
+            old, self.spent = self.spent, set()
+        for key in {**self.shown, **self.wanted}:
+            new, one = self.fresh(key), self.shown.get(key)
+            if key not in self.wanted or new is not one and self.lies(new, step or 1):
+                old.update(one.numbers.values() if one else ())
+                self.shown[key] = one = new
+            if not one:
+                self.shown.pop(key, None)
+                continue
+            stack = self.stack(one, step) if one.packed and step else None
+            spots = [part for spot in one.spots for part in grey_beside(spot, holes, self.frame[2])
+                     ] if stack else ()
+            for number, many in stack or ():
+                for place, (row, col, rows, cols, x, y) in enumerate(spots):
+                    cw, ch = self.frame[2]
+                    line = grey_line(number, row, col, f"x={x},y={y},w={cols * cw},h={rows * ch},"
+                                     f"c={cols},r={rows},z={one.depth}")
+                    for layer in range(many):
+                        want[number, 1 + layer * 100 + place] = line
+        out = [line % place[1] for place, line in want.items()
+               if whole or self.laid.get(place) != line]
+        out += ["\x1b_Ga=d,d=i,i=%d,p=%d,q=2\x1b\\" % place for place in self.laid
+                if place not in want and place[0] not in old]
+        out += [f"\x1b_Ga=d,d=I,i={number},q=2\x1b\\" for number in sorted(old)]
+        self.laid = want
+        return ("\x1b7" + "".join(out) + "\x1b8").encode() if out else b""
+
+    def lift(self):
+        """The escape codes that take it off the screen, and out of the terminal; what is made of
+        it stays, for the next window over the same page."""
+        numbers = self.numbers() | self.spent | {number for number, _ in self.laid}
+        self.forget()
+        self.step = 0
+        return b"".join(f"\x1b_Ga=d,d=I,i={number},q=2\x1b\\".encode()
+                        for number in sorted(numbers))
+
+    def forget(self):
+        """The terminal has none of it any more; it is sent again, and lies as it did."""
+        with self.lock:
+            for one in (*self.made.values(), *self.shown.values()):
+                one.numbers = {}
+            self.shown, self.laid, self.spent = {}, {}, set()
+
+    def wiped(self, wipes):
+        """The terminal's screen has been cleared so often: it may have none of it any more."""
+        if self.wipes != wipes:
+            self.wipes = wipes
+            self.forget()
+
+
+def grey_line(number, row, col, more):
+    """The line that lays a picture at a cell; its place's number is still to come."""
+    return f"\x1b[{row + 1};{col + 1}H\x1b_Ga=p,i={number},p=%d,{more},C=1,q=2\x1b\\"
+
+
+def grey_pin(number):
+    """A pixel of a picture laid in the corner, under everything: the terminal keeps it."""
+    return (f"\x1b7\x1b[H\x1b_Ga=p,i={number},p={UNDER_PIN},w=1,h=1,z={-(1 << 30) - 1},C=1,q=2"
+            f"\x1b\\\x1b8").encode()
 
 
 class Graphics:
@@ -12350,8 +12920,29 @@ class Graphics:
         self.pinned = []         # 8.52.0: the pictures sent ahead of this frame's words
         self.shaded = None       # 8.62.0: (what it is of, row, col, cols, rows) of the shade
         #                          over the page behind a window (shade), None without one
-        self.shade_png = None, b""      # the last one made: (what it is of, its PNG)
-        self.shade_sent = None   # what the terminal has of it: (what it is of, how often wiped)
+        self.shade_png = None, ()       # the last ones made: (what they are of, win_shades)
+        self.shade_sent = {}     # what the terminal has of them: {number: (of what, how often
+        #                          wiped)}
+        # 8.62.1: what is behind a window goes grey
+        self.greying = False     # a window is due or up, or the colours are still coming back:
+        #                          the pictures are noted for the copy, and lie deeper
+        self.fore = False        # what is drawn now is a window's, which stays in its colours
+        self.greyed = False      # the window is up: what comes behind it is to be seen in greys
+        #                          only, and waits for them:
+        self.late = {}           # (number, its row) -> (the line that lays it, row, col, cols)
+        self.unseen = False      # and pictures in cells do
+        self.bare = False        # no pictures in cells behind it: mpv plays in a card over it
+        self.grey_step = 0       # how many of GREY_STEPS the screen is on its way to greys
+        self.copy = GreyCopy()
+        self.behind, self.behind_were = {}, {}  # under_now of what is not a window's, uncut
+        self.marks, self.marks_were = {}, {}    # the cells of pictures: (row, col) -> (number,
+        #                          the picture's row and column)
+        self.boxes = {}          # a slot -> (its PNG, columns, rows)
+        self.holes = []          # what stands over the screen: [(row, column, rows, columns)]
+        self.ground = 1          # the grey of the app's background
+        self.frame_size = 0, 0, (1, 1)          # the screen's rows and columns, a cell's pixels
+        self.veiled = None       # the tab's part that a window has dimmed: (row, column,
+        #                          columns, rows)
 
     def place(self, key, png, cols, rows, tinted=False, moving=False):
         """The number to name this picture by at cols x rows cells, sending
@@ -12386,6 +12977,7 @@ class Graphics:
                 self.pending.append(kitty_store(IMAGE_BASE + slot, png))
             else:
                 self.pending.append(kitty_transmit(IMAGE_BASE + slot, png, cols, rows))
+                self.boxes[IMAGE_BASE + slot] = png, cols, rows
         self.last[slot] = self.frame
         if moving:
             self.moving.add(IMAGE_BASE + slot)
@@ -12530,6 +13122,23 @@ class Graphics:
             self.pending_under.append((number, self.under_png[number]))
         self.under_last[number] = self.frame
         self.under_now[(number, band)] = (row, col, cols, cw, ch)
+        if self.greying and not self.fore:
+            self.behind[(number, band)] = (row, col, cols, cw, ch)
+
+    def mark(self, row, col, style):
+        """8.62.1: a picture's cell at the screen's row, col ("!img:" style), noted for the copy
+        in greys: whether it can be seen now."""
+        parts = style.split(":")
+        if len(parts) < 4 or not (parts[2].isdigit() and parts[3].isdigit()):
+            return True
+        if self.bare:
+            return False
+        number, *cell = self.marks[row, col] = tuple(map(int, parts[1:4]))
+        if not self.greyed or not self.copy.step or number not in self.boxes or \
+                self.copy.cell(row, col) == (id(self.boxes[number][0]), *cell):
+            return True
+        self.unseen = True
+        return False
 
     def cover(self, top, left, height, width):
         """A box drawn over part of the screen: no picture under the text there
@@ -12557,18 +13166,123 @@ class Graphics:
 
     def lay_shade(self):
         """The escape codes that lay the shade over the page behind a window (again: a cleared
-        screen takes it away), or take it off; it is sent when it is new or may be gone."""
+        screen takes it away), or take it off; it is sent when it is new or may be gone. 8.62.1:
+        nothing here while the greys come and go, as it comes and goes with them (dim)."""
+        if self.greying:
+            return b""
         if self.shaded is None:
-            gone, self.shade_sent = self.shade_sent, None
-            return f"\x1b_Ga=d,d=I,i={WIN_SHADE},q=2\x1b\\".encode() if gone else b""
-        look, row, col, cols, rows = self.shaded
-        if self.shade_png[0] != look:
-            self.shade_png = look, win_shade(*look)
-        out = b"" if self.shade_sent == (look, self.wipes) else \
-            kitty_store(WIN_SHADE, self.shade_png[1])
-        self.shade_sent = look, self.wipes
-        return out + (f"\x1b7\x1b[{row + 1};{col + 1}H\x1b_Ga=p,i={WIN_SHADE},p=1,c={cols},"
-                      f"r={rows},z={WIN_DEPTH},C=1,q=2\x1b\\\x1b8").encode()
+            gone, self.shade_sent = self.shade_sent, {}
+            return b"".join(f"\x1b_Ga=d,d=I,i={number},q=2\x1b\\".encode() for number in gone)
+        out, look, (row, col, cols, rows) = [], self.shaded[0], self.shaded[1:]
+        self.shade_give(out, look, WIN_SHADE)
+        return b"".join(out) + (f"\x1b7\x1b[{row + 1};{col + 1}H\x1b_Ga=p,i={WIN_SHADE},p=1,"
+                                f"c={cols},r={rows},z={WIN_DEPTH},C=1,q=2\x1b\\\x1b8").encode()
+
+    def shade_give(self, out, look, *numbers):
+        """The shade's pictures of these numbers for the terminal, as far as it does not have
+        them, added to `out`: those round a window (`look`: win_shades), or (None: WIN_FLAT and
+        WIN_FLATS) a pixel of it."""
+        if look and self.shade_png[0] != look:
+            self.shade_png = look, win_shades(*look)
+        for number in numbers:
+            if self.shade_sent.get(number) == (look, self.wipes):
+                continue
+            if look:
+                png = self.shade_png[1][(WIN_SHADE, WIN_THIN, WIN_THICK, WIN_ONLY).index(number)]
+            else:
+                solid = win_part(255 * WIN_DIM, 1 if number == WIN_FLAT else 4)
+                png = gt_png(1, 1, bytes(WIN_TONE + (solid,)))
+            out.append(kitty_store(number, png) + grey_pin(number))
+            self.shade_sent[number] = look, self.wipes
+
+    def dim(self, out):
+        """8.62.1: {(number, which of its places): the line that lays it}: the shade as far as it
+        has come after grey_step steps: round a window, whose rim is there from the first, or
+        all over the tab once that is gone. What the terminal needs for it is added to `out`."""
+        lines, thick, thin = {}, *divmod(self.grey_step, 4)
+        if self.shaded:
+            look, row, col, cols, rows = self.shaded
+            many = {WIN_ONLY: 1, WIN_THIN: thin, WIN_THICK: thick}
+            if self.grey_step >= GREY_STEPS:
+                many = {WIN_SHADE: 1}
+            elif self.grey_step < 1:
+                many = {WIN_ONLY: 1}
+            self.shade_give(out, look, *(
+                many if self.grey_step >= GREY_STEPS else (WIN_ONLY, WIN_THIN, WIN_THICK)))
+            spots = [(row, col, rows, cols, 0, 0)]
+        elif self.veiled and self.grey_step:
+            (row, col, cols, rows), many = self.veiled, {WIN_FLAT: thin, WIN_FLATS: thick}
+            self.shade_give(out, None, *many)
+            spots = grey_beside((row, col, rows, cols, 0, 0), self.holes, (1, 1))
+        else:
+            return lines
+        for number, count in many.items():
+            for place, (row, col, rows, cols, _, _) in enumerate(spots):
+                line = grey_line(number, row, col, f"c={cols},r={rows},z="
+                                 f"{WIN_DEPTH + (number == WIN_ONLY)}")
+                for layer in range(count):
+                    lines[number, 1 + layer * 100 + place] = line
+        return lines
+
+    def see_greys(self, back=False):
+        """8.62.1: the pictures that this frame shows told to the copy that is made of them in
+        greys, as they would be without the window; or (`back`) to one on its way back to the
+        colours (GreyCopy.see)."""
+        if not self.enabled:
+            return                              # (there is nothing but letters)
+        under = [(*((number not in self.under_deep), number, band), spot)
+                 for (number, band), spot in (self.behind or self.under_were).items()]
+        pieces = [(row, col, cols, (cw, ch), 0, band * ch, self.under_png[number])
+                  for _, number, band, (row, col, cols, cw, ch) in sorted(under)
+                  if number in self.under_png and band < UNDER_SKIP]
+        self.copy.see(pieces, self.marked(), self.frame_size + (self.ground,), back)
+
+    def marked(self):
+        """The pictures in cells, as grey_marks has them: the cells of each together, or, where
+        something hides a few of them, each on its own."""
+        some, out = {}, []
+        for (row, col), (number, down, across) in self.marks.items():
+            if number in self.boxes:
+                some.setdefault((number, row - down, col - across), []).append((down, across))
+        for (number, row, col), cells in sorted(some.items()):
+            top, foot = min(down for down, _ in cells), max(down for down, _ in cells) + 1
+            left, right = min(at for _, at in cells), max(at for _, at in cells) + 1
+            whole = len(cells) == (foot - top) * (right - left)
+            png, cols, rows = self.boxes[number]
+            out += [(row + y, col + x, tall, wide, (cols, rows), (y, x), png)
+                    for y, x, tall, wide in ([(top, left, foot - top, right - left)] if whole else
+                                             [(y, x, 1, 1) for y, x in sorted(cells)])]
+        return out
+
+    def grey(self, step=None, whole=False):
+        """8.62.1: the copy in greys and the shade laid as they are after so many steps (None: as
+        many as before): the escape codes for what changes, or for all of it on a `whole` new
+        screen."""
+        if not self.enabled:
+            return b""
+        self.grey_step = self.grey_step if step is None else step
+        out, late = [], []
+        dim = self.dim(out)
+        if self.copy.frame:
+            out.append(self.copy.lay(self.holes, dim, whole))
+        for place, (line, *spot) in list(self.late.items()):
+            if not self.greyed or self.copy.over(*spot):
+                late.append(line)
+                self.under_shown.add(place)
+                del self.late[place]
+        return b"".join(out) + (f"\x1b7{''.join(late)}\x1b8".encode() if late else b"")
+
+    def lift_greys(self):
+        """8.62.1: the colours are back: the copy and the shade are taken off, and what waited for
+        its greys is laid."""
+        (late, self.late), (gone, self.shade_sent) = (self.late, {}), (self.shade_sent, {})
+        self.under_shown |= set(late)
+        self.greying = self.greyed = self.unseen = False
+        self.grey_step, self.veiled = 0, None
+        self.behind, self.behind_were, self.marks, self.marks_were = {}, {}, {}, {}
+        lines = "".join(line for line, *_ in late.values())
+        return (f"\x1b7{lines}\x1b8".encode() if lines else b"") + self.copy.lift() + b"".join(
+            f"\x1b_Ga=d,d=I,i={number},q=2\x1b\\".encode() for number in gone)
 
     def drop_under(self, left=0):
         """No picture under the text this frame from column `left` on."""
@@ -12599,6 +13313,10 @@ class Graphics:
         comes with it takes the number of none of them (8.59.0)."""
         self.under_now = {place: spot for place, spot in self.under_were.items()
                           if place in self.under_shown and spot[1] >= left}
+        if self.greying:                    # 8.62.1
+            self.behind = {place: spot for place, spot in self.behind_were.items()
+                           if spot[1] >= left}
+            self.marks = {spot: cell for spot, cell in self.marks_were.items() if spot[1] >= left}
         self.under_last.update(dict.fromkeys((number for number, _ in self.under_now), self.frame))
 
     def flush(self):
@@ -12617,15 +13335,20 @@ class Graphics:
         if self.pending_under:
             out.append(b"".join(kitty_store(number, png) for number, png in self.pending_under))
             self.pending_under = []
-        laid = set(self.under_now)
+        laid, self.late = set(self.under_now), {}
         if self.under_now or self.under_shown:
             parts = ["\x1b7"]
+            waits = {number for number, _ in self.behind} if self.greyed and self.copy.step else ()
             for (number, place), (row, col, cols, cw, ch) in self.under_now.items():
-                depth = -2 if number in self.under_deep else -1
+                depth = (-2 if number in self.under_deep else -1) - (
+                    GREY_DEEPER if self.greying else 0)         # 8.62.1
                 skip, band = divmod(place, UNDER_SKIP)          # cover's pieces
                 parts.append(f"\x1b[{row + 1};{col + 1}H\x1b_Ga=p,i={number},p={place + 1},"
                              f"x={skip * cw},y={band * ch},w={cols * cw},h={ch},c={cols},r=1,"
                              f"z={depth},C=1,q=2\x1b\\")
+                if number in waits and not self.copy.over(row, col, cols):
+                    self.late[number, place] = parts.pop(), row, col, cols
+                    laid.discard((number, place))
             for number, place in sorted(self.under_shown - laid):
                 parts.append(f"\x1b_Ga=d,d=i,i={number},p={place + 1},q=2\x1b\\")
             for number in self.pinned:
@@ -12633,8 +13356,10 @@ class Graphics:
             self.pinned = []
             parts.append("\x1b8")
             out.append("".join(parts).encode())
-        out.append(self.lay_shade())
+        out.append(self.grey(whole=True) if self.greying else self.lay_shade())
         self.under_shown, self.under_were, self.under_now = laid, self.under_now, {}
+        self.behind_were, self.behind = self.behind, {}
+        self.marks_were, self.marks = self.marks, {}
         if any(out) and self.write:
             self.write(b"".join(out))
 
@@ -12664,12 +13389,13 @@ class Graphics:
         so the next frame sends each it names once more (8.43.0)."""
         self.under_shown = set()
         self.wipes += 1
+        self.copy.wiped(self.wipes)             # 8.62.1
 
     def clear(self):
         """Forget every picture (on the way out, or when turned off)."""
         if (self.slots or self.under or self.laid or self.shade_sent) and self.write:
             numbers = {IMAGE_BASE + s for s in self.slots.values()} | set(self.laid)
-            numbers |= {WIN_SHADE} if self.shade_sent else set()
+            numbers |= set(self.shade_sent) | self.copy.numbers() | self.copy.spent
             self.write(b"".join(f"\x1b_Ga=d,d=I,i={n},q=2\x1b\\".encode()
                                 for n in sorted(numbers)) +
                        b"".join(f"\x1b_Ga=d,d=I,i={n},q=2\x1b\\".encode()
@@ -12680,7 +13406,10 @@ class Graphics:
         self.under_png, self.under_deep, self.pending_under = {}, set(), []
         self.sizes, self.cells, self.laid, self.pinned = {}, {}, set(), []
         self.covered, self.under_laid = set(), set()
-        self.shaded = self.shade_sent = None
+        self.shaded, self.shade_sent = None, {}
+        self.boxes, self.late = {}, {}          # 8.62.1
+        self.behind, self.behind_were, self.marks, self.marks_were = {}, {}, {}, {}
+        self.copy.forget()
         if self.glass is not None:
             self.glass.pictures = ""
 
@@ -12863,6 +13592,7 @@ CRT_LEVELS = {}             # the levels in use; an effect missing is at the sta
 CRT_SCALE = 2
 CRT_EFFECTS_680 = ("blacks", "power", "trails", "burn", "slips", "scanlines", "grille",
                    "bloom", "focus", "fringes", "vignette", "grain", "flicker", "hum")
+CRT_BEAMS = bytes((255, 40, 40)), bytes((50, 80, 255))      # the fringes left and right of a word
 CRT_RESCALED = {"grille": 0.4, "bloom": 0.4, "focus": 0.4, "fringes": 0.4, "grain": 0.4,
                 "hum": 0.2}
 
@@ -14716,6 +15446,12 @@ class CrtScreen:
                       ("crtghost", "crtfaint", "crtghostbg", "crtburn", "crtbeam",
                        "crtflash", "crtflash2")}
 
+    def recoloured(self):
+        """8.62.1: the colours on the screen are others now (behind a window they are greys, and
+        come back): the glow is worked out anew."""
+        self.looks, self.glow_rows, self.glow_grid = {}, {}, None
+        self.glow_due = self.on and bool(self.glass) and self.glowing()
+
     # -- what is on the screen -------------------------------------------------
 
     def blank(self, height, width):
@@ -14772,7 +15508,7 @@ class CrtScreen:
             pair = curses.pair_number(attr & curses.A_COLOR)
             if pair:
                 f, b = curses.pair_content(pair)
-                fg, bg = palette.rgb_of(f), palette.rgb_of(b)
+                fg, bg = palette.shows(f), palette.shows(b)
         except (curses.error, ValueError, AttributeError):
             pass
         base = (palette.crt_bg or palette.bg_rgb if palette else None) or (0, 0, 0)
@@ -15545,14 +16281,17 @@ class CrtScreen:
             # the colour beams a pixel out of line: red off the left edge
             # of each lit run, blue off its right
             edges = bytearray(clear * fringe_w)
+            left = self.palette.left if self.palette else 1.0
+            greys = [bytes(grey_mix(beam, left)) for beam in CRT_BEAMS] if left < 1.0 else None
             for x, light in enumerate(bright):
                 if light < 0.2:
                     continue
-                alpha = min(255, round(light * 20 * fringe_on))
+                alpha = bytes((min(255, round(light * 20 * fringe_on)),))
+                red, blue = greys if greys and not self.palette.stays(row[x][1]) else CRT_BEAMS
                 if x == 0 or bright[x - 1] < 0.2:
-                    edges[12 * x:12 * x + 4] = bytes([255, 40, 40, alpha])
+                    edges[12 * x:12 * x + 4] = red + alpha
                 if x == len(bright) - 1 or bright[x + 1] < 0.2:
-                    edges[12 * x + 8:12 * x + 12] = bytes([50, 80, 255, alpha])
+                    edges[12 * x + 8:12 * x + 12] = blue + alpha
             fringe = bytes(edges)
         return bloom, focus, fringe
 
@@ -48599,6 +49338,24 @@ def palette_again(same, fits, tries, since):
     return fits is False and tries < PALETTE_TRIES and since > 3.0
 
 
+class ForeStyles(dict):
+    """The base styles in the colours of a window's letters (Palette.window), each taken when it is
+    first asked for."""
+
+    def __init__(self, palette):
+        super().__init__()
+        self.palette = palette
+
+    def get(self, name, other=None):
+        if name not in self:
+            entry = base_styles().get(name)
+            if entry is None:
+                return other
+            self[name] = other          # (what stands in for it where there are no more pairs)
+            self[name] = self.palette._attr(*entry)
+        return self[name]
+
+
 class Palette:
     """Resolves a style token to a curses attribute.
 
@@ -48640,6 +49397,11 @@ class Palette:
         self._logo_reset()
         self.exact = False
         self.enabled = bool(enabled) and curses.has_colors()
+        # 8.62.1: how much is left of the colours of what is behind a window (grey); whether a
+        # window's letters are being drawn, which have colours of their own (window); those,
+        # as the app's are kept, and their slots
+        self.left, self.fore = 1.0, False
+        self._fore, self._stay = self._fresh(), set()
         # pictures (Kitty, Ghostty, WezTerm) are named by a palette index in the
         # foreground: one fixed pair per picture slot (none without colour)
         self.image_pair_base = 0
@@ -48715,6 +49477,58 @@ class Palette:
             finally:
                 self.crt = phosphor
 
+    # -- behind a window (8.62.1)
+
+    def _fresh(self):
+        """Colours for a window's letters, none taken yet: attrs, _tokens, _by_bg, _colors and
+        _slots, which change places with the app's own."""
+        return ForeStyles(self), {}, {}, {}, []
+
+    def window(self, up):
+        """What is drawn from now on is a window's (`up`), in colours that stay as they are while
+        those of all that is behind it go grey; or it is the app's again."""
+        if bool(up) == self.fore or not self.enabled:
+            return
+        self.fore = bool(up)
+        (self.attrs, self._tokens, self._by_bg, self._colors, self._slots), self._fore = \
+            self._fore, (self.attrs, self._tokens, self._by_bg, self._colors, self._slots)
+
+    def grey(self, left):
+        """So much of the colours of what is behind a window is left from now on, the rest of them
+        greys: the terminal is told each once more, and shows all that is in it anew. One that it
+        does not take is a failure on the way there; all of them back, it keeps what it has."""
+        if left == self.left or not self.exact:
+            return
+        self.left = left
+        for slot, rgb in self._rgb_at.items():
+            if slot not in self._stay:
+                try:
+                    self._tell(slot, rgb)
+                except curses.error:
+                    if left < 1.0:
+                        raise
+
+    def _tell(self, slot, rgb):
+        """A palette slot given a colour, as grey as it is to be now."""
+        if self.left < 1.0 and slot not in self._stay:
+            rgb = grey_mix(rgb, self.left)
+        curses.init_color(slot, *(round(part * 1000 / 255) for part in rgb))
+
+    def shows(self, index):
+        """The colour a palette index has on the screen now: rgb_of, as grey as it is."""
+        rgb = self.rgb_of(index)
+        if rgb is None or self.left == 1.0 or index not in self._rgb_at or index in self._stay:
+            return rgb
+        return grey_mix(rgb, self.left)
+
+    def stays(self, attr):
+        """Whether an attribute's colours are a window's own, which do not go grey."""
+        try:
+            return not self._stay.isdisjoint(
+                curses.pair_content(curses.pair_number(attr & curses.A_COLOR)))
+        except (curses.error, ValueError):
+            return False
+
     def spent(self):
         """Whether every colour pair, or every colour slot, has been taken."""
         return self.enabled and (self._next_pair > self.max_pairs or (
@@ -48734,6 +49548,7 @@ class Palette:
         self._image_attrs = {}
         self._image_backs = {}
         self._colors, self._slots = {}, []
+        self._fore, self._stay = self._fresh(), set()
         self._rgb_at = {slot: rgb for slot, rgb in self._rgb_at.items()
                         if slot >= self.slot_limit}
         self._next_pair, self._next_color = 1, 16
@@ -48776,9 +49591,9 @@ class Palette:
             if self._next_color < min(self.depth, self.slot_limit):
                 slot = self._next_color
                 try:
-                    curses.init_color(slot, round(rgb[0] * 1000 / 255),
-                                      round(rgb[1] * 1000 / 255),
-                                      round(rgb[2] * 1000 / 255))
+                    if self.fore:
+                        self._stay.add(slot)
+                    self._tell(slot, rgb)
                     self._next_color += 1
                     self._colors[rgb] = slot
                     self._slots.append((rgb, slot))
@@ -48786,8 +49601,9 @@ class Palette:
                     return slot
                 except curses.error:
                     self.exact = False
-            elif self._slots:
-                nearest = min(self._slots, key=lambda item: color_distance(rgb, item[0]))
+            elif self._slots or self._fore[4]:
+                nearest = min(self._slots or self._fore[4],
+                              key=lambda item: color_distance(rgb, item[0]))
                 self._colors[rgb] = nearest[1]
                 return nearest[1]
         index = nearest_xterm(rgb) if self.depth >= 256 else nearest_basic(rgb, self.depth)
@@ -48833,7 +49649,7 @@ class Palette:
         if self.crt:
             target = crt_tint(target, self.crt, "back")
         best, best_distance = None, None
-        for index, pool in self._by_bg.items():
+        for index, pool in (self._by_bg or self._fore[2]).items():
             behind = self.rgb_of(index) or self.bg_rgb or (0, 0, 0)
             base = 0 if index == bg else 8 * color_distance(target, behind)
             if best_distance is not None and base >= best_distance:
@@ -48876,7 +49692,7 @@ class Palette:
             except (ValueError, IndexError):
                 return self.attrs.get("normal", curses.A_NORMAL)
         if style[0] == "@":
-            cache = self._logo_tokens if self.logo_pair_count else self._tokens
+            cache = self._logo_tokens if self.logo_pair_count and not self.fore else self._tokens
             cached = cache.get(style)
             if cached is None:
                 cached = self._resolve_pixel(style)
@@ -49051,7 +49867,8 @@ class Palette:
         if not self.exact:
             return b""
         return "".join(f"\x1b]4;{slot};rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\"
-                       for slot, (r, g, b) in sorted(self._rgb_at.items())).encode()
+                       for slot, (r, g, b) in ((slot, self.shows(slot))
+                                               for slot in sorted(self._rgb_at))).encode()
 
     def _logo_index(self, rgb):
         if self.crt:
@@ -49063,7 +49880,7 @@ class Palette:
             if self._logo_next_slot < self.logo_slot_count:
                 slot = self.slot_limit + self._logo_next_slot
                 try:
-                    curses.init_color(slot, *(round(c * 1000 / 255) for c in rgb))
+                    self._tell(slot, rgb)
                     self._logo_next_slot += 1
                     self._logo_colors[rgb] = slot
                     self._rgb_at[slot] = rgb
@@ -49114,7 +49931,7 @@ class Palette:
         bg = hex_to_rgb("#" + bg_hex) if bg_hex else None
         if not self.enabled or fg is None:
             return self.attrs.get("normal", curses.A_NORMAL)
-        if self.logo_pair_count:
+        if self.logo_pair_count and not self.fore:
             return self._logo_attr(fg, bg, "p" in mods)
         return self._attr_rgb(fg, bg)
 
@@ -49820,6 +50637,11 @@ HELP_TEXT = [
                     "and the credits are windows over the page, which stays in sight behind "
                     "them (8.62.0); esc or a click beside one closes it. They need about 123 "
                     "columns and 34 rows: in a smaller window they are plain boxes"),
+    ("what is behind", "goes from its colours to greys as a window or a box opens, and gets them "
+                       "back as it closes (8.62.1). It keeps them behind a list that tries its "
+                       "pick on the page (styles, colour schemes), a card of settings and CRT "
+                       "mode's, and where the terminal's colours are not sportst's to set or "
+                       "pictures lie over the text (WezTerm)"),
     ("The Tunnel", "the leagues: the picked one's game, on now or next, at its ground by night, "
                    "both teams' logos over it, their records, the score once it is on; every "
                    "league on the strip along the foot, one between seasons with its first day "
@@ -154236,6 +155058,61 @@ class PgScreen:
         return words
 
 
+# -- what is behind it goes grey (8.62.1)
+
+def grey_when(step):
+    """How much of the way is behind it when it is so many steps from its colours, 0 to 1: slowly
+    at first and at the end (3t² - 2t³, turned round)."""
+    return 0.5 - math.sin(math.asin(clamp(1.0 - 2.0 * (step - 0.5) / GREY_STEPS, -1.0, 1.0)) / 3.0)
+
+
+class GreyFade:
+    """The clock of what is behind a window on its way from its colours to greys, and back. `grey`:
+    which way it goes; `step`: how many of GREY_STEPS the letters and the shade are away from the
+    colours (the pictures follow them: GreyCopy.follow); `gone`: how much of the way was behind it
+    when it turned, `since`: when it went on from there, None until it does; `asked`: when it was
+    last asked for its step; `drawn`: when the last whole frame was."""
+
+    def __init__(self):
+        self.grey, self.step, self.gone, self.since = False, 0, 0.0, None
+        self.asked = self.drawn = -1e9
+
+    @property
+    def rests(self):
+        """Whether it is where it goes."""
+        return self.step == (GREY_STEPS if self.grey else 0)
+
+    def turn(self, grey):
+        """To greys, or back to the colours, from where it was last seen."""
+        if grey != self.grey:
+            self.gone = self.part(self.asked)
+            self.grey, self.since = grey, None
+
+    def part(self, now):
+        run = 0.0 if self.since is None else (now - self.since) / GREY_TIME
+        return clamp(self.gone + (run if self.grey else -run), 0.0, 1.0)
+
+    def at(self, now):
+        """The step that is due now; its clock runs from the first time that is asked."""
+        if self.since is None:
+            self.since = now
+        self.asked, part = now, self.part(now)
+        return int(part * part * (3.0 - 2.0 * part) * GREY_STEPS + 0.5)
+
+    def stood(self, was, now):
+        """A frame was drawn meanwhile, and nothing else shown: the clock stood still for all of it
+        but a step's time, so that no part of the way is leapt over."""
+        self.drawn = now
+        if self.since is not None and not self.rests:
+            self.since += max(0.0, now - max(was, self.since) - GREY_TIME / GREY_STEPS)
+
+    def due(self):
+        """When the next step is, None where there is none."""
+        if self.since is None or self.rests:
+            return None
+        ahead = grey_when(self.step + 1) - self.gone if self.grey else \
+            self.gone - grey_when(self.step)
+        return self.since + ahead * GREY_TIME
 # -- a page as a window over the tab (8.62.0)
 
 WIN_PAGE = 157.0, 45.0              # the columns and rows of a tab the windows were drawn over
@@ -154244,8 +155121,9 @@ WIN_EDGE = 3, 1                     # the columns and rows of the tab in sight r
 
 
 class WinScreen(PgScreen):
-    """A page as a window over the tab, which stays in sight behind it, dimmed: P's leagues, c's
-    conferences, E's sports, the calendar, the title odds, a news story, help and the credits.
+    """A page as a window over the tab, which stays in sight behind it, in greys (8.62.1) and
+    dimmed: P's leagues, c's conferences, E's sports, the calendar, the title odds, a news story,
+    help and the credits.
     `size`: the columns and rows it is drawn for, `least`: the fewest it goes with; `texts`: some
     of its words are in the terminal's own letters, which WezTerm's pictures would hide; `box`:
     where it stands on the screen (the first row and column, the rows, the columns), `over`: the
@@ -154281,11 +155159,14 @@ class WinScreen(PgScreen):
         if not found:
             return False
         self.over, self.left = (top, height, width), found[1]
-        if not super().draw(found[0], found[2], found[3] + 2, *what):
-            return False
-        self.box = found
-        if self.stands:
-            self.write(found[0], self.stands["page"])
+        try:
+            if not super().draw(found[0], found[2], found[3] + 2, *what):
+                return False
+            self.box = found
+            if self.stands:
+                self.write(found[0], self.stands["page"])
+        finally:
+            app.own_colours(False)              # 8.62.1: (lay_window)
         return True
 
     def write(self, top, page):
@@ -234619,6 +235500,8 @@ class App:
         self.kim_next = None        # when his next frame is due (time.monotonic), while he moves
         self.font_size_wanted = None    # Kitty's font size, set on the card, not yet sent
         self.recolour_at = []           # when to give Kitty sportst's colours again
+        self.fade, self.grey_due = GreyFade(), None     # 8.62.1: what is behind a window, and when
+        #                                 it has something to do
         self.font_size_due = None       # when it goes to Kitty (time.monotonic)
         # 8.0.0: Settings, Display, Terminal font - the family stepped
         # to with h / l ("" the terminal's own), and when it goes to the terminal
@@ -238284,6 +239167,8 @@ class App:
             self.graphics.hold = self.crt.on and (self.crt.boot is not None or
                                                   self.crt.typing is not None)
             try:
+                self.own_colours(False)    # 8.62.1
+                self.greys_safely(self.grey_turn)
                 self.graphics.flush()      # the pictures this frame named, after curses
                 self.rc_settle()           # and over them a race's cars (8.38.0)
                 self.ul_settle()           # and what moves in the Game Center (8.52.0)
@@ -238364,6 +239249,12 @@ class App:
             self.put(y, x, " ", self.palette(style))
             self.note_picture(y, x, style)
             return
+        if self.graphics.greying and style and style.startswith("!img:") and \
+                not self.graphics.fore:         # 8.62.1
+            top, left = (getattr(self.stdscr, "margin", None) or (0, 0))[:2]
+            if not self.graphics.mark(y + top, x + left, style):
+                self.put(y, x, " " * len(text), self.palette("normal"))
+                return
         if style == "label" and self.put_gradient(y, x, cell_text(text, style), style):
             return                  # 8.17.0: the Suns' sunset
         self.put(y, x, cell_text(text, style), self.palette(style))
@@ -238913,10 +239804,12 @@ class App:
             self._kim_pngs[key] = png
         return self.graphics.place(("kim", frame), png, cols, rows)
 
-    def windows_due(self):
+    def windows_due(self, *part):
         """What is to stand over the tab as a window (8.62.0), said before the tab is drawn: it
         stays the page it is behind one, where a plain box takes some of its pictures away. Not
-        in WezTerm, whose pictures lie over the text: the tab is a list there behind either."""
+        in WezTerm, whose pictures lie over the text: the tab is a list there behind either.
+        `part`: the tab's first row, its rows and its width."""
+        self.body_part = part
         due, alone = not self.graphics.placing, not (self.center or self.video)
         self.kb_up = due and bool(self.show_help) and not self.video
         self.walled = due and alone and bool(self.fronts["wall"].which())
@@ -238924,6 +239817,212 @@ class App:
         self.credited = due and alone and bool(self.fronts["credits"].which())
         if self.odds_open():
             self.course_card["page"] = due
+        self.boxed = bool(self.video or self.regrey) or self.boxes_grey()       # 8.62.1
+        self.greys_safely(self.grey_ahead, self.kb_up or self.walled or self.storied or
+                          self.credited or due and self.odds_open() or self.boxed)
+
+    # -- what is behind a window goes grey (8.62.1)
+
+    boxed = False               # whether a plain box is open that it goes grey behind (boxes_grey)
+    greyless = False            # the greys failed: the app keeps its colours from then on
+    regrey = None               # a video's card is gone, and the whole screen drawn again: until
+    #                             when at most it is as grey as it was, and its colours come then
+
+    def boxes_grey(self):
+        """Whether a plain box is open over the screen that the app goes grey behind, as it does
+        behind a window. Not one that shows on the page what it changes: a list with its pick on
+        trial (the styles, the colours), CRT mode's card, a card of settings; nor The Tags, which
+        lie on what they tell of."""
+        alone = not (self.center or self.roster)
+        if self.show_help or self.show_info:
+            return bool(self.show_help) or not self.tagged
+        if alone and (self.article or self.calendar or self.crt_card or self.course_card):
+            return bool(self.article or self.calendar) or not self.crt_card
+        if self.popup:
+            return self.popup.preview is None
+        if alone and self.settings_card:
+            return SETTINGS_TITLES[self.settings_card["title"]][0] == "about"
+        return alone and bool(self.kim)
+
+    def own_colours(self, on):
+        """What is drawn from now on is a window's or a box's, which stays in its colours, or (`on`
+        False) the app's again, whose colours go behind one."""
+        self.graphics.fore = on
+        self.palette.window(on)
+
+    def greys(self):
+        """Whether the app can go grey behind a window or a box: the terminal takes its colours
+        from it, and has its pictures under the text, where it has any."""
+        return self.palette.enabled and self.palette.exact and not (
+            self.graphics.placing or self.greyless)
+
+    def greys_safely(self, part, *what):
+        """A part of the greys' work; where it fails they are over: never a crash."""
+        try:
+            part(*what)
+        except Exception:  # noqa: BLE001 - greys are a nicety
+            self.greyless = True
+            try:
+                self.grey_over()
+            except Exception:  # noqa: BLE001 - a whole new screen takes away what is left of them
+                self.graphics.greying = self.graphics.greyed = False
+                self.graphics.wiped()
+                self.term.clearok(True)
+                self.crt.lost()
+                self.dirty = True
+
+    def grey_size(self):
+        """The screen's rows and columns, and the pixels a cell of its copy in greys has: as many as
+        the screen's, half as many each way in a very large terminal."""
+        (rows, cols), (cw, ch) = self.term.getmaxyx(), self.sb_cell()
+        by = 2 if rows * ch * cols * cw > GREY_LARGE else 1
+        return rows, cols, (-(-cw // by), -(-ch // by))
+
+    def grey_ahead(self, coming):
+        """A frame is about to be drawn. With a window over it (`coming`) the copy in greys of the
+        page as it was is begun at once: mostly it stays that page."""
+        graphics, palette, was = self.graphics, self.palette, self.graphics.greying
+        if not self.greys():
+            if was:
+                self.grey_over()                # it can no more
+            return
+        graphics.greying = bool(coming or self.fade.step or self.fade.grey)
+        if graphics.greying and not was:
+            graphics.frame_size = self.grey_size()
+            graphics.ground = grey_mix(palette.crt_bg or palette.bg_rgb or (0, 0, 0), 0.0)[0]
+            graphics.see_greys()
+            sys.setswitchinterval(0.001)        # (as while the rail's colours come up)
+        graphics.greyed = graphics.greyed and bool(coming)
+        graphics.behind, graphics.marks, graphics.unseen = {}, {}, False
+
+    def grey_turn(self):
+        """A frame is drawn, and about to go out: what is behind the window that has come goes grey
+        from now on, or gets its colours back, the window being gone."""
+        fade, graphics = self.fade, self.graphics
+        if not graphics.greying:
+            return
+        down, right = (getattr(self.stdscr, "margin", None) or (0, 0))[:2]
+        graphics.holes = list(self.boxes_over)
+        if self.window:
+            top, left, rows, cols = self.window[1]
+            graphics.holes.append((top + down, left + right, rows, cols))
+        if self.regrey and (self.greys_lie() or time.monotonic() > self.regrey):
+            self.regrey, self.boxed = None, bool(graphics.holes)
+        up = bool(self.window or self.boxed and (graphics.holes or self.regrey))
+        if up and not self.window:              # as a window lays its shade and stops the glow
+            first, height, width = self.body_part
+            top, left, rows, cols = (graphics.holes or [(0, 0, 0, 0)])[-1]
+            graphics.veiled = first + down, right, width + 1, height
+            self.crt.shaded = (first + down, right, first + down + height, right + width + 1,
+                               top, left, top + rows, left + cols)
+        graphics.greyed = up
+        fade.turn(up)
+        graphics.frame_size = self.grey_size()
+        graphics.see_greys(back=not up)
+        self.grey_due = 0.0
+
+    def grey_tick(self):
+        """What is behind a window a step farther on its way: its letters and its shade by the
+        clock, its pictures as soon as the terminal has their copy, which goes there between the
+        steps. A window that is open and at rest needs nothing."""
+        fade, graphics, now = self.fade, self.graphics, time.monotonic()
+        copy, self.grey_due = graphics.copy, None
+        if not graphics.greying or not graphics.write:
+            return
+        step, half = fade.at(now), GREY_STEPS // 2
+        far = copy.follow(step, now > fade.since + GREY_WAIT)
+        if self._ul_laid and (step > half) != (fade.step > half):
+            self.ul_due = now                   # (ul_place)
+        if (step, far) != (fade.step, copy.step) or copy.due():
+            self.begin_sync()
+            try:
+                if step != fade.step:
+                    self.palette.grey(grey_left(step))
+                    curses.doupdate()
+                fade.step, copy.step = step, far
+                graphics.write(graphics.grey(step))
+                if graphics.unseen and copy.fresh("marks") is copy.shown.get("marks"):
+                    self.dirty, graphics.unseen = True, False   # the cells themselves
+                if fade.rests and far == step:
+                    self.grey_rests()
+            finally:
+                self.end_sync()
+        elif fade.rests and far == step and not fade.grey:
+            self.grey_rests()                   # it had not begun
+        if not graphics.greying:
+            return
+        kinds = (1, 0) if not fade.grey else (2, 1, 0) if fade.rests else (0, 1, 2)
+        news, dues = copy.post(kinds), [fade.due()]
+        if news:
+            graphics.write(news)
+        if not copy.ready(kinds):
+            dues.append(now + 0.004)
+        if copy.step != fade.step:
+            dues.append(now + GREY_BEAT)
+        if self.regrey and (self.greys_lie() or now > self.regrey):
+            self.dirty = True
+        elif self.regrey:
+            dues.append(self.regrey)
+        self.grey_due = min((due for due in dues if due is not None), default=None)
+
+    def greys_lie(self):
+        """Whether what is behind a window or a box is all grey, its pictures too."""
+        fade, graphics = self.fade, self.graphics
+        return fade.grey and fade.rests and graphics.copy.step == fade.step and \
+            graphics.copy.ready((2,)) and not (graphics.copy.due() or graphics.late)
+
+    def video_waits(self, video):
+        """A video's card is there: whether its player waits still, until what is behind it is
+        grey (nothing else is drawn once it plays). Then the pictures in cells go, where mpv plays
+        it: that takes all others off the screen."""
+        graphics = self.graphics
+        if not graphics.greying:
+            return False
+        if not video.get("waits"):
+            video["waits"] = time.monotonic() + GREY_TIME + 0.9
+        if not self.greys_lie() and time.monotonic() < video["waits"]:
+            return True
+        if video["engine"] != "mpv" or graphics.bare:
+            return False
+        graphics.bare, self.dirty, video["rect"] = True, True, None
+        return True
+
+    def greys_go(self):
+        """Whether what is behind a window is on its way to greys or back right now, which other
+        frames wait for unless a key asks for them."""
+        fade = self.fade
+        return self.graphics.greying and not fade.rests and (
+            fade.since is None or time.monotonic() < fade.since + GREY_TIME + 0.3)
+
+    def grey_news(self):
+        """Whether a frame that brings news goes while the greys do: the page is before the reader
+        again, or what is to be in the window, or in the box of a story or a course, may be on its
+        way still. With time for some steps between two of them, but at once when a window's page
+        is painted."""
+        page = self.window[0] if self.window and self.fade.grey else None
+        if page and not page.stands and page.begun and page.painted(page.begun):
+            return True
+        wanted = not self.fade.grey or (not page.stands if page else
+                                        self.article or self.course_card)
+        return bool(wanted) and time.monotonic() > self.fade.drawn + GREY_PACE
+
+    def grey_rests(self):
+        """It has come to where it goes: the glow of the screen follows, and with its colours back
+        there is nothing left of the greys."""
+        if not self.fade.grey:
+            self.grey_over()
+        sys.setswitchinterval(0.005)
+        self.crt.recoloured()
+
+    def grey_over(self):
+        """The colours are back at once, and the copy in greys is gone."""
+        self.fade, self.grey_due, self.crt.shaded = GreyFade(), None, None
+        self.regrey = None
+        sys.setswitchinterval(0.005)
+        self.palette.grey(1.0)
+        codes = self.graphics.lift_greys()
+        if codes and self.graphics.write:
+            self.graphics.write(codes)
 
     def draw_windows(self, top, height, width):
         """The window that is open, over the tab as it was just drawn; help before the others."""
@@ -238956,6 +240055,7 @@ class App:
         for one in self.boxes_over + [(top + down, left + right, rows, cols)]:
             self.graphics.cover(*one)
         self.boxes_over, self.hotspots, self.wheel_zones = [], [], []
+        self.own_colours(True)                  # 8.62.1
         self.pulse_cells = [cell for cell in self.pulse_cells if not (
             top <= cell[0] < top + rows and left - len(cell[2]) < cell[1] < left + cols)]
         self.window = page, box
@@ -238966,6 +240066,7 @@ class App:
         if self.graphics.shaded:
             self.crt.shaded = (first + down, right, first + down + height, right + width + 1,
                                top + down, left + right, top + down + rows, left + right + cols)
+            self.graphics.veiled = first + down, right, width + 1, height
 
     def draw_keys(self, top, height, width):
         """The Keyboard (8.57.0, a window since 8.62.0) while help is open: True where it is
@@ -239012,6 +240113,9 @@ class App:
         self._ul_shown = None           # 8.52.0
         faced = pg_facing(self)
         self.window = self.graphics.shaded = self.crt.shaded = None     # 8.62.0
+        if self.graphics.greying and self.graphics.veiled:      # 8.62.1: no glow on it yet
+            row, col, cols, rows = self.graphics.veiled
+            self.crt.shaded = row, col, row + rows, col + cols, row, col, row, col
         height, width = self.stdscr.getmaxyx()
         if self.post is not None and self.draw_post(height, width):
             self.ma.warm(height, width)     # 8.50.0: the first page, meanwhile
@@ -239031,8 +240135,10 @@ class App:
             self.graphics.keep_under()      # 8.53.0: the rail's too
             self.under_stays = True
             self._overlay = True
+            self.own_colours(self.boxed)        # 8.62.1
             self.draw_kim(height, width)
             self._overlay = False
+            self.own_colours(False)
             # 8.14.2: the bottom line over the marquee where it runs
             foot = (height - 1 if self.wire.get("full") and self.wire.get("row") is not None
                     else height)
@@ -239096,7 +240202,7 @@ class App:
         # week we are looking at, and the tab bar wants to print that.
         self.tab = clamp(self.tab, 0, len(self.tabs) - 1)
         self.tagged = self.fronts["tags"].fits(body_height, layout_width)      # 8.57.0
-        self.windows_due()
+        self.windows_due(body_top, body_height, layout_width)
         if self.tab_name == "Overview":
             self.draw_overview(body_top, body_height, layout_width)
         elif self.tab_name == "Favorites" and self.draw_raf(body_top, body_height, layout_width):
@@ -239152,6 +240258,7 @@ class App:
             self.hotspots, self.wheel_zones = [], []    # clicks go to the pop-up
             self.graphics.shaded = self.crt.shaded = None   # 8.62.0: a plain box over a window
         self._overlay = True
+        self.own_colours(bool(self.window or self.boxed))       # 8.62.1
         if self.video:
             self.draw_video_card(height, width)
         elif self.show_help:
@@ -239215,7 +240322,7 @@ class App:
         foot = height - 1 if marquee else height
         rows = foot - 1 - (1 if ticker else 0) - (1 if wire and not rail else 0)
         self.tagged = self.fronts["tags"].fits(rows, width - 1)                 # 8.57.0
-        self.windows_due()
+        self.windows_due(0, rows, width - 1)
         draw(rows, width - 1)
         self.draw_keys(0, rows, width - 1)      # 8.57.0: The Keyboard while help is open
         if ticker:
@@ -239236,12 +240343,14 @@ class App:
         if self.popup and not (self.show_help or self.show_info):
             self.hotspots, self.wheel_zones = [], []    # 8.21.0: the style picker
             self._overlay = True
+            self.own_colours(self.boxed)        # 8.62.1
             self.draw_popup(height, width)
         if self.over_tab():
             self.graphics.shaded = self.crt.shaded = None   # 8.62.0: a plain box over a window
         if self.help_over() or self.show_info:
             self.hotspots, self.wheel_zones = [], []    # clicks go to the pop-up
             self._overlay = True
+            self.own_colours(bool(self.window or self.boxed))   # 8.62.1
             if self.show_help:
                 self.draw_help(height, width)
             elif not (self.tagged and self.fronts["tags"].draw(0, rows, width - 1)):
@@ -245299,7 +246408,7 @@ class App:
             return
         state = video["state"]
         if state == "starting":
-            if video.get("rect") is not None:
+            if video.get("rect") is not None and not self.video_waits(video):
                 self.start_video_player()
             return
         if state == "window":
@@ -245357,7 +246466,7 @@ class App:
         video["at"] = max(0.0, float(at or 0.0))
         if redraw:
             self.clear_video_frame(video)
-            video.update(state="starting", rect=None, line=None)
+            video.update(state="starting", rect=None, line=None, waits=None)
             self.term.clearok(True)
             self.crt.lost()
             self.graphics.wiped()
@@ -245439,6 +246548,9 @@ class App:
         self.term.clearok(True)
         self.crt.lost()
         self.graphics.wiped()
+        self.graphics.bare = False              # 8.62.1
+        if self.graphics.greying:
+            self.regrey = time.monotonic() + 0.9
         self.dirty = True
 
     def video_failed(self, exc):
@@ -249512,9 +250624,12 @@ class App:
             spots[1:] = [piece for spot in spots[1:] for piece in ul_beside_box(
                 spot, (x, y, x + box[3] * cw, y + box[2] * ch))]
         at, was, out = [], laid["at"], []
-        if laid["wipes"] != self.graphics.wipes:        # the terminal has it no more, or not yet
-            out.append(kitty_store(UL_MOVES, laid["png"]).decode())
-            laid["wipes"], was = self.graphics.wipes, []
+        tone = "greys" if self.fade.step > GREY_STEPS // 2 else "png"           # 8.62.1
+        if (laid["wipes"], laid.get("tone", "png")) != (self.graphics.wipes, tone):
+            if tone not in laid:                        # the terminal has it no more, or not yet
+                laid[tone] = grey_twin(laid["png"])
+            out.append(kitty_store(UL_MOVES, laid[tone]).decode())
+            laid["wipes"], laid["tone"], was = self.graphics.wipes, tone, []
         for number, (a, b, wide, tall, x, y) in enumerate(spots):
             at.append(f"\x1b[{top + y // ch + 1};{left + x // cw + 1}H\x1b_Ga=p,i={UL_MOVES},"
                       f"p={number + 1},x={a},y={b},w={wide},h={tall},X={x % cw},Y={y % ch},z=-1,"
@@ -250357,6 +251472,7 @@ class App:
                                true_color=not self.args.no_true_color,
                                background=background or self.config.get("background", APP_BG),
                                crt=self.crt_phosphor)
+        self.palette.grey(grey_left(self.fade.step))    # 8.62.1
         if not self.palette.image_pair_base:
             self.graphics.clear()
             self.graphics.enabled = False    # no colour pair to name a picture by
@@ -254064,8 +255180,11 @@ class App:
                         now - self.last_draw > 1.0 or
                         (now - self.last_draw > 0.5 and generation != self.last_generation)):
                     held = waits = True         # fresh data: not yet
-            anim_held = held and anim_due
             self.frame_held = held              # CRT mode's glow waits for it
+            if not urgent and self.greys_go() and not (     # 8.62.1: frames that can wait do so
+                    (self.dirty or routine) and self.grey_news()):
+                held = held or bool(self.dirty or routine or anim_due)
+            anim_held = held and anim_due
             if not held and (self.dirty or kim_due or routine or anim_due):
                 # a frame fresh data drew (not a key): its changed numbers flash
                 self.crt.fresh = generation != self.last_generation and not self.dirty
@@ -254084,6 +255203,7 @@ class App:
                 finally:
                     self.anim_frame = False
                     self.frame_cost = max(time.monotonic() - began, self.frame_cost * 0.9)
+                    self.fade.stood(began, time.monotonic())    # 8.62.1
             elif not live and self.rc_due is not None and time.monotonic() >= self.rc_due:
                 self.rc_tick()                  # 8.38.0: a race played back, its cars
             elif not live and self.ul_due is not None and time.monotonic() >= self.ul_due:
@@ -254104,6 +255224,8 @@ class App:
                     self.draw_wire_only()      # the crawl steps between full frames
                 except curses.error:
                     pass
+            if not live and self.grey_due is not None and time.monotonic() >= self.grey_due:
+                self.greys_safely(self.grey_tick)       # 8.62.1: a step on
             if self.video is not None:
                 try:
                     self.video_tick()
@@ -254138,7 +255260,7 @@ class App:
                         soon = self.last_draw + 0.5 - time.time() if waits else 0
                         if soon > 0:
                             wait = max(1, min(wait, int(soon * 1000) + 1))
-                        elif self.frame_fits():
+                        elif self.frame_fits() and not self.greys_go():
                             wait = 1
             for due in (self.font_size_due, self.recolour_at[0] if self.recolour_at else None,
                         None if live or anim_held else self.anim_next,
@@ -254147,6 +255269,7 @@ class App:
                         None if live else self.ul_due,
                         self.font_family_due,
                         None if live else self.card_flip_due,
+                        None if live else self.grey_due,
                         None if live else self.sx_next(),
                         None if live else self.po.soon(),
                         None if live else self.room_due(),
