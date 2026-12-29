@@ -344,7 +344,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.64.0
+sportst --version               # sportst 8.64.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -397,7 +397,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.64.0
+py sportst --version            # sportst 8.64.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -412,7 +412,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.63.3 to 8.64.0)
+### Upgrading from an earlier version (for example 8.64.0 to 8.64.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -436,10 +436,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.64.0
+sportst --version               # sportst 8.64.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.64.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.64.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -2615,7 +2615,7 @@ With pictures the calendar is a window of The League Wall, with the same keys; a
 | --- | --- | --- |
 | `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, nwsl, epl, f1, nascar, pga, tennis, owg, osg |
 | `refresh_seconds` | `30` | the poll interval; live games poll twice as often (every 10 to 60 seconds) |
-| `auto_refresh` | `true` | poll in the background, or only on R |
+| `auto_refresh` | `true` | poll in the background, or only on R; while it is on, what has not been on the screen for half an hour is dropped from memory, and loads again when you go back to it |
 | `rounded_borders` | `true` | curved or square box corners |
 | `cfb_group` | `80` | ESPN's college football group: 80 FBS, 81 FCS, 8 SEC, 4 Big 12 |
 | `favorites` | | the per-league lists (one per league, milb, wnba, wcbb and csoft too; drivers and players under f1, nascar, pga and tennis), managed on the Favorites tab |
@@ -2888,6 +2888,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **Info's boxes** (The Tags) point at names. Whatever draws a page says what its parts are called as it draws them: point("the clock", x, y, w, h) on a page of the app's own (TgNamed, under every one of them), App.name_part for what is drawn in the terminal's text; point_once takes the first of many alike, point_in the first of several boxes that is not most of the page. App.noted (TgNotes) has the names that are on the screen now, and for those that nobody gave it looks for the words themselves: a panel by the title in its border, a column by its heading. TgScreen matches the terms of screen_info_sections with them, leaves out what has no place, and has tg_place lay the rest out, sheet after sheet, so that no box covers another or what one points at and the lines are short and cross nothing. What the boxes point at is App.lit (TgLight), in cells and in pixels: there the letters are drawn in colours that the greys leave alone (Palette.twin), the grey copy of the pictures is laid round it to the pixel (grey_places), and the shade has a hole. So a new page needs its names, in the words that info uses, and nothing else.
 - **The Tunnel** (P) is tu_tunnel, which turns the picked league's game, race or tournament into a Tunnel (two TuSides, the clock, the words), and tu_page, which lays it out. Its ground is one picture behind the page's bands: everything in it is placed in metres and brought onto the page by one camera (TuCam), with a floor a sport (TU_FLOORS). What takes long is worked out once and kept on disk (TU_SHELF): the stands are a sheet of one byte a pixel that says what is there and in how much light, which a table of colours dresses for each game, and a metal sign is worked out of a logo as whole planes of bytes held as one large number each (tu_metal), so that a step is one sum over the picture and not one a pixel. A new league needs its floor, its mark and its name there.
 - **The painted letters** are one typeface's outlines, six cuts of it (the narrowest, the plain and the widest, each in the heaviest and the thinnest weight) packed in the file; gt_glyph blends any cut between them, gt_cast says which one a page's words take at their size (GT_CASTS has the ones with a name), and gt_width and gt_type_fit measure with the same outlines that are painted.
+- **What stays in memory.** Fetcher notes when each answer was last asked for and lets go of it half an hour later (KEPT_FOR; KEPT_BEHIND for what is asked for behind the screen). What a Loader puts together stays for its whole ttl, since some sources are to be asked every few hours at most, and what a page asks for while it is drawn stays as long as that page is on the screen (Fetcher.place): some answers are only asked for when it is laid out. App.forget looks once a minute, and lets go of what the pages made of such an answer too: a page that keeps something made of an answer keeps it as (the answer, what was made ..) in one of the stores App.forgotten goes through, never under the answer's id() alone. Python's look for objects that refer to each other stops the whole app and goes through everything there is, so gc_ease puts aside what has been looked at (gc.freeze). What is put aside is still freed the moment nothing refers to it, but two objects that refer to each other stay until gc_thaw looks through everything again, once a day at most and only when nobody has pressed a key for 40 minutes, since that look does stop the app: a page should not hold itself.
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
 - **A league from somewhere other than ESPN** is an adapter that speaks ESPN. Every API method returns (source, [fallbacks]), a source being a URL or a Loader, a function that makes its own requests and returns ESPN-shaped JSON through the same cache and background threads. The AHL adapter turns HockeyTech's games, summaries and standings into ESPN's payloads, so every NHL screen works for the AHL unchanged. Minor League Baseball is MLB's Stats API made to speak ESPN (milb_scoreboard, milb_summary with its pitch-by-pitch plays, milb_standings and the rest), its play text put into ESPN's past tense (MILB_TENSE) so that everything that reads a play's words reads it unchanged. MODEL_LEAGUE names the league each new one follows (the WNBA the NBA, women's college basketball men's, the minors MLB, softball college baseball), like() answers "which rules?" where the code asks, and _borrow_tables() fills every per-league table the new league lacks.
