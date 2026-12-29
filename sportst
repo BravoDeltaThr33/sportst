@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.63.3"
+VERSION = "8.64.0"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -3742,6 +3742,14 @@ class Result:
     @property
     def ok(self):
         return self.data is not None
+
+
+def awaited(*results):
+    """Whether one of these is on its way for the first time (8.64.0): nothing of it yet, nor
+    word that it failed (what has failed is asked for again now and then, not waited for)."""
+    return any(result is not None and result.data is None and
+               getattr(result, "loading", False) and not getattr(result, "error", None)
+               for result in results)
 
 
 def http_json(url, timeout=15):
@@ -7510,6 +7518,7 @@ def parse_event(event):
         "line": line_raw if state == "pre" else None,
         "line_source": "",
         "line_history": [],
+        "line_trail": [],
         "upset": None,
         "situation": comp.get("situation") or {},
         "notes": [clean(n.get("headline", "")) for n in (comp.get("notes") or [])],
@@ -8411,6 +8420,158 @@ def _same(a, b):
     return all((a or {}).get(k) == (b or {}).get(k) for k in keys)
 
 
+# -- 8.64.0: a game whose sides ESPN has changed over ---------------------------------
+#
+# On a neutral floor ESPN changes which team is at home now and then, at times between
+# sportst's read and the final. A spread, a price and a pick are for one side or the other, so
+# such a game's pick was graded on the wrong team. Each entry of the line book now keeps whose
+# its numbers are ("sides": the two teams' ESPN ids, away then home) and is turned over with
+# the game (LineBook.facing).
+TURNED_CLEAR = 3.0      # a line kept before 8.64.0: a spread this big or more on the other side
+                        # at much the same size (TURNED_NEAR) was turned over, not bet across
+TURNED_NEAR = 3.0
+
+# 8.64.0: a game's trail, the market's line as each read found it: a row when its spread or
+# total is another number or one of its chances this far from the last row's (trail_row)
+TRAIL_CHANCE = 0.01
+TRAIL_KEPT = 40
+
+
+def trail_row(fair, now, source=None):
+    """A fair line (fair_close's) as a row of the trail (8.64.0): [when, its home spread, its
+    total, the home side's chance to win, to cover, the over's, whose numbers they are: the
+    books' "consensus", or where there is none ESPN's book or an exchange]."""
+    return [int(now)] + [fair.get(key) for key in ("spread", "total", "ph", "pc", "po")] + \
+        [source]
+
+
+def trail_moved(old, new):
+    """Whether a trail's next row says something else than its last (8.64.0)."""
+    return not old or old[1:3] != new[1:3] or old[6:] != new[6:] or any(
+        (one is None) != (two is None) or
+        (one is not None and abs(one - two) >= TRAIL_CHANCE - 1e-9)
+        for one, two in zip(old[3:6], new[3:6]))
+
+
+def turned_row(row):
+    """A trail's row with its sides changed over (8.64.0, turn_entry)."""
+    return [row[0], None if row[1] is None else 0 - row[1], row[2]] + \
+        [None if chance is None else round(1 - chance, 4) for chance in row[3:5]] + list(row[5:])
+
+
+def event_sides(event):
+    """A game's two teams by their ids, [away, home] (8.64.0); [] until both are known."""
+    out = [str(((event or {}).get(side) or {}).get("id") or "") for side in ("away", "home")]
+    return out if all(one and one[0] != "-" for one in out) and out[0] != out[1] else []
+
+
+def turned_line(line):
+    """A line, a snapshot of one or a fair line with its sides changed over (8.64.0)."""
+    out = dict(line)
+    if line.get("spread") is not None:
+        out["spread"] = 0 - line["spread"]
+    for one, two in (("away_ml", "home_ml"), ("spread_away_price", "spread_home_price")):
+        if one in line or two in line:
+            out[one], out[two] = line.get(two), line.get(one)
+    for key in ("favorite", "favorite_open"):
+        if line.get(key) in OTHER_SIDE:
+            out[key] = OTHER_SIDE[line[key]]
+    for key in ("prices", "open"):
+        if isinstance(line.get(key), dict):
+            out[key] = turned_line(line[key])
+    for key in ("ph", "pc"):
+        if line.get(key) is not None:
+            out[key] = round(1 - line[key], 4)
+    if line.get("three"):
+        out["three"] = list(line["three"])[::-1]
+    return out
+
+
+def turned_bet(bet):
+    """A pick, or the side a read leans to, for the other side of the game (8.64.0)."""
+    return dict(bet, side=OTHER_SIDE.get(bet.get("side"), bet.get("side"))) \
+        if isinstance(bet, dict) else bet
+
+
+def turned_read(read):
+    """A kept read, or a first pick, with its sides changed over (8.64.0): the bet, the side it
+    leans to, its projected score, its fair line and what each source said."""
+    out = dict(read)
+    for key in ("pick", "lean", "flag"):
+        if read.get(key):
+            out[key] = turned_bet(read[key])
+    if read.get("proj"):
+        out["proj"] = list(read["proj"])[::-1]
+    if isinstance(read.get("fair"), dict):
+        out["fair"] = turned_line(read["fair"])
+    if isinstance(read.get("src"), dict):
+        out["src"] = {name: ([None if said[0] is None else 0 - said[0]] + list(said[1:])
+                             if isinstance(said, list) and said else
+                             0 - said if name in ("rest", "news") else said)
+                      for name, said in read["src"].items()}
+    return out
+
+
+def turn_entry(entry, then=None):
+    """A game's entry with its sides changed over, in place (8.64.0): all of it, or only what
+    `then` says of the time it was kept at (an entry of before 8.64.0, turned_then). Its grade
+    goes, to be made again."""
+    def turned(part):
+        return then is None or then((part or {}).get("t"))
+    entry["history"] = [turned_line(snap) if turned(snap) else snap
+                        for snap in entry.get("history") or []]
+    if isinstance(entry.get("line"), dict) and turned(None):
+        entry["line"] = turned_line(entry["line"])
+    if isinstance(entry.get("fair"), dict) and turned(entry["fair"]):
+        entry["fair"] = turned_line(entry["fair"])
+    if entry.get("trail"):
+        entry["trail"] = [turned_row(row) if turned({"t": row[0]}) else row
+                          for row in entry["trail"]]
+    for key in ("read", "first", "flagged"):
+        if isinstance(entry.get(key), dict) and turned(entry[key]):
+            entry[key] = turned_read(entry[key])
+    snap = entry.get("snap")
+    if isinstance(snap, dict) and isinstance(snap.get("prob"), dict) and turned(snap):
+        entry["snap"] = dict(snap, prob={OTHER_SIDE.get(side, side): name
+                                         for side, name in snap["prob"].items()})
+    if then is None and isinstance(entry.get("close"), dict):
+        entry["close"] = turned_line(entry["close"])    # else kept off the final itself
+    entry.pop("graded", None)
+
+
+def turned_then(entry, event):
+    """For an entry kept before 8.64.0, which does not say whose its numbers are: a function of
+    a time (None: the last line's), True where what it held then is for the other side of the
+    game as ESPN has it now - or None where nothing in it is. Its last line tells by the
+    favourite it names ("AUB -22.5"), or the match-up it was first seen under; before that, a
+    big spread that went over to the other side at much the same size."""
+    away, home = (str((event.get(side) or {}).get("abbr") or "") for side in ("away", "home"))
+    seen = re.split(r" (?:@|VS|v) ", str(entry.get("matchup") or ""))
+    if not away or not home or away == home or len(seen) != 2 or \
+            not (seen == [home, away] or (seen == [away, home] and event.get("neutral"))):
+        return None
+    line = entry.get("line") or {}
+    named = str(line.get("details") or "").split(" ")[0]
+    last = seen == [home, away]
+    if named in (away, home) and line.get("favorite") in OTHER_SIDE:
+        last = line["favorite"] != ("home" if named == home else "away")
+    turns, before = [], None
+    for snap in entry.get("history") or []:
+        now = snap.get("spread")
+        if before and now and (before > 0) != (now > 0) and \
+                min(abs(before), abs(now)) >= TURNED_CLEAR and \
+                abs(abs(before) - abs(now)) <= TURNED_NEAR:
+            turns.append(snap.get("t") or 0)
+        before = now if now else before
+    if not last and not turns:
+        return None
+
+    def then(when):
+        after = sum(1 for turn in turns if when is not None and turn > when)
+        return last != bool(after % 2)
+    return then
+
+
 class LineBook:
     """Pre-game lines, remembered across refreshes and restarts.
 
@@ -8504,12 +8665,20 @@ class LineBook:
             if not isinstance(mine, dict):
                 self.games[key] = theirs
                 continue
+            if mine.get("sides") and theirs.get("sides") == mine["sides"][::-1]:
+                turn_entry(theirs)          # 8.64.0: kept before ESPN changed the sides over
             # 8.16.0: the newer fair line, the earlier first pick, a close
-            for field, newer in (("fair", True), ("first", False), ("snap", False)):
+            for field, newer in (("fair", True), ("first", False), ("snap", False),
+                                 ("flagged", False)):
                 own, other = mine.get(field), theirs.get(field)
                 if isinstance(other, dict) and (not isinstance(own, dict) or (
                         (other.get("t") or 0) > (own.get("t") or 0)) == newer):
                     mine[field] = other
+            # 8.64.0: the line's trail as both saw it, in order
+            rows = {row[0]: row for row in (theirs.get("trail") or []) + (mine.get("trail") or [])}
+            if rows:
+                trail = [rows[when] for when in sorted(rows)]
+                mine["trail"] = trail[:1] + trail[1:][1 - TRAIL_KEPT:]
             other = theirs.get("close")
             if isinstance(other, dict) and (not isinstance(mine.get("close"), dict) or (
                     mine["close"].get("src") == "espn" and other.get("src") != "espn")):
@@ -8556,9 +8725,35 @@ class LineBook:
     def get(self, league, event_id):
         return self.games.get(self.key(league, event_id))
 
+    def facing(self, league, event):
+        """A game's entry with its numbers on the sides the game has now (8.64.0): turned over
+        (turn_entry) where ESPN has changed the home team since they were kept, its start
+        moved where the game's has been. None without one."""
+        entry = self.games.get(self.key(league, event.get("id")))
+        if not isinstance(entry, dict):
+            return None
+        sides = event_sides(event)
+        if sides and entry.get("sides") != sides:
+            then = None
+            turn = entry.get("sides") == sides[::-1]
+            if not entry.get("sides"):
+                then = turned_then(entry, event)
+                turn = then is not None
+            if turn:
+                turn_entry(entry, then)
+                entry["matchup"] = event.get("short_name") or entry.get("matchup") or ""
+                self.version += 1
+            entry["sides"] = sides
+            self.dirty = True
+        if event.get("date") and entry.get("kickoff") != event["date"] and \
+                parse_iso(event["date"]):
+            entry["kickoff"] = event["date"]
+            self.dirty = True
+        return entry
+
     def _entry(self, league, event):
         key = self.key(league, event["id"])
-        entry = self.games.get(key)
+        entry = self.facing(league, event)
         if entry is None:
             entry = {
                 "league": league,
@@ -8570,6 +8765,8 @@ class LineBook:
                 "closed": False,
                 "source": "",
             }
+            if event_sides(event):
+                entry["sides"] = event_sides(event)
             self.games[key] = entry
         return entry
 
@@ -8592,7 +8789,7 @@ class LineBook:
 
     def close(self, league, event):
         """Game has started: whatever we hold now is the closing line."""
-        entry = self.games.get(self.key(league, event["id"]))
+        entry = self.facing(league, event)
         if entry and not entry.get("closed"):
             entry["closed"] = True
             self.dirty = True
@@ -8615,11 +8812,22 @@ class LineBook:
                     now - (own.get("t") or 0) >= FAIR_REFRESH:
                 entry["fair"] = dict(fair, t=now)
                 self.dirty = True
-        if read.get("pick") and not entry.get("first"):
-            entry["first"] = {"t": read.get("t") or int(time.time()), "pick": read["pick"]}
-            if read.get("v"):
-                entry["first"]["v"] = read["v"]        # 8.22.0: the sportst that made it
-            self.dirty = True
+            # 8.64.0: and how it went from read to read, the first row always kept
+            trail, row = entry.get("trail") or [], trail_row(fair, now, read.get("from"))
+            if trail_moved(trail[-1] if trail else None, row):
+                entry["trail"] = trail[:1] + (trail[1:] + [row])[1 - TRAIL_KEPT:] \
+                    if trail else [row]
+                self.dirty = True
+        # 8.64.0: and with the pick, the fair line and what each source said when
+        # it was made, so its edge can be told apart later; the first bet the
+        # rules held back, to see what they were worth
+        for kind, field in (("pick", "first"), ("flag", "flagged")):
+            if read.get(kind) and not entry.get(field):
+                entry[field] = {"t": read.get("t") or int(time.time()), kind: read[kind]}
+                for key in ("v", "fair", "from", "src", "books"):   # v: 8.22.0, who made it
+                    if read.get(key):
+                        entry[field][key] = read[key]
+                self.dirty = True
         # 8.18.0: the news as sportst first saw it, for game_news to tell what
         # has broken since; the read itself is kept without it
         snap = read.get("snap")
@@ -8642,8 +8850,8 @@ class LineBook:
         an older copy); kept for the record (LineBook.record), and the one
         kept stands while the score cannot settle it. 8.24.2: the read as
         it stands (standing_read): the first pick made on the game is the
-        bet graded."""
-        entry = self.games.get(self.key(league, event.get("id")))
+        bet graded. 8.64.0: on the game's own sides (facing)."""
+        entry = self.facing(league, event)
         if not entry or not entry.get("read"):
             return None
         graded = grade_read(standing_read(entry), event, league, self.closing(entry),
@@ -8678,7 +8886,8 @@ class LineBook:
         wanting grading (regrade_due; 8.24.2): {day: [the games' keys]},
         each game under every day ESPN may list it on (grade_days_of), once
         GRADE_AFTER hours have passed since its start; today's and the keys
-        in `skip` left out. For App.grade_past."""
+        in `skip` left out. For App.grade_past. 8.64.0: and those whose
+        closing line is still to be looked for (close_due)."""
         now = now or time.time()
         today = Date.today()
         out = {}
@@ -8687,7 +8896,7 @@ class LineBook:
                 continue
             kickoff = parse_iso(entry.get("kickoff"))
             if not kickoff or kickoff.timestamp() > now - GRADE_AFTER * 3600 or \
-                    not regrade_due(entry):
+                    not (regrade_due(entry) or close_due(entry)):
                 continue
             for day in grade_days_of(kickoff.timestamp()):
                 if day < today:
@@ -8699,7 +8908,7 @@ class LineBook:
         against (fair_close's shape): Action Network's closing consensus, or
         where its board has no such game the line ESPN left on it (src
         'espn'), which never takes a consensus close's place."""
-        entry = self.games.get(self.key(league, event.get("id")))
+        entry = self.facing(league, event)
         if not entry or not close or not entry.get("read"):
             return
         if src == "espn" and (entry.get("close") or {}).get("src") == "consensus":
@@ -8709,6 +8918,14 @@ class LineBook:
             entry["close"] = close
             self.dirty = True
             self.version += 1
+
+    def close_looked(self, league, event_id, now=None):
+        """Action Network's board of a graded game's day has been read for its close (8.64.0):
+        whether it had one or not, it is not asked for again (close_due)."""
+        entry = self.games.get(self.key(league, event_id))
+        if isinstance(entry, dict) and not entry.get("board"):
+            entry["board"] = int(now or time.time())
+            self.dirty = True
 
     def records(self):
         """Every graded game the book holds, small (track_entry): the track
@@ -8781,6 +8998,8 @@ def attach_lines(events, league, book, fetch_core=None, selected_id=None):
     moved = []
     for event in events:
         raw = event.get("line_raw")
+        if book is not None and event.get("id"):
+            book.facing(league, event)          # 8.64.0: its entry on the sides it has now
         if event["state"] == "pre":
             if raw:
                 if book is not None and book.observe(league, event, raw):
@@ -8808,6 +9027,7 @@ def attach_lines(events, league, book, fetch_core=None, selected_id=None):
             event["line_source"] = "closing" if line else ""
         entry = book.get(league, event["id"]) if book else None
         event["line_history"] = (entry or {}).get("history") or []
+        event["line_trail"] = (entry or {}).get("trail") or []      # 8.64.0
         event["line_origin"] = (entry or {}).get("source") or ""
         event["upset"] = upset_state(event, league)
     return moved
@@ -17189,6 +17409,20 @@ def read_of(row):
     fair = fair_close(model.get("fair"))
     if fair:
         read["fair"] = fair             # 8.16.0: the fair line it read from
+        whose = (model["fair"].get("sources") or [None])[0]
+        if whose:
+            read["from"] = whose        # 8.64.0: and whose numbers those are
+    said = read_sources(model)
+    if said:
+        read["src"] = said              # 8.64.0: what each source said
+    best = row.get("best")
+    if not pick and best and best.get("warn"):
+        # 8.64.0: the bet a rule held back, and which (explain_edge, line_against)
+        read["flag"] = {key: (round(best[key], 4) if isinstance(best.get(key), float)
+                              else best.get(key)) for key in FLAG_KEYS}
+    bet = pick or read.get("flag")
+    if bet and row.get("books"):
+        read["books"] = book_prices(row["books"], bet)      # 8.64.0
     # 8.18.0: the news it read with, and what it saw of the news (kept once,
     # at the game's first read: LineBook.keep_read)
     news = [item["text"] for item in model.get("news") or []][:NEWS_SHOWN]
@@ -17197,6 +17431,44 @@ def read_of(row):
     if row.get("snap"):
         read["snap"] = row["snap"]
     return read
+
+
+FLAG_KEYS = ("kind", "side", "line", "price", "book", "ev", "p", "why")
+
+
+def book_prices(books, bet):
+    """Every book's and exchange's number and price on one bet, small, for the line book
+    (8.64.0): {"DK": [3.5, -110], ...}, the number as the bet's side has it - so a review can
+    tell who had moved when sportst bet, and who had been left behind."""
+    kind, side, out = bet["kind"], bet["side"], {}
+    for name, line in books.items():
+        number = None
+        if kind == "ml":
+            price = line.get(f"{side}_ml")
+        elif kind == "spread":
+            number, price = line.get("spread"), line.get(f"spread_{side}_price")
+            number = 0 - number if number is not None and side == "away" else number
+        else:
+            number, price = line.get("total"), line.get(f"{side}_price")
+        if number is not None or price is not None:
+            out[BOOK_SHORT.get(name, name)] = [number, price]
+    return out
+
+
+def read_sources(model):
+    """What each source said of a game, small, for the line book (8.64.0): {"espn", "rating",
+    "stats": [the home margin, the total], "rest", "news" (the home margin's whole move),
+    "wind" (the total's)} - so a review can tell which of them the line went on to follow."""
+    out = {}
+    for name, value, *_ in model.get("components") or []:
+        if name != "market" and isinstance(value, (int, float)):
+            out[name] = [round(value, 2), None]
+    for name, value in model.get("read_totals") or []:
+        if isinstance(value, (int, float)):
+            out[name] = [(out.get(name) or [None])[0], round(value, 2)]
+    for move in model.get("moves") or []:
+        out[move["kind"]] = round(out.get(move["kind"], 0) + move["full"], 3)
+    return out
 
 
 def same_read(old, new):
@@ -17248,6 +17520,21 @@ def regrade_due(entry):
     if not ((entry.get("first") or {}).get("pick")):
         return False
     return graded.get("result") == "pass" or graded.get("clv") != graded.get("first_clv")
+
+
+def close_due(entry):
+    """Whether a graded game's closing line is still to be looked for (8.64.0). A final sportst
+    sees come in is graded that minute, on the last fair line it read or on none: Action
+    Network's closing consensus was never asked for unless the Betting results were opened on
+    the day, so most games never had it. Each graded game without one now has its day's board
+    read once (App.grade_past, LineBook.close_looked), and so has each one kept before 8.64.0,
+    whose sides are to be checked (LineBook.facing)."""
+    if not isinstance(entry, dict) or entry.get("board"):
+        return False
+    graded = entry.get("graded")
+    if not isinstance(graded, dict) or graded.get("result") == "void":
+        return False
+    return not entry.get("sides") or (entry.get("close") or {}).get("src") != "consensus"
 
 
 def grade_days_of(start):
@@ -17326,13 +17613,14 @@ def betting_row(event, league, game, markets, table, summary, mode, top, min_edg
     league's adjusted ratings ("ratings"), ESPN's predictor ("predictor").
     8.16.0: the fair line (fair_market) is what sportst reads from, and
     every bet is priced at a real book's line (bet_places): in avg mode at
-    each of the books averaged, the line shown still their average."""
+    each of the books averaged, the line shown still their average. 8.64.0:
+    "waiting" in extra: some of it is still on its way, and no bet is made."""
     books = dict(game["books"]) if game else {}
     sellers = book_sellers(books)
     espn = espn_line_as_book(event.get("line") or event.get("line_raw"))
     market = books.get("Consensus") or average_lines(list(sellers.values())) or espn
     kalshi = match_kalshi(event, markets) if markets else None
-    fair = fair_market(books, espn, league, kalshi)
+    fair = fair_market(books, espn, league, kalshi, lead=True)
     if mode == "avg":
         shown = average_lines([sellers[n] for n in top if n in sellers]) or \
             average_lines(list(sellers.values())) or espn
@@ -17360,11 +17648,17 @@ def betting_row(event, league, game, markets, table, summary, mode, top, min_edg
                          public, fair=fair, extra=extra)
     bets = bet_options(event, league, model, [c for c in candidates if c],
                        "one" if len(candidates) == 1 else "best", min_edge)
+    waiting = bool(extra.get("waiting"))
+    for bet in bets if waiting else ():
+        # 8.64.0: no bet, nor a reason against one, before all it is read from has come
+        if bet["stars"] or bet["warn"]:
+            bet.update(stars=0, stake=0.0, warn=True, why="wait", reason=WAIT_WORDS)
     pick = best_pick(bets)
     if pick:
         pick["why"] = pick_why(pick, model)          # 8.18.0
         pick["level"] = BETTING.level                # 8.25.0: the aggressiveness it took
     return {"event": event, "line": shown, "market": market, "books": books, "snap": snap,
+            "waiting": waiting,
             "espn_line": espn, "model": model, "bets": bets, "pick": pick,
             "best": bets[0] if bets else None, "kalshi": kalshi, "fair": fair,
             "public": public, "loading": False,
@@ -36851,8 +37145,10 @@ SIGMA_SLOPE = {"cbb": 0.055, "wcbb": 0.02}
 READ_WEIGHTS = {
     "cbb": {"margin": {"rating": (0.17, 0.0), "espn": (0.06, 0.0), "stats": (0.0, 0.0)},
             "total": {"rating": (0.2, 0.0), "stats": (0.0, 0.0)}},
-    "wcbb": {"margin": {"espn": (0.5, 0.14), "rating": (0.0, 0.0), "stats": (0.0, 0.0)},
-             "total": {"rating": (0.3, 0.15), "stats": (0.0, 0.0)}},
+    # 8.64.0: the women's refitted by the hour to where the lines closed in December 2026 and
+    # tried on the week after, where they came nearer the close; Torvik's total moved no line
+    "wcbb": {"margin": {"espn": (0.4, 0.1), "rating": (0.0, 0.0), "stats": (0.0, 0.0)},
+             "total": {"rating": (0.0, 0.0), "stats": (0.0, 0.0)}},
     "nba": {"margin": {"espn": (0.1, 0.0), "stats": (0.0, 0.0)},
             "total": {"espn": (0.1, 0.0), "stats": (0.2, 0.0)}},
     "wnba": {"margin": {"espn": (0.1, 0.0), "stats": (0.0, 0.0)},
@@ -36870,12 +37166,30 @@ READ_WEIGHTS = {
 }
 READ_WEIGHTS_OTHER = {"margin": {"espn": (0.05, 0.0), "stats": (0.05, 0.0)},
                       "total": {"stats": (0.05, 0.0)}}
+# 8.64.0: the share of all that which counts, and of the moves still to come (rest, the wind,
+# the news), league by league. The weights were fitted from the open to the close, but sportst
+# reads most games hours after the open, the market having moved already: held against where
+# its own reads' lines closed, no more than a quarter of what these numbers claimed over the
+# price came true outside college basketball, whose weights are fitted by the hour. An edge in
+# the price itself counts in full, as before: that part held up.
+READ_SHARE = {"cbb": 1.0, "wcbb": 1.0}
+READ_SHARE_OTHER = 0.25
 OPEN_HOURS = 12
 # where no market prices a game (the AHL, the minors, college softball), the
 # reads alone, each counting the same
 ALONE_WEIGHTS = {"espn": 1.0, "rating": 1.0, "stats": 1.0}
 # the exchanges' share of the fair line where they price a game (8.16.0)
 FAIR_EXCHANGE_SHARE = 0.5
+# 8.64.0: the books that move first. The consensus is an average, so it comes after them: over
+# every price six books posted on 174 games of two days, it went a quarter of the way to where
+# DraftKings, FanDuel and BetMGM each stood within eight hours, and next to nothing toward
+# BetRivers and Caesars, which only follow. Moved LEAD_SHARE of the way to each of the three it
+# foretold its own spread and total of some hours later better than it did as it stood, in
+# football, college basketball and hockey; not in the NBA, nor on a winner's price, so there it
+# stands as it is.
+LEAD_BOOKS = ("DraftKings", "FanDuel", "BetMGM")
+LEAD_SHARE = 1 / 6
+LEAD_LEAGUES = ("nfl", "cfb", "cbb", "wcbb", "nhl")
 # a sportsbook's two prices whose chances add up to less than this leave it
 # no margin: two lines mixed, not one (line_chances)
 MIXED_LINE_SUM = 0.99
@@ -37364,18 +37678,19 @@ def average_lines(lines):
 
 
 def espn_line_as_book(line):
-    """An ESPN scoreboard line in the Betting tab's shape. A line with a
-    draw (soccer, 8.0.0) keeps it and the prices of its spread and
-    total, which the three-way model reads."""
+    """An ESPN scoreboard line in the Betting tab's shape: its numbers, the
+    draw's price where it has one (soccer, 8.0.0) and the prices ESPN gives
+    with its spread and total (8.64.0: in every league, not soccer's alone;
+    a puck line of -218 was read as one of -110)."""
     if not line:
         return None
     book = {"book": line.get("provider") or "ESPN", "spread": line.get("spread"),
             "spread_home_price": None, "spread_away_price": None,
             "total": line.get("total"), "over_price": None, "under_price": None,
             "away_ml": line.get("away_ml"), "home_ml": line.get("home_ml")}
+    book.update({k: v for k, v in (line.get("prices") or {}).items() if v is not None})
     if line.get("draw_ml") is not None:
         book["draw_ml"] = line["draw_ml"]
-        book.update({k: v for k, v in (line.get("prices") or {}).items() if v is not None})
     return book
 
 
@@ -37436,7 +37751,7 @@ def same_number_only(league):
 
 # -- 8.19.0: each sport's score shape ---------------------------------------------
 #
-# The NFL's finals land on some margins far more often than a bell curve
+# Football's finals land on some margins far more often than a bell curve
 # says - 3 (a field goal) and 7 (a touchdown) above all, then 14, 24 and 28
 # - and on 1, 2, 4, 5, 8, 9 and 11 to 13 less. KEY_WEIGHTS[league][k]
 # multiplies the bell curve's chance of a final margin of k either way (k
@@ -37452,6 +37767,14 @@ KEY_WEIGHTS = {
     "nfl": (0.08, 0.56, 0.58, 1.95, 0.68, 0.56, 0.94, 1.27, 0.63, 0.23, 0.84, 0.37, 0.33,
             0.46, 1.05, 0.36, 0.58, 0.92, 0.70, 0.34, 0.69, 0.96, 0.49, 0.62, 1.15, 0.74,
             0.65, 0.81, 1.39, 0.60, 0.65),
+    # 8.64.0: college football's, fitted the same way on MODEL's sigma (15.5) on 2,710 games of
+    # 2024-2026 against Action Network's closing consensus: 3 and 7 come up twice as often as
+    # the bell curve says. Fitted on 2024-2025 and tried on 2026 (920 games) it fits the finals
+    # 0.11 nats a game better (+/- 0.01), and covering half a point to three points from the
+    # closing number no worse anywhere
+    "cfb": (0.34, 1.00, 0.82, 2.28, 0.99, 0.76, 0.87, 1.96, 0.90, 0.43, 1.24, 0.78, 0.61, 0.57,
+            1.25, 0.63, 0.70, 1.35, 0.86, 0.83, 0.66, 1.45, 0.76, 0.71, 1.35, 0.89, 0.69, 1.04,
+            1.65, 0.75, 0.50),
 }
 KEY_SPAN = 70                   # the margins either way the curve is summed over
 KEY_SHOWN = (3, 7, 10, 14)      # the margins the read card names
@@ -37525,15 +37848,30 @@ def key_margin(league, spread, cover):
     if hit is not None:
         return hit
     cover = clamp(cover, 0.001, 0.999)
-    lo, hi = -spread - 45.0, -spread + 45.0
-    for _ in range(36):
-        mid = (lo + hi) / 2
+
+    def past(mid):
         win, push = curve_parts(key_curve(league, mid, keep=False) + (KEY_SPAN,), spread)
-        if (win / (1 - push) if push < 1 else 0.5) < cover:
+        return (win / (1 - push) if push < 1 else 0.5) - cover
+    # 8.64.0: from the bell curve's own centre along the line through the last two tries, halving
+    # only where that leaves the bracket, to key_curve's four decimals - some five curves, not
+    # 36, now that a college football week has sixty games to price
+    lo, hi = -spread - 45.0, -spread + 45.0
+    mid = clamp(MODEL[league]["sigma"] * norm_ppf(cover) - spread, lo + 1, hi - 1)
+    last, said = None, None
+    for _ in range(40):
+        got = past(mid)
+        if got < 0:
             lo = mid
         else:
             hi = mid
-    found = _KEY_CACHE[key] = (lo + hi) / 2
+        step = (got * (mid - last) / (got - said)) if last is not None and got != said else \
+            got * MODEL[league]["sigma"] * 2.5
+        last, said, mid = mid, got, mid - step
+        if not lo < mid < hi:
+            mid = (lo + hi) / 2
+        if abs(mid - last) < 5e-5:
+            break
+    found = _KEY_CACHE[key] = mid
     return found
 
 
@@ -37710,6 +38048,87 @@ def puck_goals(league, total):
     return found
 
 
+def puck_totals(league, goals, keep=True):
+    """The chance of each number of goals a game ends on, 0 up, on hockey's curve (8.64.0): its
+    regulation goals two even Poisson counts of `goals` in all, then the late ones PUCK_SHAPE
+    gives a game within three goals and the one that settles a game past regulation. A game past
+    regulation is won by one, so hockey ends on five or seven goals twice as often as on six
+    (22.5%, 19.9% and 10.9% of 3,163 NHL games of 2024-2026; this curve says 21.5%, 19.4% and
+    10.9%), which no bell curve does: between 5.5 and 6.5 the over's chance moves 10 points, not
+    the bell curve's 16."""
+    goals = round(goals, 4)
+    key = ("puck-totals", league, goals)
+    hit = _KEY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    e1, t1, e2, t2, e3, _ = PUCK_SHAPE[league]
+    # by how far apart regulation's last minutes find the sides: no goal more, one, two
+    late = {0: (0.0, 1.0, 0.0), 1: (1 - e1 - t1, e1, t1), 2: (1 - e2 - t2, e2 + t2, 0.0),
+            3: (1 - e3, e3, 0.0)}
+    lam = max(0.05, goals / 2)
+    side, p = [], math.exp(-lam)
+    for k in range(PUCK_MOST + 1):
+        side.append(p)
+        p *= lam / (k + 1)
+    out = [0.0] * (2 * PUCK_MOST + 3)
+    for h, p in enumerate(side):
+        for a, q in enumerate(side):
+            for more, share in enumerate(late.get(abs(h - a), (1.0,))):
+                out[h + a + more] += p * q * share
+    scale = sum(out) or 1.0
+    out = tuple(p / scale for p in out)
+    if keep:
+        if len(_KEY_CACHE) > KEY_KEPT:
+            _KEY_CACHE.clear()
+        _KEY_CACHE[key] = out
+    return out
+
+
+def puck_over(league, goals, number, keep=True):
+    """(the over's chance at `number`, a push left out, and the chance of that push) with
+    `goals` in regulation on hockey's curve (8.64.0, puck_totals)."""
+    chances = puck_totals(league, goals, keep)
+    over = sum(p for k, p in enumerate(chances) if k > number)
+    push = chances[int(number)] if number == int(number) and 0 <= number < len(chances) else 0.0
+    return (over / (1 - push) if push < 1 else 0.5), push
+
+
+def puck_total_goals(league, number, over):
+    """The regulation goals at which hockey's curve goes over `number` with chance `over`, a
+    push left out (8.64.0), found by halving."""
+    key = ("puck-total", league, number, round(over, 5))
+    hit = _KEY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    want = clamp(over, 0.002, 0.998)
+    lo, hi = 0.5, 14.0
+    for _ in range(24):
+        mid = (lo + hi) / 2
+        if puck_over(league, mid, number, keep=False)[0] < want:
+            lo = mid
+        else:
+            hi = mid
+    found = _KEY_CACHE[key] = round((lo + hi) / 2, 4)
+    return found
+
+
+def puck_mean(league, goals):
+    """A game's goals on average with `goals` in regulation (8.64.0): 5.9 where the line is an
+    even 5.5 (games closed there had 5.90), as the high scores run further than the low."""
+    return sum(k * p for k, p in enumerate(puck_totals(league, goals)))
+
+
+def puck_total_centre(model, league):
+    """The regulation goals of sportst's read, for its totals on hockey's curve (8.64.0): where
+    the fair line's own over puts them, moved as far as sportst's total is from the fair one;
+    with no fair total, what makes sportst's the average."""
+    fair, total = model.get("fair") or {}, model.get("total")
+    number, over, mean = fair.get("total"), fair.get("po"), fair.get("mean_total")
+    if number is None or over is None or mean is None:
+        return puck_goals(league, total)
+    return puck_total_goals(league, number, over) + (total - mean if total is not None else 0.0)
+
+
 def puck_mu(league, goals, spread=None, cover=None, win=None):
     """The regulation lean (mu) at which hockey's curve gives the home side
     chance `cover` to cover `spread`, pushes aside, or chance `win` to win
@@ -37739,12 +38158,13 @@ def puck_mu(league, goals, spread=None, cover=None, win=None):
 
 
 def puck_total_of(chances, league):
-    """A line's mean goals from its total and the over's chance (8.19.0)."""
+    """A line's goals for the puck line's curve, from its total and the over's chance on the bell
+    curve (8.19.0), which PUCK_SHAPE was fitted with; totals have a curve of their own (8.64.0,
+    puck_totals: tried here too, it priced the puck line a little worse)."""
     total, over = chances.get("total"), chances.get("po")
     if total is None:
         return chances.get("mean_total")
-    return chances.get("mean_total") or total + total_sigma(league) * norm_ppf(
-        over if over is not None else 0.5)
+    return total + total_sigma(league) * norm_ppf(over if over is not None else 0.5)
 
 
 def shaped(league):
@@ -37794,8 +38214,7 @@ def line_chances(line, league, posted=False):
     "three": (away, draw, home) where a draw is priced, "spread" and "pc":
     the home side's chance to cover it, "total" and "po": the over's} - the
     vig taken out of each pair of prices; an exchange's prices as posted
-    (posted). A spread or total with no prices (ESPN's line) is an even
-    bet."""
+    (posted). A spread or total posted without prices is an even bet."""
     if not line:
         return {}
     prices = (line.get("posted") or line) if posted else line
@@ -37830,7 +38249,7 @@ def line_chances(line, league, posted=False):
             out["po"] = over if over is not None else (None if posted else 0.5)
     if league in PUCK_SHAPE and out.get("spread") is not None and not posted and \
             no_vig(prices.get("spread_away_price"), prices.get("spread_home_price"))[1] is None:
-        # 8.19.0: a puck line posted without prices (ESPN's) is no even
+        # 8.19.0: a puck line posted without prices is no even
         # bet: its chance is what the winner's price and the total make it
         curve = line_curve({key: out[key] for key in ("ph", "total", "po") if key in out},
                            league)
@@ -37862,6 +38281,9 @@ def chance_at(chances, league, key, number):
             return None
         win, push = curve_parts(curve, number)
         return win / (1 - push) if push < 1 else 0.5
+    if key == "po" and league in PUCK_SHAPE:
+        # 8.64.0: on how hockey games end, not the bell curve
+        return puck_over(league, puck_total_goals(league, own, p), number)[0]
     if same_number_only(league):
         return None
     if key == "pc":
@@ -37869,7 +38291,20 @@ def chance_at(chances, league, key, number):
     return move_chance(p, (own - number) / total_sigma(league))
 
 
-def fair_market(books, espn_line, league, kalshi=None):
+def lead_chances(base, books, league):
+    """The consensus's chances on its spread and its total (line_chances) moved LEAD_SHARE of
+    the way to each of the LEAD_BOOKS' own at the same number (8.64.0): {"pc", "po"}."""
+    out = {}
+    for key, number in (("pc", "spread"), ("po", "total")):
+        own = base.get(key)
+        if own is not None:
+            theirs = [chance_at(line_chances(books.get(name), league), league, key,
+                                base.get(number)) for name in LEAD_BOOKS]
+            out[key] = own + LEAD_SHARE * sum(p - own for p in theirs if p is not None)
+    return out
+
+
+def fair_market(books, espn_line, league, kalshi=None, lead=False):
     """The fair line on a game (8.16.0): {"line": the books' line it is read
     at (Action Network's consensus, else the sportsbooks' average, else
     ESPN's), "spread", "pc" (the home side's chance to cover it), "total",
@@ -37879,8 +38314,10 @@ def fair_market(books, espn_line, league, kalshi=None):
     the books' with the vig taken out, blended FAIR_EXCHANGE_SHARE with the
     exchanges' (Kalshi's and Polymarket's prices on Action Network, Kalshi's
     own winner market where that has none) where they price it, an exchange's
-    number moved to the books' on the bell curve (chance_at). None with no
-    price at all."""
+    number moved to the books' on the bell curve (chance_at). lead (8.64.0):
+    for a game still to start, the consensus moved toward the books that move
+    first (lead_chances); a closing line is the consensus alone. None with
+    no price at all."""
     books = books or {}
     sellers = book_sellers(books)
     line = books.get("Consensus") or average_lines(list(sellers.values())) or espn_line
@@ -37901,6 +38338,8 @@ def fair_market(books, espn_line, league, kalshi=None):
     if not base and not exchanges:
         return None
     ref = dict(base)
+    if lead and where == "consensus" and league in LEAD_LEAGUES:
+        ref.update(lead_chances(base, books, league))
     for _, chances in exchanges:
         for key in ("spread", "total"):
             if ref.get(key) is None and chances.get(key) is not None:
@@ -37975,8 +38414,9 @@ def fair_market(books, espn_line, league, kalshi=None):
                 continue
             fair["says"].append((name, said))
     if total is not None:
-        fair["mean_total"] = total + total_sigma(league) * norm_ppf(
-            fair["po"] if fair["po"] is not None else 0.5)
+        over = fair["po"] if fair["po"] is not None else 0.5
+        fair["mean_total"] = puck_mean(league, puck_total_goals(league, total, over)) \
+            if league in PUCK_SHAPE else total + total_sigma(league) * norm_ppf(over)
     return fair
 
 
@@ -38001,8 +38441,8 @@ def fair_chance(close, kind, side, number, league):
     """The chance a fair line (fair_close) gives one bet (8.16.0): a
     moneyline side's, a spread side's at the bet's number, the over's or the
     under's - moved along the bell curve from the line's own number where
-    the bet's is another (in hockey, baseball and soccer only at the same
-    number). None where it cannot tell."""
+    the bet's is another (hockey's on its own curves, 8.19.0 and 8.64.0; in
+    baseball and soccer only at the same number). None where it cannot tell."""
     if not close:
         return None
     if kind == "ml":
@@ -38045,6 +38485,10 @@ def clv_of(bet, close, league):
         # 8.19.0: a push on the close's own curve gives the stake back
         push = push_chance(line_curve(close, league), "spread", bet.get("side"),
                            bet.get("line"))
+    elif bet.get("kind") == "total" and league in PUCK_SHAPE:
+        # 8.64.0: a total on a whole number too
+        push = puck_over(league, puck_total_goals(league, close["total"], close["po"]),
+                         bet["line"])[1]
     return bet_worth(p, dec, push)
 
 
@@ -38060,11 +38504,17 @@ def read_weight(league, market, name, hours):
     """How much one read moves sportst's line off the fair one (8.16.0):
     READ_WEIGHTS' weight for the league, the market ('margin' or 'total')
     and the read, from its weight OPEN_HOURS or more before the start to
-    its weight at the start, in a straight line."""
+    its weight at the start, in a straight line; 8.64.0: the league's share
+    of it (read_share)."""
     table = READ_WEIGHTS.get(league) or READ_WEIGHTS_OTHER
     early, late = (table.get(market) or {}).get(name, (0.0, 0.0))
     share = clamp((hours or 0.0) / OPEN_HOURS, 0.0, 1.0)
-    return late + (early - late) * share
+    return (late + (early - late) * share) * read_share(league)
+
+
+def read_share(league):
+    """How much of sportst's own numbers counts in a league (8.64.0, READ_SHARE)."""
+    return READ_SHARE.get(league, READ_SHARE_OTHER)
 
 
 # -- 8.16.0: ESPN's predicted margin ----------------------------------------------
@@ -39530,21 +39980,22 @@ def game_news(event, league, summary, report, seen=None, now=None):
 def expected_moves(event, league, out, fair, open_fair, hours, weather, news):
     """What still has to come of each move sportst expects in a game's line
     before the close (8.18.0): [{"market": 'margin' (the home margin: rest,
-    news) or 'total' (the wind), "kind", "full", "left" (move_left's),
-    "words"}]. `out` holds each side's rest (game_adjustments')."""
-    moves = []
+    news) or 'total' (the wind), "kind", "full", "left" (move_left's; 8.64.0:
+    the league's share of it, read_share), "words"}]. `out` holds each side's
+    rest (game_adjustments')."""
+    moves, share = [], read_share(league)
     m_open = (open_fair or {}).get("margin")
     m_now = (fair or {}).get("margin")
     moved = m_now - m_open if m_open is not None and m_now is not None else None
     full, words = rest_move(event, league, out.get("rest"), (fair or {}).get("ph"))
     if full:
         moves.append({"market": "margin", "kind": "rest", "full": full,
-                      "left": move_left(full, hours, moved), "words": words})
+                      "left": share * move_left(full, hours, moved), "words": words})
     priced = [item for item in news or [] if item.get("new") and item.get("cost")]
     if priced:
         full = sum(item["cost"] for item in priced)
         moves.append({"market": "margin", "kind": "news", "full": full,
-                      "left": move_left(full, hours, moved),
+                      "left": share * move_left(full, hours, moved),
                       "words": ", ".join(item["text"] for item in priced[:2])})
     full, words = wind_move(league, weather)
     if full:
@@ -39552,7 +40003,7 @@ def expected_moves(event, league, out, fair, open_fair, hours, weather, news):
         t_now = (fair or {}).get("mean_total")
         gone = t_now - t_open if t_open is not None and t_now is not None else None
         moves.append({"market": "total", "kind": "wind", "full": full,
-                      "left": move_left(full, hours, gone), "words": words})
+                      "left": share * move_left(full, hours, gone), "words": words})
     return moves
 
 
@@ -39589,7 +40040,7 @@ def market_chance(model, league, kind, side, number, moves=True):
         mean = fair.get("mean_total")
         if mean is None or side not in ("over", "under"):
             return None
-        over = over_chance({"total": mean + shift_t}, league, number)
+        over = over_chance({"fair": fair, "total": mean + shift_t}, league, number)
         if over is None:
             return None
         return over if side == "over" else 1 - over
@@ -39598,8 +40049,12 @@ def market_chance(model, league, kind, side, number, moves=True):
 
 def market_push(model, league, kind, side, number, moves=True):
     """The chance a spread bet pushes on the fair line's own curve (8.19.0),
-    with the moves still to come where `moves` - 0 where it cannot."""
+    with the moves still to come where `moves` - 0 where it cannot; 8.64.0: a
+    hockey total too."""
     fair = (model or {}).get("fair") or {}
+    if kind == "total" and fair.get("mean_total") is not None:
+        shift = moves_left(model, "total") if moves else 0.0
+        return total_push({"fair": fair, "total": fair["mean_total"] + shift}, league, number)
     if kind != "spread" or not shaped(league) or fair.get("margin") is None:
         return 0.0
     shift = moves_left(model, "margin") if moves else 0.0
@@ -39703,13 +40158,73 @@ def explain_edge(bet, model, league):
     return "none", "no news found", None
 
 
+# 8.64.0: a line on the move. One book moves first and the consensus after it, so a price that
+# looks better than the market's just after a move the other way is often the market's next
+# price: bets made against a line that had gone half a point or more the other way in the last
+# twelve hours lost to the close, where the others did not. No bet, at any level.
+AGAINST_HOURS = 12
+AGAINST_POINTS = 0.5        # a spread's or a total's
+AGAINST_CHANCE = 0.02       # a winner's price's, the vig out
+
+
+def line_against(event, bet, league, now=None, fair=None):
+    """The words for a line that has moved against a bet in the last AGAINST_HOURS, or since
+    sportst first saw the game if that was later (8.64.0): "the line is moving against it: +3.5
+    to +5", '' where it has not, or no lines are kept of it. ESPN's line (LineBook's history):
+    one book's all along. Where ESPN has none (most women's college basketball) the books'
+    consensus as sportst's reads found it (the trail, then `fair`, the line read now), an
+    exchange's early number left out: from it to the books' first line is no move."""
+    now = now or time.time()
+    history = [snap for snap in event.get("line_history") or [] if isinstance(snap, dict)]
+    if not history:
+        rows = [row for row in event.get("line_trail") or [] if row[6:] == ["consensus"]]
+        if rows and ((fair or {}).get("sources") or [None])[0] == "consensus":
+            rows.append(trail_row(fair_close(fair), now, "consensus"))
+        history = [{"t": row[0], "spread": row[1], "total": row[2], "ph": row[3]} for row in rows]
+    if len(history) < 2 or not bet:
+        return ""
+    kind, side = bet.get("kind"), bet.get("side")
+    since = now - AGAINST_HOURS * 3600
+    sign = 1 if side in ("home", "over") else -1
+
+    def worth(snap):
+        # (the market's number or chance as the bet's side sees it, bigger the better)
+        if kind == "total":
+            value = snap.get("total")
+            return None if value is None else sign * value
+        if kind == "spread" and league not in MONEYLINE_LEAGUES:
+            value = snap.get("spread")
+            return None if value is None else -sign * value
+        away, home = (1 - snap["ph"], snap["ph"]) if snap.get("ph") is not None else \
+            no_vig(snap.get("away_ml"), snap.get("home_ml"))
+        return away if side == "away" else home if side == "home" else None
+    seen = [(snap.get("t") or 0, worth(snap)) for snap in history]
+    seen = [(when, value) for when, value in seen if value is not None]
+    if len(seen) < 2:
+        return ""
+    then = [value for when, value in seen if when <= since] or [seen[0][1]]
+    then, value = then[-1], seen[-1][1]
+    points = kind == "total" or (kind == "spread" and league not in MONEYLINE_LEAGUES)
+    if then - value < (AGAINST_POINTS if points else AGAINST_CHANCE) - 1e-9:
+        return ""
+    if kind == "total":
+        said = f"{sign * then:g} to {sign * value:g}"
+    elif points:
+        said = f"{0 - then:+g} to {0 - value:+g}"
+    else:
+        said = f"{then * 100:.0f}% to {value * 100:.0f}%"
+    return f"the line is moving against it: {said}"
+
+
 # 8.18.0: why sportst made a pick, kept with it for the track record
 # (8.22.0: an early read, explain_edge's)
 WHY_WORDS = {"open": "at the open", "early": "early read", "news": "after news",
              "stale": "stale line", "rest": "rest", "wind": "wind"}
 # 8.18.0: why a flagged bet stays flagged (explain_edge's), where room is short:
 # "no bet: " and these fit the Ledger's narrowest bet column (17)
-WARN_SHORT = {"news": "news", "off": "off mkt", "moved": "moved", "none": "no news"}
+WARN_SHORT = {"news": "news", "off": "off mkt", "moved": "moved", "none": "no news",
+              "against": "moving", "wait": "loading"}
+WAIT_WORDS = "waiting for the rest of what it is read from"      # 8.64.0 (betting_row)
 
 
 def news_age(when):
@@ -40048,11 +40563,22 @@ def bet_worth(p, dec, push=0.0):
 
 
 def over_chance(model, league, number):
-    """The over's chance at `number` by sportst's projected total (8.16.0)."""
+    """The over's chance at `number` by sportst's projected total (8.16.0);
+    8.64.0: hockey's on its own curve (puck_totals)."""
     total = model.get("total")
     if total is None or number is None:
         return None
+    if league in PUCK_SHAPE:
+        return puck_over(league, puck_total_centre(model, league), number)[0]
     return norm_cdf((total - number) / total_sigma(league))
+
+
+def total_push(model, league, number):
+    """The chance a total lands on its number and the stake comes back (8.64.0): hockey's, on its
+    own curve - one game in nine ends on six goals; 0 elsewhere."""
+    if league not in PUCK_SHAPE or number is None or model.get("total") is None:
+        return 0.0
+    return puck_over(league, puck_total_centre(model, league), number)[1]
 
 
 def bet_places(books, mode, top=None, exchanges=True):
@@ -40111,8 +40637,10 @@ def bet_options(event, league, model, books, mode, min_edge):
             if dec is None:
                 continue
             # 8.19.0: a spread on a whole number pushes as often as the
-            # league's curve lands on it, the stake back
-            push = push_chance(curve, kind, side, number)
+            # league's curve lands on it, the stake back; 8.64.0: a hockey
+            # total too
+            push = total_push(model, league, number) if kind == "total" else \
+                push_chance(curve, kind, side, number)
             ev = bet_worth(p, dec, push)
             out.append({"kind": kind, "side": side, "line": number, "price": price,
                         "book": book, "p": p, "ev": ev, "dec": dec, "push": push})
@@ -40204,7 +40732,8 @@ def rate_bet(bet, event, model, min_edge):
     is rated on the fair line and those moves, two stars at most; a price
     further off, or no news found, stays flagged. 8.22.0: an early read (a
     college basketball spread or total 12 hours or more out, EARLY_LEAGUES)
-    is rated at the warning bar's edge, two stars at most."""
+    is rated at the warning bar's edge, two stars at most. 8.64.0: a bet the
+    line is moving against is flagged at any edge (line_against)."""
     ev = bet["ev"]
     stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
     agree, disagree = [], []
@@ -40267,6 +40796,10 @@ def rate_bet(bet, event, model, min_edge):
         ev = bet["ev"] = edge
         bet["p"] = (edge / (1 - (bet.get("push") or 0.0)) + 1) / bet["dec"]
         stars = sum(1 for bar in edge_bars(min_edge) if ev >= bar / 100.0)
+    if stars and not bet["warn"] and (bet["price"] or 0) < level["long"]:
+        against = line_against(event, bet, model.get("league"), fair=model.get("fair"))
+        if against:
+            bet["warn"], bet["why"], bet["reason"] = True, "against", against
     if bet["warn"]:
         stars = 0
     elif stars:
@@ -40520,7 +41053,9 @@ def bet_row_cells(row, league, show_book):
             # 8.16.0: an edge past the warning is news sportst cannot see
             # more often than a bargain: flagged, never starred
             cells["ev"] = [(edge_text(best_bet["ev"]), "upset")]
-            cells["stars"] = [("news?", "upset")]
+            # (8.64.0: or the line is moving against it, line_against)
+            cells["stars"] = [("move?" if best_bet.get("why") == "against" else "news?",
+                               "upset")]
     return cells
 
 
@@ -40969,11 +41504,17 @@ def cli_bets(league, events, data, args, config, width, timeout, favorites, book
             out.add("  against: " + ", ".join(dict.fromkeys(pick["disagree"])), "dim")
         lines.append(out)
     flagged = [r for r in rows if (r.get("best") or {}).get("warn") and not r["pick"]]
-    if flagged:
-        lines.append(Line().add(f"  news?  an edge over {BETTING.edge_warn:g}% is more often "
-                                "news or a line sportst cannot see than a bargain: no "
-                                "stars, check before betting", "muted"))
-        for row in flagged:
+    # 8.64.0: those the line is moving against (line_against) under their own words
+    for found, words in (
+            ([r for r in flagged if r["best"].get("why") != "against"],
+             f"  news?  an edge over {BETTING.edge_warn:g}% is more often news or a line sportst "
+             "cannot see than a bargain: no stars, check before betting"),
+            ([r for r in flagged if r["best"].get("why") == "against"],
+             "  move?  the line is moving against the bet: a price better than the market's is "
+             "then more often its next one than a bargain: no stars")):
+        if found:
+            lines.append(Line().add(words, "muted"))
+        for row in found:
             # 8.18.0: what the news check found on each
             event, best = row["event"], row["best"]
             if best.get("reason"):
@@ -43322,6 +43863,9 @@ def bet_bet_rows(v, league, ink, color=None, min_edge=3.0):
                      "stake": (f"{bet['stake']:.1f}u", bst(ink["bright"], None, True))
                      if bet.get("stars") else ("–", bst(ink["muted"])),
                      "note": ("sportst's bet", bst(color or ink["mine"], None, True)) if best
+                     # 8.64.0: its best bet's reason has a line of its own (bet_why_spans)
+                     else ("held back", bst(ink["upset"])) if v.get("warn") and
+                     bet is row.get("best")
                      else (bet_pass_note(bet, min_edge), bst(ink["muted"])),
                      "_best": best})
     spans = []
@@ -43351,9 +43895,20 @@ def bet_pass_note(bet, min_edge=3.0):
     return "its record here is poor"
 
 
+def bet_held(v):
+    """Why the best bet on the game is held back (8.64.0): the line moving against it, an edge
+    past the warning, prices still on their way; "" where sportst bets, or nothing clears the
+    value bar."""
+    best = (v.get("row") or {}).get("best")
+    return bet_pass_note(best) if v.get("warn") and best else ""
+
+
 def bet_why_spans(v, ink):
     pick = (v.get("row") or {}).get("pick") or {}
     out = []
+    held = bet_held(v)
+    if held:
+        return [(held, bst(ink["upset"]))]
     # 8.18.0: why sportst made the pick - what explained an edge past the
     # warning (a stale line, a move still to come), else its why
     said = pick.get("reason") or WHY_WORDS.get(pick.get("why") or "", "")
@@ -43905,6 +44460,9 @@ def faceoff_mine_card(cv, x, y, w, v, league, ink, ctx, fill_to=None, tight=Fals
         why = bet_why_spans(v, ink)
         if why:
             yy = bet_flow(cv, x + 4, yy, [("why ", bst(ink["muted"]))] + why, x + w - 3, 4)
+    elif bet_held(v):
+        yy = bet_flow(cv, x + 4, yy, [("no bet: ", bst(ink["dim"]))] + bet_why_spans(v, ink),
+                      x + w - 3, 8)
     else:
         cv.put(x + 4, yy, "no bet: nothing on this game clears sportst's value bar" if
                v.get("model") else ("reading the game…" if v.get("loading") else
@@ -44268,8 +44826,14 @@ def stadium_feature(cv, x, y, w, v, league, ink, ctx):
     else:
         cv.put(px + 2, y + 1, "no bet on this game" if v.get("model") else "no read yet",
                bst(ink["muted"]), limit)
-        cv.put(sx + 1, y + 3, "nothing clears the value bar" if v.get("model") else
-               ("reading the game…" if v.get("loading") else ""), bst(ink["dim"]), limit)
+        held, most = bet_held(v), (limit - sx - 1) * 5 // 2        # three rows, wrapped
+        if held:
+            words = f"{bet_label(v['row']['best'], event)} {v['warn']} held back: {held}"
+            bet_flow(cv, sx + 1, y + 3, [(clip(words if len(words) <= most else held, most),
+                                          bst(ink["upset"]))], limit)
+        else:
+            cv.put(sx + 1, y + 3, "nothing clears the value bar" if v.get("model") else
+                   ("reading the game…" if v.get("loading") else ""), bst(ink["dim"]), limit)
     winner = []
     if v.get("model"):
         winner = [("SPORTST'S WINNER ", bst(mine, None, True))] + \
@@ -44565,9 +45129,10 @@ def report_game(v, league, width, ctx, ink):
         cv.spans(x + 1, y, spans, limit)
         y += 1
     else:
-        cv.spans(x + 1, y, [("bet          ", lab),
-                            ("none: nothing clears the value bar" if v.get("model") else
-                             "no read yet", bst(ink["dim"]))], limit)
+        said = "none: nothing clears the value bar" if v.get("model") else "no read yet"
+        if bet_held(v):
+            said = f"none: {bet_label(v['row']['best'], event)} ({v['warn']}) is held back"
+        cv.spans(x + 1, y, [("bet          ", lab), (said, bst(ink["dim"]))], limit)
         y += 1
     if v.get("model"):
         spans = [("winner       ", lab)] + bet_chance_spans(event, v["mine_side"], v["mine_p"],
@@ -48496,7 +49061,9 @@ def info_betting(league):
                         "market even at the open, it is flagged 'off the market'; with no "
                         "news found it is flagged 'no news found' ('moved, no news' when "
                         "the market has moved against it since the open), not rated: an "
-                        "edge that big is nearly always news sportst lacks. In college "
+                        "edge that big is nearly always news sportst lacks. At any edge, a "
+                        "line that went half a point or more against the bet in the last 12 "
+                        "hours (a moneyline 2%) flags it 'moving'. In college "
                         "basketball a spread or total read 12 hours or more before the "
                         "start is an early read instead (the market tends to move its "
                         "way), rated with its edge held to the warning bar, two stars at "
@@ -48530,7 +49097,8 @@ def info_betting(league):
         ("SPORTST'S BETS", "every bet on the game with an edge, sportst's bet first, each "
                            "with the book, sportst's chance, the edge, edge rating and "
                            "stake, and why it is not the bet (+300 or longer, under the "
-                           "value bar, or past the warning bar with what the news check "
+                           "value bar, the line moving against it, or past the warning bar "
+                           "with what the news check "
                            "found: 'stale line: BetMGM +7.5; the market +5.5', 'news: BUF "
                            "Josh Allen (out)', 'far off the market: FD +108; the market "
                            "-160', 'no news found')"),
@@ -48539,14 +49107,17 @@ def info_betting(league):
         ("why", "why sportst made its bet (for an edge past the warning, what explained "
                 "it: a stale line, a move still to come, an early read; else at the "
                 "open, after news, rest or the wind), then the reads and signals for and "
-                "against it: shown, not counted in its rating"),
+                "against it: shown, not counted in its rating; or why its best bet is held "
+                "back"),
         ("BAL by 2.2", "sportst's projected winning margin, both win chances, and the "
          "projected score"),
         ("Fair line", "sportst's starting point: the books' consensus without the vig "
-                          "(the power method, taking more off the long shot), blended half "
+                          "(the power method, taking more off the long shot), in football, "
+                          "college basketball and the NHL drawn a little to the books that "
+                          "move first (DraftKings, FanDuel, BetMGM), blended half "
                           "and half with Kalshi's and Polymarket's own prices, an "
-                          "exchange's number moved to the books' on the bell curve (the "
-                          "NFL's key-number curve, the NHL's puck curve), each source's "
+                          "exchange's number moved to the books' on the bell curve "
+                          "(football's key-number curve, the NHL's puck curve), each source's "
                           "margin beside it. Its weight is what the reads leave"),
         ("ESPN predictor", "ESPN's predicted margin (its FPI / BPI, from ESPN's core "
          "API); where it gives only a win chance, that chance turned into points between "
@@ -48559,10 +49130,10 @@ def info_betting(league):
         ("Season stats", "each side's scoring for and against, shrunk toward the league "
          "average early in a season, plus home advantage"),
         ("WEIGHT", "how far each read moves the line off the fair one: what it earned on "
-                    "this season's finals, more 12 hours or more before the start than at "
-                    "it (no read beat the closing line in men's college basketball, the "
-                    "NBA, the NHL or the NFL, so near the start they count for little or "
-                    "nothing and the edge is in the price)"),
+                    "this season's lines and finals, more 12 hours or more before the start than "
+                    "at it, where the edge is in the price. Outside college basketball a quarter "
+                    "of that, and of → to close: no more of it came true by the close on "
+                    "sportst's own picks"),
         ("±", "adjustments to the ratings and season stats: a season leader injured (a "
          "starting QB about 4 points), recent form, and outside the NFL, the NBA and the "
          "NHL back-to-backs, short weeks and byes"),
@@ -48585,14 +49156,15 @@ def info_betting(league):
          "leader newly ruled out, doubtful or questionable on ESPN's injury report, a "
          "probable starting pitcher or goalie other than the one sportst first saw, a "
          "backup goalie in net, a headline of a player ruled out"),
-        ("key numbers", "(the NFL) how often the favourite wins by exactly 3, 7, 10 or 14 "
-                        "on the curve sportst prices NFL spreads on: a bell curve "
-                        "reweighted to 4,557 games' finals against their closing lines "
-                        "(2010-2026), where 3 and 7 come up two to three times as often as "
-                        "the bell curve says and 1, 2, 5 and 9 less. Each is a push on a "
+        ("key numbers", "(football) how often the favourite wins by exactly 3, 7, 10 or 14 "
+                        "on the curve sportst prices its spreads on: a bell curve "
+                        "reweighted to 4,557 NFL finals against their closing lines "
+                        "(2010-2026), or 2,710 college ones (2024-2026), where 3 and 7 come up "
+                        "two to three times as often as "
+                        "the bell curve says and 2, 5 and 9 less. Each is a push on a "
                         "spread of that many: a bet's chance leaves pushes out, and its "
-                        "edge counts them as the stake back. On the curve a 7-point "
-                        "favourite wins by 8.5 on average, as games closed at 7 did, so "
+                        "edge counts them as the stake back. An NFL 7-point "
+                        "favourite wins by 8.5 on average, so "
                         "margins are averages and sportst's line is the number the curve "
                         "makes an even bet"),
         ("puck line", "(the NHL) each side's chance to win by two or more, and of going "
@@ -48601,7 +49173,9 @@ def info_betting(league):
                       "(a one-goal lead made two by an empty-net goal or tied with the "
                       "goalie pulled, a two-goal lead made three), fitted to 3,064 games "
                       "(2024-2026). It moves a puck line from -1.5 to +1.5 or 2.5, and "
-                      "prices one posted without prices from the moneyline and total"),
+                      "prices one posted without prices from the moneyline and total. The "
+                      "same goals move a total from 6.5 to 6 or 5.5: 5 and 7 come up twice "
+                      "as often as 6, as no game ends level"),
         ("Total", "sportst's projected total: the fair total moved toward the reads' "
          "totals by their weights"),
         ("SIGNALS", "market evidence, shown for and against a bet but not counted in its "
@@ -48699,7 +49273,8 @@ def info_betting(league):
                             "game is postponed, cancelled, abandoned or forfeited (no "
                             "action, the stake back)"),
         ("VS CLOSE", "the pick's price against the closing line (the books' consensus at "
-                     "the start, Action Network's, the vig taken out; else the last fair "
+                     "the start, Action Network's, the vig taken out, looked for once more the "
+                     "day after; else the last fair "
                      "line sportst saw within three hours of it; else ESPN's last line on "
                      "the game): +2.0% means the bet paid 2% more than the close said it "
                      "was worth. Over many picks, beating the close is the surest sign the "
@@ -48748,11 +49323,12 @@ def info_betting(league):
                             "each side's chance to win, then to win by " + bars +
                             ", a band to a row, the visitor's bars running left in its "
                             "colour and the home team's right in its own, the chances "
-                            "beside them (the NFL's on its key-number curve). Last, the "
+                            "beside them" + (" (on the key-number curve)"
+                                             if league in KEY_WEIGHTS else "") + ". Last, the "
                             "favourite's chance to cover and the chance of the over at "
                             "the posted total and "
                             + ("three" if sport_of(league) == "football" else "five")
-                            + " either side" + (" (in the NFL with its chance of a push)"
+                            + " either side" + (" (with its chance of a push)"
                                                 if league in KEY_WEIGHTS else "") +
                             ". The bets' own chances come from the model above, not "
                             "from these"),
@@ -51425,7 +52001,8 @@ HELP_TEXT = [
           "won or lost, the units and how it settled (8.12.0, 8.12.3), and its price "
           "against the closing line (8.16.0); the bet graded is the first sportst made on "
           "the game, which stands though a later read drops it, and finals it was not "
-          "running to see are graded the next time it runs (8.24.2); with no game "
+          "running to see are graded the next time it runs (8.24.2), each closing line "
+          "looked for once more the day after (8.64.0); with no game "
           "left to start they show on their own. Each style opens them on the day's "
           "numbers its own way (8.18.1: the Ledger's summary bar in the Report too, two "
           "tickets on the Bet slips, a broadcast band on the Stadium board). sportst "
@@ -182694,7 +183271,7 @@ class TcTicket:
                 game.sides[side].nick, game.sides[side].abbr)
         self.edge = self.words = self.brief = ""
         best, line = row.get("best"), row.get("line")
-        if view["loading"]:
+        if view["loading"] or (view["warn"] and best.get("why") == "wait"):      # 8.64.0
             self.says, self.words = "late", "READING IT"
         elif row.get("pick"):
             self.says, self.edge = "bet", f"EDGE {view['edge']}"
@@ -183176,7 +183753,8 @@ class TcScreen(PgScreen):
             ("the foot", "whom sportst expects to win and how likely that is; then NO BET, or "
              "what it LEANS to where the edge is too small for a bet"),
             ("a gold foot", f"a bet: an edge of {self.app.min_edge():g}% or more over the "
-             "price. FLAGGED is an edge so large that the market likely knows something"),
+             "price. FLAGGED is one held back: so large that the market likely knows something, "
+             "or the line is moving against it"),
             ("keys", "enter or PgDn every number of the picked game, in the style Y picks; [ and "
              "] turn the week or the day; v the results")])]
 
@@ -239438,25 +240016,41 @@ class App:
                                     ttl=ttl, background=True, retry=WEATHER_RETRY).data
         return hour_weather(forecast, start) if forecast else None
 
+    bets_since = None           # 8.64.0: (the slate, when the tab began to wait): bet_rows
+
     def bet_rows(self):
-        """(rows, games hidden because they have started) for the Betting tab."""
+        """(rows, games hidden because they have started) for the Betting tab.
+        8.64.0: a game is not bet, nor its read kept, before all it is read
+        from has come, READ_WAIT seconds at most, as in read_league: in its
+        first seconds the tab had ESPN's line alone, and a pick made on that
+        was the game's first, the one that counts."""
         events = [e for e in self.events if e["state"] == "pre"]
         # 8.0.0: a called-off game (MLS's unneeded game threes) never started
         hidden = sum(1 for e in self.events if e["state"] != "pre" and not e.get("void"))
-        table = self.load_team_table().data
+        numbers = self.load_team_table()
+        table = numbers.data
         board = self.load_bet_board()
         markets = self.load_kalshi()
         ratings = self.load_ratings() \
             if events and self.config.get("betting_sources", True) else None
         self.book.track_stars()             # 8.16.0: the league's record, for rate_bet
         injuries = self.load_injuries(self.league) if events else None     # 8.18.0
+        # (a football week's board is asked for once its number is known)
+        waiting = awaited(numbers, ratings, injuries) or bool(
+            self.week_mode and LEAGUES[self.league]["week_based"] and not self.week)
+        slate, now = (self.league, self.week if self.week_mode else self.day), time.monotonic()
+        since = self.bets_since[1] if self.bets_since and self.bets_since[0] == slate else now
         rows = [self.bet_row(event, board, markets, table, index < 80,
                              ratings.data if ratings is not None else None,
-                             injuries.data if injuries is not None else None)
+                             injuries.data if injuries is not None else None,
+                             waiting if now - since < READ_WAIT else None)
                 for index, event in enumerate(events)]
+        coming = waiting or any(row.get("coming") for row in rows)
+        self.bets_since = (slate, since) if coming else None
         for row in rows:
             # 8.12.0: sportst's read on each game, kept to be graded once it is over
-            self.book.keep_read(self.league, row["event"], read_of(row))
+            if not row.get("waiting"):
+                self.book.keep_read(self.league, row["event"], read_of(row))
         # best bets ranked: most stars, then the biggest edge
         picks = sorted((r for r in rows if r["pick"]),
                        key=lambda r: (-r["pick"]["stars"], -r["pick"]["ev"]))
@@ -239471,12 +240065,15 @@ class App:
         return rows, hidden
 
     def bet_row(self, event, board, markets, table, with_summary=True, ratings=None,
-                injuries=None):
+                injuries=None, waiting=False):
         """Everything the Betting tab knows about one game (betting_row);
         8.18.0: with the league's injury report, the weather at the start and
-        the line book's entry for the game (what sportst first saw of its news)."""
+        the line book's entry for the game (what sportst first saw of its news).
+        8.64.0: waiting: whether something the league's games are read from is
+        still on its way (this game's own are looked at here); None: no more
+        waiting."""
         game = match_an_game(event, board.data) if board and board.data else None
-        summary, loading, predictor = None, False, None
+        summary, loading, predictor, result, found = None, False, None, None, None
         if with_summary:
             result = self.load_summary(event["id"])
             summary = result.data
@@ -239484,14 +240081,16 @@ class App:
             if self.config.get("betting_sources", True):
                 found = self.load_predictor(self.league, event)
                 predictor = found.data if found is not None else None
+        coming = awaited(board, markets, result, found)
         row = betting_row(event, self.league, game, markets.data if markets else None,
                           table, summary, self.bet_book, self.top_books(), self.min_edge(),
                           {"ratings": ratings, "predictor": predictor, "injuries": injuries,
                            "weather": self.load_game_weather(self.league, event)
                            if with_summary else None,
                            "entry": self.book.get(self.league, event["id"]),
-                           "schedule": team_schedule(self.events)})
-        row["loading"] = loading
+                           "schedule": team_schedule(self.events),
+                           "waiting": waiting is not None and (waiting or coming)})
+        row["loading"], row["coming"] = loading, coming
         return row
 
     # -- sportst's reads kept on their own (8.12.1) ----------------------------
@@ -239553,7 +240152,9 @@ class App:
         each final graded as the Betting results grade it (LineBook.grade,
         the first pick standing), against the closing consensus as they
         take it. A day is asked for again only after GRADE_RETRY seconds,
-        and a game it does not settle waits for the next launch. The seconds
+        and a game it does not settle waits for the next launch. 8.64.0: a
+        game graded without Action Network's closing consensus has the same
+        look, once (close_due). The seconds
         until the league's next look should come for it: READ_LOAD while a
         day is still coming, GRADE_NEXT while days are left (what is left of
         either when a look comes sooner); else None."""
@@ -239581,10 +240182,14 @@ class App:
                 continue
             tried[day] = now + GRADE_RETRY
             consensus = board.data if board is not None else None
+            # 8.64.0: the closes are looked for once, unless the board failed
+            asked = consensus is not None or not sources
             for event in parse_scoreboard(result.data):
                 entry = self.book.get(league, event.get("id")) if event.get("id") else None
-                if event.get("state") != "post" or not regrade_due(entry):
+                if event.get("state") != "post" or \
+                        not (regrade_due(entry) or close_due(entry)):
                     continue
+                self.book.facing(league, event)
                 # the closing line as the Betting results take it (bet_results)
                 found = match_an_game(event, consensus) if consensus else None
                 if found and found.get("books"):
@@ -239596,15 +240201,19 @@ class App:
                         self.book.set_close(league, event,
                                             fair_close(fair_market({}, espn, league)), "espn")
                 self.book.grade(league, event)
+                if asked:
+                    self.book.close_looked(league, event["id"], now)
             for key in due[day]:
                 entry = self.book.games.get(key)
-                if not regrade_due(entry):
+                if not (regrade_due(entry) or (asked and close_due(entry))):
                     continue
                 seen = looked.setdefault(key, set())
                 seen.add(day)
                 kickoff = parse_iso(entry.get("kickoff"))
                 if not kickoff or seen >= set(grade_days_of(kickoff.timestamp())):
                     skip.add(key)       # not settled on any day it could be on
+                    if not regrade_due(entry):
+                        self.book.close_looked(league, entry.get("id"), now)
         left = any(tried.get(day, 0.0) <= now for day in due)
         again = READ_LOAD if loading else (GRADE_NEXT if left else None)
         state["grade_at"], state["grading"] = now + (again or READ_SOON), again is not None
