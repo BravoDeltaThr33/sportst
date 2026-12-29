@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.64.0"
+VERSION = "8.64.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -3731,13 +3731,15 @@ def style_for(hex_color, selected=False, bold=False, dim=False, fallback="normal
 
 
 class Result:
-    __slots__ = ("data", "error", "loading", "stamp")
+    __slots__ = ("data", "error", "loading", "stamp", "until", "place")
 
     def __init__(self, data=None, error=None, loading=False, stamp=0.0):
         self.data = data
         self.error = error
         self.loading = loading
         self.stamp = stamp
+        self.until = 0.0            # how long the fetcher keeps it unasked for (8.64.1)
+        self.place = None           # and on which page it was asked for last (Fetcher.place)
 
     @property
     def ok(self):
@@ -3827,13 +3829,27 @@ def describe_network_error(exc, host):
     return f"{host}: {text}"
 
 
+# 8.64.1: what nothing has asked for in so many seconds is let go of, and loaded again when it is
+# asked for: after hours of every league it was all still in memory. What a Loader has put
+# together stays as long as it is good for, if that is longer: it takes several requests, or one
+# to a source that is to be asked every few hours at most, and it is small
+KEPT_FOR = 1800.0
+KEPT_BEHIND = 2700.0        # asked for behind the screen: longer than from one of the betting
+#                             reads' looks at a league to the next (READ_EVERY)
+KEPT_AWAY = 300.0           # nothing goes when no answer has come for so long: it might not
+#                             be had again
+
+
 class Fetcher:
     """Non-blocking cache. Ask for a URL, get whatever is on hand right now.
 
     Requests for the screen in front of you jump the queue; background ones
     (the BottomLine ticker, the Overview's Today list, score alerts) wait
     their turn, never show 'loading…' and never put a warning on the bottom
-    line - the screen's own requests report a real network problem."""
+    line - the screen's own requests report a real network problem.
+
+    An answer stays for KEPT_FOR seconds after it was last asked for, or longer (forget), and
+    what a page asks for while it is drawn as long as that page is on the screen (place)."""
 
     FRONT, BACK = 0, 5
 
@@ -3848,6 +3864,8 @@ class Fetcher:
         self.requests_made = 0
         self.errors = {}
         self.faces = 0              # 8.63.1: the answers of FACE_KEYS
+        self.landed = time.monotonic()      # 8.64.1: when an answer came last
+        self.place = None           # the page that is being drawn now (App.draw)
         self.frozen = False         # auto-refresh off: what is on hand stays until R
         for _ in range(workers):
             thread = threading.Thread(target=self._worker, daemon=True)
@@ -3892,13 +3910,18 @@ class Fetcher:
                     break
             with self.lock:
                 self.requests_made += 1
+                clock = time.monotonic()
+                if data is not None:
+                    self.landed = clock
                 background = priority >= self.BACK
                 previous = self.cache.get(key)
                 if data is None and previous is not None and previous.data is not None:
                     previous.error = error
                     previous.stamp = time.time()
                 else:
-                    self.cache[key] = Result(data, error, False, time.time())
+                    new = self.cache[key] = Result(data, error, False, time.time())
+                    new.until = clock + (KEPT_BEHIND if background else KEPT_FOR)
+                    new.place = previous.place if previous is not None else None
                 # A game with no posted line is normal, not worth a footer
                 # warning. Everything else is remembered per request and
                 # forgotten the moment that same request next succeeds.
@@ -3961,14 +3984,28 @@ class Fetcher:
                 pending = True
             if entry is None:
                 return Result(None, None, pending, 0.0)
+            stays = KEPT_BEHIND if background else KEPT_FOR
+            if isinstance(url, Loader) and entry.data is not None:
+                stays = max(stays, entry.stamp + ttl - now)     # as long as it is good for
+            self.asked(entry, stays)
             return Result(entry.data, entry.error, pending, entry.stamp)
+
+    def asked(self, entry, stays=KEPT_FOR):
+        """Notes until when an answer that is asked for is to stay, and for which page (8.64.1);
+        whoever calls it has the lock."""
+        entry.until = max(entry.until, time.monotonic() + stays)
+        if self.place is not None:
+            entry.place = self.place
 
     def peek(self, key):
         """What the cache holds for `key`, fetching nothing (8.1.0); None
-        when it holds nothing."""
+        when it holds nothing. It counts as asked for (8.64.1)."""
         with self.lock:
             entry = self.cache.get(key)
-            return entry.data if entry is not None else None
+            if entry is None:
+                return None
+            self.asked(entry)
+            return entry.data
 
     def stale(self, key, ttl, retry=None):
         """Whether get(key, ..., ttl, retry=retry) would ask for it now
@@ -3982,6 +4019,8 @@ class Fetcher:
                 keep = min(ttl, retry)
             fresh = entry is not None and ((self.frozen and entry.data is not None) or
                                            (now - entry.stamp) < keep)
+            if entry is not None:
+                self.asked(entry)
             return not fresh and key not in self.inflight
 
     def expire(self, predicate=None):
@@ -3992,6 +4031,23 @@ class Fetcher:
                 for key in [k for k in self.cache if predicate(k)]:
                     self.cache.pop(key, None)
             self.generation += 1
+
+    def forget(self, here=None):
+        """The answers nothing has asked for as long as they are to stay (KEPT_FOR), taken out of
+        the cache (8.64.1). Whoever has them lets go of them a few at a time: a large one takes
+        milliseconds to clear up. None goes that the page on the screen, `here`, has asked for:
+        some are asked for when it is laid out alone. None goes with auto-refresh off, when nothing
+        is to load again until R, nor while nothing comes in (KEPT_AWAY)."""
+        now, clock = time.time(), time.monotonic()
+        with self.lock:
+            if self.frozen or clock - self.landed > KEPT_AWAY:
+                return []
+            for key in [key for key, (_, stamp) in self.errors.items() if now - stamp > ERROR_TTL]:
+                del self.errors[key]            # last_error tells of none that old
+            return [self.cache.pop(key) for key in [
+                key for key, entry in self.cache.items()
+                if entry.until < clock and key not in self.inflight and
+                (here is None or entry.place != here)]]
 
     def busy(self):
         """Requests the screen is waiting for (background ones do not count)."""
@@ -147612,6 +147668,7 @@ def ma_page(day, width, height, shelf, phosphor=None, pick=None, league=None, tu
         page.pic.clip(0, 2, width, page.deep - MA_STRIP)
         for draw, args, more in page.late:
             draw(*args, **more)
+        page.late = []                      # (they have the page in them: 8.64.1)
         page.pic.clip()
         ma_strip(page, one, 0, 2 + page.deep - MA_STRIP, width, MA_STRIP)
     return page
@@ -148476,7 +148533,7 @@ class MaScreen:
             except Exception:  # noqa: BLE001 - as good as no answer
                 made = none
             kept = answers, made
-        self.bits[name] = kept                  # the newest last
+        self.bits[name] = *kept[:2], time.monotonic()       # the newest last, and when (8.64.1)
         while len(self.bits) > self.most:
             self.bits.pop(next(iter(self.bits)))
         return kept[1]
@@ -156613,6 +156670,9 @@ def pg_count(when, now, whole=True):
     return f"{hours}:{minutes:02d}:{left % 60:02d}" if whole else f"{hours}:{minutes:02d}"
 
 
+PG_FORGET = 60.0                    # seconds between two looks for what nothing asks for (8.64.1)
+PG_THAW = 2400.0                    # seconds without a key before gc_thaw looks at everything
+PG_THAWS = 86400.0                  # ...and from one time to the next
 PG_TIDY = 30.0                      # seconds between two looks at the memory the app holds
 PG_CALM = 3.0                       # ...and after a key before the next one
 PG_SPARE = 64 << 20                 # bytes more than after the last tidying that are worth one
@@ -156625,6 +156685,35 @@ def pg_resident():
             return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except (OSError, ValueError, IndexError, AttributeError):
         return 0
+
+
+def gc_ease():
+    """8.64.1: Python stops every thread while it looks for what goes round in circles, now and then
+    through everything the app holds: half a second with two leagues, a second and a half with
+    all of them. So what is here now, and from then on whatever has been looked at (gc_rest),
+    is put aside (gc.freeze), and it looks at what is new alone, a little at a time. A thing
+    that is put aside still goes the moment nobody has it any more."""
+    import gc
+    if gc_rest not in gc.callbacks:
+        gc.callbacks.append(gc_rest)
+    gc.set_threshold(gc.get_threshold()[0], 8, 10)
+    gc.freeze()
+
+
+def gc_rest(phase, info):
+    """gc_ease's part after each of Python's looks but the smallest."""
+    if phase == "stop" and info["generation"]:
+        import gc
+        gc.freeze()
+
+
+def gc_thaw():
+    """A few things that have each other are put aside before they are let go of, and stay: so
+    everything is looked through once a day (PG_THAWS), when nobody has been at the keys for
+    PG_THAW seconds. It stops the app for a second or two when every league is here."""
+    import gc
+    gc.unfreeze()
+    gc.collect()                            # (gc_rest puts aside what is left)
 
 
 def pg_trim(state):
@@ -156640,6 +156729,31 @@ def pg_trim(state):
         state[0] = float("inf")
         return
     state[1] = pg_resident()
+
+
+def pg_shed(kept, before):
+    """What nothing has used since `before` of the things a page keeps ({name: (what it was made of,
+    what was made, when it was used last)}), taken out of them (8.64.1)."""
+    return [kept.pop(name, None) for name, held in list(kept.items())
+            if isinstance(held, tuple) and len(held) == 3 and held[2] < before]
+
+
+def pg_orphans(kept, gone):
+    """What was made of an answer that is forgotten goes with it, and lets go of it (8.64.1): `kept`
+    is {name: (what it was made of, what was made ..)}, `gone` the addresses of the answers."""
+    def of(one):
+        return id(one) in gone or isinstance(one, (tuple, list)) and any(
+            id(part) in gone for part in one)
+    return [kept.pop(name, None) for name, held in list(kept.items())
+            if isinstance(held, tuple) and any(map(of, held))]
+
+
+def pg_drop(gone):
+    """Clears up what the app has forgotten, a thing at a time beside the loop: a league's players
+    are a hundred thousand things, and nobody is to wait for all of them (8.64.1)."""
+    while gone:
+        gone.pop()
+        time.sleep(0.004)
 
 
 PG_UNLIT = "1B1710"                 # a countdown's bulbs that are off
@@ -157177,9 +157291,10 @@ class PgScreen:
         kept = self.marks.get(name)
         if not kept or len(kept[0]) != len(parts) or not all(map(raf_same, kept[0], parts)):
             self.count += 1
-            kept = self.marks[name] = tuple(parts), self.count
-            while len(self.marks) > 40:
-                self.marks.pop(next(iter(self.marks)))
+            kept = tuple(parts), self.count
+        self.marks[name] = *kept[:2], time.monotonic()      # (and when it was used, 8.64.1)
+        while len(self.marks) > 40:
+            self.marks.pop(next(iter(self.marks)))
         return kept[1]
 
     def ask(self, result, vital=True):
@@ -168646,7 +168761,7 @@ class CoScreen(RgScreen):
             league, series, ticker, *co_title(series, event, race), co_ones(series, event, crew)))
         if not facts or not facts.ones or not facts.ones[0].prob:
             return False
-        others = self.once(("markets", league), (tuple(id(one) for _, one in self.events), crew),
+        others = self.once(("markets", league), (*(one for _, one in self.events), crew),
                            lambda: [self.told(*one, crew) for one in self.events], [])
         pick = self.at.get(ticker)
         pick = pick if pick in facts.by else facts.ones[0].id
@@ -186515,7 +186630,7 @@ class ThScreen(PgScreen):
             digest = heard.get(ident) if ident in heard else None
             one = game and self.once(
                 ("card", ident), (repr(graded), repr(read), repr(view["game"].get("line")), game,
-                                  id(digest) if digest is not None else 0),
+                                  digest),
                 lambda view=view, game=game, digest=digest: ThCard(view, league, game, digest))
             if one:
                 cards.append(one)
@@ -188152,7 +188267,9 @@ SETTING_GROUPS = [
         {"key": "auto_refresh", "label": "Auto-refresh", "kind": "bool",
          "say": "Live scores are looked up again on a timer. A turns it on and off for this "
                 "run.",
-         "help": "Re-check live scores on a timer. A toggles it for this run only."},
+         "help": "Re-check live scores on a timer. With it on, what has not been on the screen "
+                 "for half an hour is dropped from memory, and loads again when you go back to "
+                 "it. A toggles it for this run only."},
         {"key": "refresh_seconds", "label": "Refresh every", "kind": "int",
          "say": "How long sportst waits before it looks for new scores. + and - change it for "
                 "this run.",
@@ -234979,6 +235096,7 @@ class PoScreen:
             "page": None, "page_sign": None, "asked": None, "asked_at": 0.0, "seen": 0,
             "held": {}}
         self.looks[league] = look               # the newest last
+        look["used"] = time.monotonic()         # (App.forget)
         while len(self.looks) > PO_KEPT:
             self.looks.pop(next(iter(self.looks)))
         return look
@@ -239523,6 +239641,8 @@ class App:
         self.fronted = None             # the one that was, while a card hides it (WezTerm)
         self.walled = False             # whether a menu is painted as The League Wall
         self.spare = [0.0, 0]           # when to look at the memory next, what was held (pg_trim)
+        self.forgets = 0.0              # 8.64.1: and when for what nothing asks for any more
+        self.thaws = time.monotonic() + PG_THAWS    # ...and for what goes round in circles
         self.storied = False            # whether the open story is painted as The Headline
         self.kb_up = False              # whether help is painted as The Keyboard
         self.tagged = False             # whether info is laid on the page as The Tags
@@ -243118,12 +243238,14 @@ class App:
         self.graphics.moving = set()
         self.frames_drawn += 1
         self.blinks.advance(time.monotonic())
+        self.fetcher.place = self.on_screen()       # 8.64.1
         try:
             self._draw_frame()
             if self._palette_fits is None:
                 self._palette_fits = not self.palette.spent()
             self.animate(self.blinks.due(time.monotonic()))
         finally:
+            self.fetcher.place = None
             self.rail_turned = False
             if self.popup_over():
                 self.pulse_cells = []         # a pop-up is maybe over the P
@@ -244575,6 +244697,7 @@ class App:
                 # 8.0.0: what the game's summary corrected, once read;
                 # a tie's is read for the pane, as its shootout's winner (the
                 # conference's extra point) is the game's news
+                self.fetcher.peek(("sum", self.league, event["id"]))    # (it stays: 8.64.1)
                 kept = self.fetcher.cache.get(("sum", self.league, event["id"]))
                 tie = event["away"]["score"] is not None and \
                     event["away"]["score"] == event["home"]["score"]
@@ -244676,7 +244799,7 @@ class App:
             # at 80 columns MLS's two conferences stack: one table's width
             probe = render_standings(data, self.league, 80, {}, logo_gap=gap)
             table_w = max((len(line.text) for line in probe), default=0)
-            self._soccer_split_kept = (key, table_w)
+            self._soccer_split_kept = (key, table_w, data)      # (whose id is in the key)
         if not table_w or inner_width - table_w - 4 < SOCCER_OVERVIEW_MIN:
             return 0
         return table_w
@@ -245358,7 +245481,8 @@ class App:
                                               width >= self.SPLIT_MIN_WIDTH, rows)
             finally:
                 THEME.dress()
-            self._stats_pack = (key, left, right)
+            # (what the ids are of stays in it, so that no other's can be the same: 8.64.1)
+            self._stats_pack = (key, left, right, summary, extras)
         if tape:
             return [(Line(), left), (Line(), right)]
 
@@ -245804,6 +245928,7 @@ class App:
             stands = (kept["shown"] or kept["stands"]) if kept and self.rail_turned else None
             kept = held[name] = {"size": (size, self.cell), "shown": None, "coming": None,
                                  "stands": stands}
+        kept["used"] = time.monotonic()         # (App.forget)
         cell = (max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1]))))
         while not kept["shown"] or kept["shown"]["page"] is not page:
             coming = kept["coming"] = kept["coming"] or {
@@ -247889,6 +248014,67 @@ class App:
             return False
         threading.Thread(target=pg_trim, args=(state,), name="tidy", daemon=True).start()
         return True
+
+    # what App.forget goes through beside the painted pages' own: what was made of some answers,
+    # by name, and the pages laid over their pictures (lay_page)
+    KEPT_OF_ANSWERS = ("_cfp_games", "_cfp_kept", "_cut_made", "_glance_memo", "_kept_results",
+                       "_positions_memo", "_rk_kept", "_sb_late", "_sx_squads")
+    KEPT_PAGES = ("_box_held", "_cut_held", "_gt_held", "_plays_held", "_race_held", "_rc_held",
+                  "_rk_held", "_room_held", "_sb_held", "_scout_held", "_sl_held", "_sx_pages")
+
+    def forget(self, keyed=False):
+        """8.64.1: what nothing has asked for in KEPT_FOR seconds is forgotten: after hours of every
+        league all of it was still here. Looked at every PG_FORGET seconds, not within PG_CALM
+        of a key nor while a page is being painted, and not with auto-refresh off, when nothing
+        is to load again until R; cleared up beside the loop (pg_drop), and then given back to
+        the system (pg_tidy). True when there was something."""
+        clock = time.monotonic()
+        if keyed:
+            self.forgets = max(self.forgets, clock + PG_CALM)
+            self.thaws = max(self.thaws, clock + PG_THAW)
+        if clock < self.forgets or self.sheets.waiting or self.sheets.making is not None:
+            return False
+        if clock > self.thaws:              # nobody has been here for long
+            self.forgets, self.thaws = clock + PG_FORGET, clock + PG_THAWS
+            gc_thaw()
+            return False
+        self.forgets, gone = clock + PG_FORGET, []
+        try:
+            if not self.fetcher.frozen:
+                self.forgotten(clock, gone)
+        except Exception:  # noqa: BLE001 - it stays in memory, then
+            pass
+        if not gone:
+            return False
+        threading.Thread(target=pg_drop, args=(gone,), name="forget", daemon=True).start()
+        self.spare[:] = max(self.spare[0], clock + PG_TIDY), 0      # (pg_tidy is to tidy up then)
+        return True                         # (the thread empties `gone`)
+
+    def on_screen(self):
+        """Which page is on the screen: what it asks for while it is drawn stays as long as it is
+        there (Fetcher.forget, 8.64.1), to the end of the day."""
+        return self.league, self.tab_name, bool(self.center), self.day, Date.today()
+
+    def forgotten(self, clock, gone):
+        """Puts into `gone` what is to be forgotten now: the answers (Fetcher.forget), what the
+        painted pages made of theirs, which would hold them, and the pages themselves."""
+        before = clock - KEPT_FOR
+        gone += self.fetcher.forget(self.on_screen())
+        went = {id(answer.data) for answer in gone if answer.data}
+        fronts = self.fronts.values()
+        for kept in [page.bits for page in (self.ma, self.tb, self.hf, *fronts)] + [
+                page.marks for page in fronts]:
+            gone += pg_shed(kept, before)
+        some = [getattr(self, name, None) or {} for name in self.KEPT_OF_ANSWERS]
+        some += [_UNPLAYED, _UNPLAYED_IN]
+        some += [self._raf.made, self._raf.records] if self._raf else []
+        for kept in some:
+            gone += pg_orphans(kept, went)
+        for held in [getattr(self, name, None) or {} for name in self.KEPT_PAGES]:
+            gone += [held.pop(name) for name, page in list(held.items())
+                     if isinstance(page, dict) and page.get("used", clock) < before]
+        gone += [self.po.looks.pop(league) for league, look in list(self.po.looks.items())
+                 if look["used"] < before]
 
     def sx_nudged(self):
         """Whether the styles want a frame now: a moment asked for has come
@@ -252303,7 +252489,7 @@ class App:
         stamp = (id(result.data), inner, result.loading, result.error,
                  bool(self.config.get("clip_video", False)))
         if art.get("_stamp") != stamp:
-            art["_stamp"] = stamp
+            art["_stamp"], art["_data"] = stamp, result.data    # (that no other has its id)
             art["_lines"] = article_lines(art["ref"], result.data, inner,
                                           loading=result.loading, error=result.error,
                                           video_window=stamp[-1])
@@ -252665,7 +252851,8 @@ class App:
                                    core_ranking(ranking.data, teams), polls.data,
                                    conferences, current)
                 info["error"] = error
-                kept[season] = (key, info)
+                kept[season] = (key, info, (teams_result.data, standings.data, seeding.data,
+                                            ranking.data, polls.data, games))   # as their ids
             loading = loading or games_loading
             # the new season's playoff games are posted with no teams long
             # before its field: last season's bracket until there is one
@@ -254437,8 +254624,10 @@ class App:
     @staticmethod
     def ul_begun():
         """What the pages of a game just opened are made with."""
-        return {"laid": {}, "news": UlLights(), "kept": None, "number": 0, "flash": None,
-                "since": time.monotonic(), "pictures": (0, 0.0), "failed": False, "good": None}
+        news = UlLights()                   # (its pages have it by "lit", not all of this,
+        return {"laid": {}, "news": news, "lit": {"news": news}, "kept": None, "number": 0,
+                "flash": None, "since": time.monotonic(), "pictures": (0, 0.0), "failed": False,
+                "good": None}               # which has them: 8.64.1)
 
     def ul_ahead(self, held, size):
         """For UL_AHEAD seconds after a game came up, while nothing else is to be made, the page
@@ -254478,7 +254667,9 @@ class App:
         center["way"] = delta
         if ahead and ahead["id"] == center["id"]:
             held = center["lights"] = ahead["held"]
-            held.update(self.ul_begun(), laid=held["laid"], number=held["number"])
+            held.update(self.ul_begun(), laid=held["laid"], number=held["number"],
+                        lit=held["lit"])
+            held["lit"]["news"] = held["news"]
             coming = (held["laid"].get("page") or {}).get("coming")
             wanted = {self.sb_sheet(part) for part in coming["page"].parts} if coming else wanted
         # what was still to be made for another game is not wanted now
@@ -254512,7 +254703,8 @@ class App:
             if not kept or (kept["size"], kept["lines"], kept["picture"]) != (size, lines, picture):
                 held["number"] += 1
                 kept = held["kept"] = {"page": page, "game": game, "lines": lines, "size": size,
-                                       "picture": picture, "number": held["number"], "held": held}
+                                       "picture": picture, "number": held["number"],
+                                       "held": held["lit"]}
                 if summary and event["state"] != "pre":
                     held["news"].look(page, kept["number"])
             kept.update(sign=sign, refs=(summary, extra))
@@ -258472,7 +258664,7 @@ class App:
         else:
             rows, fits = roster_card_layout(card, picked, league, team, card_w, inner_h,
                                             photo, self.corners(), note)
-            roster["layout"] = (key, rows, fits)
+            roster["layout"] = (key, rows, fits, card)          # (whose id is in the key)
         roster["fits"] = fits
         roster["view"] = inner_h
         roster["scroll"] = 0 if fits else clamp(roster["scroll"], 0,
@@ -258586,6 +258778,7 @@ class App:
                         games.append((event, game))
             games.sort(key=lambda g: g[0].get("date") or "")
             kim["games"], kim["games_stamp"] = games[:KIM_GAMES], stamp
+            kim["games_of"] = slates            # (as the ids in the stamp are theirs)
         sources = self.config.get("betting_sources", True)
         extras = [self.load_kalshi(), self.load_team_table(), self.kim_news(),
                   self.load_ratings() if sources else None] \
@@ -259224,6 +259417,7 @@ class App:
         # tenth as often, it hardly ever has to go through all of it
         import gc
         gc.set_threshold(10000, 20, 10)
+        gc_ease()
         cursor(False)
         self.stdscr.timeout(200)
         self.apply_mouse()
@@ -259454,6 +259648,7 @@ class App:
                 self.stdscr.timeout(wait)
             key = self.stdscr.getch()
             self.keyed = self.keyed or key != -1    # 8.14.2: draws at once
+            self.forget(key != -1)                  # 8.64.1: what nothing asks for any more
             self.pg_tidy(key != -1)                 # 8.57.0: memory let go of, back to the system
             running = self.handle_key(key)
             self.poll_player()
