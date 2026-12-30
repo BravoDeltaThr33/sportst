@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.66.0"
+VERSION = "8.66.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2088,6 +2088,12 @@ def logo_turn_sheet(cell, turn, old, new, tint=None, max_cols=RAIL_WIDTH - 9):
         return (tint(png) if tint else png), len(frames), plates.cols
     except Exception:  # noqa: BLE001 - a turn is a nicety, never a crash
         return None, 0, 0
+
+
+def logo_turn_made(*given):
+    """logo_turn_sheet's, None where there is no picture."""
+    sheet = logo_turn_sheet(*given)
+    return sheet if sheet[0] else None
 
 
 LOGO_TEXT_WIDTH = 20             # the text wordmark's columns (wordmark_text)
@@ -3779,11 +3785,14 @@ def http_json(url, timeout=15):
         headers={
             "User-Agent": agent,
             "Accept": "application/json, text/plain, */*",
+            "Accept-Encoding": "gzip",          # 8.66.1: a tenth of it to wait for, or less
             "Accept-Language": "en-US,en;q=0.9",
             "Cache-Control": "no-cache",
         },
     )
-    raw, _ = net_read(request, timeout)
+    raw, headers = net_read(request, timeout)
+    if headers.get("Content-Encoding", "") == "gzip" or raw[:2] == b"\x1f\x8b":
+        raw = zlib.decompress(raw, 31)
     return json.loads(raw.decode("utf-8", "replace"))
 
 
@@ -3857,6 +3866,9 @@ KEPT_AWAY = 300.0           # nothing goes when no answer has come for so long: 
 #                             be had again
 
 
+WORKING = threading.local()     # 8.66.1: .wanted(): whether the screen waits for this thread
+
+
 class Fetcher:
     """Non-blocking cache. Ask for a URL, get whatever is on hand right now.
 
@@ -3868,7 +3880,9 @@ class Fetcher:
     An answer stays for KEPT_FOR seconds after it was last asked for, or longer (forget), and
     what a page asks for while it is drawn as long as that page is on the screen (place)."""
 
-    FRONT, BACK = 0, 5
+    FRONT, NEXT, BACK = 0, 4, 5         # NEXT (8.66.1): what the next screens may ask for
+    FRONT_WORKERS = 6           # 8.66.1: for the screen alone: what is asked for behind it kept
+    #                             all four busy, and a new page's requests stood in line
 
     def __init__(self, workers=4, timeout=15):
         self.timeout = timeout
@@ -3876,27 +3890,32 @@ class Fetcher:
         self.inflight = {}          # key -> (ticket, priority) of the live request
         self.lock = threading.Lock()
         self.queue = queue.PriorityQueue()
+        self.fronts = queue.PriorityQueue()     # 8.66.1: the screen's own, with workers of its own
         self.tickets = 0
         self.generation = 0
+        self.firsts = 0             # 8.66.1: answers that the screen had nothing of before
+        self.begun = {}             # 8.66.1: key -> since when a worker is at it
         self.requests_made = 0
         self.errors = {}
         self.faces = 0              # 8.63.1: the answers of FACE_KEYS
         self.landed = time.monotonic()      # 8.64.1: when an answer came last
         self.place = None           # the page that is being drawn now (App.draw)
         self.frozen = False         # auto-refresh off: what is on hand stays until R
-        for _ in range(workers):
-            thread = threading.Thread(target=self._worker, daemon=True)
+        for line in [self.queue] * workers + [self.fronts] * (self.FRONT_WORKERS * bool(workers)):
+            thread = threading.Thread(target=self._worker, args=(line,), daemon=True)
             thread.start()
 
-    def _worker(self):
+    def _worker(self, line):
         while True:
-            priority, ticket, key, url, fallbacks = self.queue.get()
+            priority, ticket, key, url, fallbacks = line.get()
             with self.lock:
                 current = self.inflight.get(key)
             if not current or current[0] != ticket:
                 # a newer, more urgent copy of this request already ran
-                self.queue.task_done()
+                line.task_done()
                 continue
+            self.begun[key] = time.monotonic()
+            WORKING.wanted = functools.partial(self.wanted, key)
             data, error = None, None
             for candidate in [url] + list(fallbacks or []):
                 host = source_host(candidate)
@@ -3930,7 +3949,7 @@ class Fetcher:
                 clock = time.monotonic()
                 if data is not None:
                     self.landed = clock
-                background = priority >= self.BACK
+                background = not self.wanted(key)
                 previous = self.cache.get(key)
                 if data is None and previous is not None and previous.data is not None:
                     previous.error = error
@@ -3968,16 +3987,20 @@ class Fetcher:
                 elif data is not None:
                     self.errors.pop(key, None)
                 self.inflight.pop(key, None)
+                self.begun.pop(key, None)
                 self.generation += 1
+                if not background and (previous is None or previous.data is None):
+                    self.firsts += 1
                 if isinstance(key, tuple) and key and key[0] in FACE_KEYS:
                     self.faces += 1
-            self.queue.task_done()
+            line.task_done()
 
-    def get(self, key, url, ttl=30, fallbacks=None, background=False, retry=None):
+    def get(self, key, url, ttl=30, fallbacks=None, background=False, retry=None, soon=False):
         """`retry` (8.0.0): seconds before a request that failed with
-        nothing to show is tried again, where its `ttl` is longer."""
+        nothing to show is tried again, where its `ttl` is longer. `soon` (8.66.1): of those in
+        the background it goes first."""
         now = time.time()
-        priority = self.BACK if background else self.FRONT
+        priority = (self.NEXT if soon else self.BACK) if background else self.FRONT
         with self.lock:
             entry = self.cache.get(key)
             keep = ttl
@@ -3988,16 +4011,20 @@ class Fetcher:
                                            (now - entry.stamp) < keep)
             current = self.inflight.get(key)
             pending = current is not None
-            if pending and priority < current[1]:
+            if pending and priority < current[1] and not self.awaits(key, url):
                 # the screen now wants what the background asked for: queue
                 # it again up front; the old ticket is skipped when its turn comes
                 self.tickets += 1
                 self.inflight[key] = (self.tickets, priority)
-                self.queue.put((priority, self.tickets, key, url, fallbacks))
+                (self.queue if background else self.fronts).put(
+                    (priority, self.tickets, key, url, fallbacks))
+            elif pending and priority < current[1]:
+                self.inflight[key] = (current[0], priority)
             elif not fresh and not pending:
                 self.tickets += 1
                 self.inflight[key] = (self.tickets, priority)
-                self.queue.put((priority, self.tickets, key, url, fallbacks))
+                (self.queue if background else self.fronts).put(
+                    (priority, self.tickets, key, url, fallbacks))
                 pending = True
             if entry is None:
                 return Result(None, None, pending, 0.0)
@@ -4006,6 +4033,17 @@ class Fetcher:
                 stays = max(stays, entry.stamp + ttl - now)     # as long as it is good for
             self.asked(entry, stays)
             return Result(entry.data, entry.error, pending, entry.stamp)
+
+    def awaits(self, key, url):
+        """Whether a worker is at that request already, and it is no use to begin it a second time
+        (8.66.1): an answer put together from several would only take twice as many, and one that
+        has just been sent off is here sooner than another one. Whoever calls it has the lock."""
+        since = self.begun.get(key)
+        return since is not None and (callable(url) or time.monotonic() - since < 2.0)
+
+    def wanted(self, key):
+        """Whether the page on the screen waits for the answer (8.66.1)."""
+        return self.inflight.get(key, (0, self.BACK))[1] == self.FRONT
 
     def asked(self, entry, stays=KEPT_FOR):
         """Notes until when an answer that is asked for is to stay, and for which page (8.64.1);
@@ -4070,7 +4108,7 @@ class Fetcher:
         """Requests the screen is waiting for (background ones do not count)."""
         with self.lock:
             return sum(1 for _, priority in self.inflight.values()
-                       if priority < self.BACK)
+                       if priority == self.FRONT)
 
     @property
     def last_error(self):
@@ -11303,6 +11341,90 @@ class MarkLock:
         self.lock.release()
 
 
+def logo_mark(words):
+    """A few words in a PNG, which says nothing to a program that does not look for them."""
+    return struct.pack(">I", len(words)) + b"tEXt" + words + struct.pack(
+        ">I", zlib.crc32(b"tEXt" + words))
+
+
+# 8.66.1: a logo is kept on disk as it is used: small for blocks and lists, and one of many pixels
+# (the AHL's have 500 a side) or of a site that packs its pictures tight so that it is read in no
+# time, not in the 15 to 70 ms that the file as it came takes, for every page that shows it. The
+# file says so then
+LOGO_WHOLE, LOGO_SMALL = logo_mark(b"Software\0sportst"), logo_mark(b"Software\0sportst, small")
+LOGO_LIGHT = 90_000         # pixels that ESPN's files are read quickly with
+LOGO_TIGHT = ("corner", "photo")        # what comes from elsewhere, or as a photo
+
+
+def logo_pack(image, came=b"", mark=LOGO_WHOLE):
+    """The file of a logo that is ready to be used, read again in no time. What the one that it
+    `came` in says of its colours goes with it."""
+    png, hues, at = gt_png(*image, True), b"", 8
+    while at + 8 <= len(came) and came[at + 4:at + 8] != b"IDAT":
+        end = at + 12 + int.from_bytes(came[at:at + 4], "big")
+        if came[at + 4:at + 8] in (b"gAMA", b"cHRM", b"sRGB", b"iCCP"):
+            hues += came[at:end]
+        at = end
+    return png[:33] + hues + png[33:-12] + mark + png[-12:]
+
+
+def logo_packed(blob, mark=LOGO_WHOLE):
+    """Whether logo_pack made that file."""
+    return blob[-12 - len(mark):-12] == mark
+
+
+def logo_heavy(league, size):
+    """Whether a logo of so many pixels is to be packed anew."""
+    return league in LOGO_TIGHT or size[0] * size[1] > LOGO_LIGHT
+
+
+def logo_small(image):
+    """(a logo as it is drawn in blocks and in lists, the file that it is kept in)"""
+    width, height, data = shrink_image(image)
+    return (width, height, bytearray(data)), logo_pack((width, height, data), mark=LOGO_SMALL)
+
+
+def logo_kept(blob, small):
+    """A logo's file as it was kept before 8.66.1, or as another program left it: (how it is
+    drawn, for a `small` one, the file to keep from now on); None for one that cannot be read."""
+    image = gt_decode(blob)
+    if not image:
+        return None
+    return logo_small(image) if small else (None, logo_pack(image, blob))
+
+
+def logo_fetched(blob, url, size, league, photo, crop, small):
+    """A logo that has just come, made ready to be kept (LogoStore): (how good a picture it is,
+    its file, logo_small of it where that is asked for: `small`); None for one that cannot be
+    read. `photo`: a trophy's, `crop` the part of it that is the trophy."""
+    decoded = image_decode(blob)
+    if decoded is None:
+        return None
+    # a JPEG (a trophy's photo, 7.6.0) is kept, and shown, as a PNG
+    changed = not png_size(blob)
+    if photo:
+        # a trophy's photo (8.0.0): cut to the trophy and sized for the corner, once, before it
+        # is kept
+        decoded, changed = corner_photo(decoded, crop), True
+    if on_wikimedia(url) or url.startswith("sportst:"):
+        # your own photo of a trophy on a white sheet is cleared as Wikimedia's are (8.0.0)
+        cleared = clear_backdrop(decoded, *logo_spots(url))
+        if cleared is not decoded:
+            decoded, changed = cleared, True
+    elif on_sportslogos(url):
+        # a college basketball or hockey school's retro mark (8.23.0, 8.25.0): cleared, cut to
+        # the drawing and made LOGO_IMAGE_PX a side, once, before it is kept
+        decoded = retro_logo_image(decoded, max(size, LOGO_IMAGE_PX), *logo_spots(url))
+        changed = True
+    elif logo_spots(url)[0]:                    # a school's own with a hole (8.65.0)
+        decoded, changed = clear_backdrop(decoded, logo_spots(url)[0]), True
+    if logo_heavy(league, decoded):
+        blob = logo_pack(decoded, b"" if changed else blob)
+    elif changed:
+        blob = png_encode(*decoded)
+    return logo_score(decoded), blob, logo_small(decoded) if small else None
+
+
 class LogoStore:
     """Fetches and decodes logos in the background, keeps the PNGs on disk so
     each team downloads once, and never blocks the screen. 8.42.0: a few are
@@ -11326,6 +11448,9 @@ class LogoStore:
         self.turn, self.count, self.places = 0, 0, {}   # {what waits: its place in the queue}
         self.hands, self.mark = 0, MarkLock()   # how many work on the retro marks, and how
         self.late = set()                       # those they have yet to do
+        # 8.66.1: those that no page on the screen has asked for (Understudy), of the ones on
+        # their way, and how many of the ones that are here came like that
+        self.aside, self.quietly = set(), 0
         for _ in range(LOGO_WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
 
@@ -11357,10 +11482,12 @@ class LogoStore:
         of so many pixels (`raw` that number, 8.60.0)."""
         return (league, ident) + ((("png",) if raw is True else (f"png{raw}",)) if raw else ())
 
-    def get(self, league, team, raw=False):
+    def get(self, league, team, raw=False, aside=False):
         """The decoded logo for drawing in blocks; with raw, the PNG file
         itself (LOGO_IMAGE_PX, or as large as `raw` says) for a terminal that
-        shows real images. None while it loads, or when there is none."""
+        shows real images. None while it loads, or when there is none.
+        `aside` (8.66.1): the page on the screen has not asked for it; it goes
+        after all that that one has."""
         ident = self._ident(league, team)
         if not ident:
             return None
@@ -11368,13 +11495,17 @@ class LogoStore:
         with self.lock:
             if key in self.images:
                 return self.images[key]
+            if not aside:
+                self.aside.discard(key)
             place = self.places.get(key)        # None once it is being fetched
             if key in self.failed or key in self.pending and (
-                    not place or place[0] == -self.turn):
+                    aside or not place or place[0] == -self.turn):
                 return None
+            if aside:
+                self.aside.add(key)
             self.pending.add(key)
             self.count += 1
-            place = self.places[key] = -self.turn, self.count
+            place = self.places[key] = 1 if aside else -self.turn, self.count
         # the addresses are worked out on the logo thread: a college
         # baseball team may need the league's team list first
         self.queue.put((place, key, league, dict(team), LOGO_SOURCE_PX if not raw else
@@ -11414,6 +11545,41 @@ class LogoStore:
         with self.lock:
             return key in self.failed
 
+    def worked(self, lock, what, *given):
+        """What there is to work out of a logo's file: by a painter where there are any (8.66.1),
+        a few at a time, else here, one at a time, so that the screen keeps its share."""
+        if PAINTERS.many:
+            return PAINTERS.make(Errand(what, *given), side=True)
+        with lock:
+            return what(*given)
+
+    def kept(self, path, league, team, raw, lock):
+        """A logo off the disk, as get() gives it; None where there is none."""
+        with open(path, "rb") as handle:
+            blob = handle.read()
+        if league == "photo" and no_face(team, blob):
+            return None
+        if logo_packed(blob, LOGO_WHOLE if raw else LOGO_SMALL):
+            image = None if raw else gt_decode(blob)
+            return blob if raw else image and (*image[:2], bytearray(image[2]))
+        size = png_size(blob)
+        if raw and not (size and logo_heavy(league, size)):
+            return blob if size else None
+        found = self.worked(lock, logo_kept, blob, not raw)
+        if found:
+            self.keep(path, found[1])
+        return (found[1] if found else blob) if raw else found and found[0]
+
+    def keep(self, path, blob):
+        try:
+            os.makedirs(self.directory, exist_ok=True)
+            half = f"{path}.{threading.get_ident()}.tmp"
+            with open(half, "wb") as handle:
+                handle.write(blob)
+            os.replace(half, path)
+        except OSError:
+            pass
+
     def _worker(self, marks=False):
         waiting, crunch = (self.marks, self.mark) if marks else (self.queue, self.crunch)
         while True:
@@ -11429,12 +11595,8 @@ class LogoStore:
             raw = len(key) > 2
             image = None
             try:
-                with open(path, "rb") as handle:
-                    blob = handle.read()
-                with crunch:
-                    image = None if league == "photo" and no_face(team, blob) else (
-                        blob if png_size(blob) else None) if raw else png_decode(blob)
-            except OSError:
+                image = self.kept(path, league, team, raw, crunch)
+            except Exception:  # noqa: BLE001 - it is not there, or no picture: fetched, then
                 image = None
             if image is None:
                 try:
@@ -11451,13 +11613,9 @@ class LogoStore:
                                     blob = picture_bytes(url, self.timeout)
                                 if league == "photo" and no_face(team, blob):
                                     break       # not kept: asked for again next time (8.61.0)
-                                with crunch:
-                                    decoded = image_decode(blob)
-                                    if decoded is not None and not png_size(blob) and \
-                                            not team.get("photo"):
-                                        # a JPEG (a trophy's photo, 7.6.0): kept, and
-                                        # shown, as a PNG
-                                        blob = png_encode(*decoded)
+                                decoded = self.worked(
+                                    crunch, logo_fetched, blob, url, size, league,
+                                    bool(team.get("photo")), team.get("crop"), not raw)
                             except urllib.error.HTTPError as exc:
                                 if exc.code == 429 and not attempt:
                                     time.sleep(2)      # busy for a moment: once more
@@ -11467,31 +11625,7 @@ class LogoStore:
                             break
                         if decoded is None:
                             continue
-                        with crunch:
-                            changed = False
-                            if team.get("photo"):
-                                # a trophy's photo (8.0.0): cut to the trophy
-                                # and sized for the corner, once, before it is kept
-                                decoded, changed = corner_photo(decoded, team.get("crop")), True
-                            if on_wikimedia(url) or url.startswith("sportst:"):
-                                # your own photo of a trophy on a white sheet is
-                                # cleared as Wikimedia's are (8.0.0)
-                                cleared = clear_backdrop(decoded, *logo_spots(url))
-                                if cleared is not decoded:
-                                    decoded, changed = cleared, True
-                            elif on_sportslogos(url):
-                                # a college basketball or hockey school's retro
-                                # mark (8.23.0, 8.25.0): cleared, cut to the
-                                # drawing and made LOGO_IMAGE_PX a side, once,
-                                # before it is kept
-                                decoded = retro_logo_image(decoded, max(size, LOGO_IMAGE_PX),
-                                                           *logo_spots(url))
-                                changed = True
-                            elif logo_spots(url)[0]:        # a school's own with a hole (8.65.0)
-                                decoded, changed = clear_backdrop(decoded, logo_spots(url)[0]), True
-                            if changed:
-                                blob = png_encode(*decoded)
-                            score = logo_score(decoded)
+                        score, blob, decoded = decoded
                         # the full-size original is only a fallback for when
                         # both resized variants fail
                         if best is None or score > best[0]:
@@ -11505,9 +11639,8 @@ class LogoStore:
                     # (8.0.0: college baseball's caps)
                     mark_failed = mark_failed or (number == 0 and len(groups) > 1)
                 if best is not None:
-                    _, blob, image, used = best
-                    if raw:
-                        image = blob
+                    _, blob, small, used = best
+                    image, ready = (blob, blob) if raw else small
                     # a team's own mark that could not be fetched this time
                     # (Wikimedia busy) is tried again next run: the school
                     # logo standing in for it is shown but not kept
@@ -11515,30 +11648,460 @@ class LogoStore:
                     # one Wikimedia file serves both sizes, so it is kept for
                     # both: the other size then needs no request of its own
                     # (8.23.0: a retro mark too)
-                    paths = [path] if keep else []
+                    if keep:
+                        self.keep(path, ready)
                     if size <= LOGO_IMAGE_PX and (on_wikimedia(used) or on_sportslogos(used)):
-                        paths.append(self._path(key[:2] if raw else key + ("png",)))
-                    try:
-                        for target in paths:
-                            os.makedirs(self.directory, exist_ok=True)
-                            half = f"{target}.{threading.get_ident()}.tmp"
-                            with open(half, "wb") as handle:
-                                handle.write(blob)
-                            os.replace(half, target)
-                    except OSError:
-                        pass
-            if image is not None and not raw:
-                with crunch:
-                    image = shrink_image(image)
+                        self.keep(self._path(key[:2] if raw else key + ("png",)), blob)
             with self.lock:
                 self.pending.discard(key)
                 self.late.discard(key)
+                quietly = key in self.aside
+                self.aside.discard(key)
                 if image is None:
                     self.failed.add(key)
                 else:
                     self.images[key] = image
-            if self.on_ready:
+                    self.quietly += quietly
+            if self.on_ready and not quietly:
                 self.on_ready()
+
+
+# 8.66.1: Python does one thing at a time in a process, however many cores the computer has: a
+# page's eight bands were painted one after another, and every frame, key and answer waited its
+# turn with them. On Linux they are handed to painters now, processes of their own that come when
+# there is something to paint, several at a time, and go home when there is nothing: what they
+# needed for it goes with them. Everywhere else, and wherever a painter fails, a band is painted
+# here as it always was.
+PAINTERS_MOST = 4           # at work at the same time: the computer's cores but one, or so many
+PAINTER_RESTS = 40.0        # seconds without a band after which one goes home
+PAINTER_ROOM = 90 << 20     # ...as it does when it holds so many bytes more than at first
+PAINTER_SLOW = 40           # seconds after which a band is given up
+# what the painters go by that changes while the app runs; what they look up by name in a store of
+# the app's, and ask for the first time that they do
+PAINTER_NEWS = ("CRT_LEVELS", "LOOK", "CURRENT_SCHEME")
+PAINTER_STORES = ("GT_PICTURES", "GT_MAPS")
+
+
+class Errand:
+    """Something to make that a painter may be sent off with (Painters): a function, or the method
+    of a page's part, and what it is called with."""
+
+    __slots__ = ("what", "given")
+
+    def __init__(self, what, *given):
+        self.what, self.given = what, given
+
+    def __call__(self):
+        return self.what(*self.given)
+
+    def words(self):
+        """It as a painter is told of it."""
+        import pickle
+        return pickle.dumps((self.what, self.given), 5)
+
+    def landed(self, made):
+        """What a painter made, as the app has it."""
+        return made
+
+    def kind(self):
+        """What it is of, by name: what one of them cannot be sent off with, none can."""
+        what = getattr(self.what, "func", self.what)    # (a functools.partial's)
+        whose = getattr(what, "__self__", None)
+        return type(whose).__name__ if whose is not None else getattr(what, "__name__", "")
+
+    def place(self):
+        """Its place on a page: the painter who had the last one there has its ground still, and
+        its logos."""
+        part = getattr(self.what, "__self__", None)
+        return self.kind(), getattr(part, "first", 0), getattr(part, "left", 0)
+
+
+class Handed(Errand):
+    """An Errand of another process (Understudy), which comes in words already."""
+
+    __slots__ = ("said", "of", "at")
+
+    def __init__(self, said, of, at):
+        super().__init__(self.done)
+        self.said, self.of, self.at = said, of, at
+
+    def done(self):
+        import pickle
+        what, given = pickle.loads(self.said)
+        return what(*given)
+
+    def words(self):
+        return self.said
+
+    def kind(self):
+        return self.of
+
+    def place(self):
+        return self.at
+
+
+class Told(dict):
+    """A store that the painters look things up in by name (PAINTER_STORES). `renewed`: the last
+    names under which there was something else before, for those who have asked for them; `gone`:
+    how many there were before those."""
+
+    def __init__(self):
+        super().__init__()
+        self.ever, self.renewed, self.gone = set(), [], 0
+
+    def __setitem__(self, name, thing):
+        had = self.get(name)
+        if had is not thing and name in self.ever and had != thing:
+            self.renewed.append(name)
+            if len(self.renewed) > 2000:
+                del self.renewed[:1000]
+                self.gone += 1000
+        self.ever.add(name)
+        super().__setitem__(name, thing)
+
+    def news(self, heard=None):
+        """(the names renewed since somebody had heard of so many, how many there are now): None
+        among them for all there are, where that is too long ago."""
+        many = self.gone + len(self.renewed)
+        if heard is None:
+            return [], many
+        return [None] if heard < self.gone else self.renewed[heard - self.gone:], many
+
+
+class Asked(dict):
+    """The same store as a painter has it: what is not in it yet is asked for."""
+
+    def __init__(self, name, ask):
+        super().__init__()
+        self.name, self.ask = name, ask
+
+    def get(self, key, other=None):
+        found = super().get(key)
+        if found is None and key is not None:
+            found = self.ask(self.name, key)
+            if found is not None:
+                super().__setitem__(key, found)
+        return other if found is None else found
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+    def __getitem__(self, key):
+        found = self.get(key)
+        if found is None:
+            raise KeyError(key)
+        return found
+
+
+def line_say(line, thing):
+    """Something said down the line between two processes."""
+    import pickle
+    words = pickle.dumps(thing, 5)
+    line.sendall(struct.pack(">I", len(words)) + words)
+
+
+def line_hear(line):
+    """What the other end said next; EOFError when there is nobody."""
+    import pickle
+
+    def part(size):
+        out, got = bytearray(size), 0
+        with memoryview(out) as view:
+            while got < size:
+                more = line.recv_into(view[got:])
+                if not more:
+                    raise EOFError
+                got += more
+        return out
+    return pickle.loads(part(struct.unpack(">I", part(4))[0]))
+
+
+def goes_by(name):
+    """What the system's list of its processes calls this one from now on (Linux)."""
+    try:
+        with open("/proc/self/comm", "w") as handle:
+            handle.write(name)
+    except OSError:
+        pass
+
+
+def painter_house(door):
+    """Where the painters live, a process that began with the app and does nothing else: another
+    one goes to work for each line it is handed (Painters.hire). It ends with the app."""
+    import gc
+    import signal
+    import socket
+    gc.disable()
+    goes_by("sportst painter")
+    signal.signal(signal.SIGINT, signal.SIG_IGN)        # (ctrl-C is the app's to deal with)
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)       # nobody asks how they ended
+    with open(os.devnull, "r+b", buffering=0) as nothing:
+        for stream in (0, 1, 2):
+            os.dup2(nothing.fileno(), stream)           # the terminal is the app's alone
+    while True:
+        word, lines, _, _ = socket.recv_fds(door, 1, 1)
+        if not word:
+            return
+        if not os.fork():
+            door.close()
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            gc.enable()
+            painter_works(socket.socket(fileno=lines[0]))
+            return
+        for line in lines:
+            os.close(line)
+
+
+def painter_works(line):
+    """A painter's day: one band after another, until there has been none for a while, or there is
+    nobody to paint for any more."""
+    import pickle
+    import select
+    import signal
+
+    def ask(store, name):
+        line_say(line, ("want", (store, name)))
+        return line_hear(line)
+    here = globals()
+    for store in PAINTER_STORES:
+        here[store] = Asked(store, ask)
+    first = pg_resident()
+    while select.select([line], [], [], PAINTER_RESTS)[0]:
+        news, renewed, words = line_hear(line)
+        here.update(news)
+        if news:
+            apply_scheme(CURRENT_SCHEME["name"])
+        for store, name in renewed:
+            if name is None:
+                here[store].clear()             # it has missed too many
+            here[store].pop(name, None)
+        signal.alarm(PAINTER_SLOW)
+        try:
+            what, given = pickle.loads(words)
+            said = "made", what(*given)
+        except Exception as error:  # noqa: BLE001 - the app tries it itself, then
+            said = "failed", f"{type(error).__name__}: {error}"
+        signal.alarm(0)
+        line_say(line, said)
+        if pg_resident() > first + PAINTER_ROOM:
+            return
+
+
+class Painter:
+    """A painter as the app knows it: the line to it, what it was told last, how many renewed
+    names of each store it has heard of, and the places it has painted."""
+
+    __slots__ = ("line", "news", "heard", "places")
+
+    def __init__(self, line):
+        self.line, self.news, self.places = line, None, []
+        self.heard = {store: globals()[store].news()[1] for store in PAINTER_STORES}
+
+
+class Painters:
+    """The painters: `make` has an errand done by one of them, or does it here. `many`: how many
+    may be at work, 0 where there are none; `begin` sets the house up, before the app has any
+    thread (a process that has threads cannot be copied without risk)."""
+
+    def __init__(self):
+        self.many, self.door, self.out = 0, None, 0
+        self.free = []                          # those who have nothing to do, the last one last
+        self.asked = 0                          # how many parts of a page wait for one
+        self.room = threading.Condition()       # held while one is taken or comes back
+        self.here = threading.RLock()           # one errand at a time is done here
+        self.unfit = set()                      # the kinds that cannot be handed over
+        self.failed = 0
+
+    def begin(self, many=None):
+        """True once there are painters to be had."""
+        if many is None:
+            many = min(PAINTERS_MOST, len(os.sched_getaffinity(0)) - 1) if \
+                sys.platform == "linux" else 0
+        if many < 1 or self.door or threading.active_count() > 1:
+            return False
+        try:
+            import gc
+            import pickle  # noqa: F401 - here once, not in each of them
+            import select  # noqa: F401
+            import signal  # noqa: F401
+            import socket
+            gc.collect()
+            pg_trim([0, 0])                     # what Python left after reading the program
+            gc.freeze()                         # so that what they share stays shared
+            ours, theirs = socket.socketpair()
+            house = os.fork()
+        except (ImportError, OSError):
+            return False
+        if not house:
+            try:
+                ours.close()
+                painter_house(theirs)
+            finally:
+                os._exit(0)                     # nothing of the app's ends with it
+        theirs.close()
+        self.door, self.many = ours, many
+        return True
+
+    def end(self):
+        """No more of them: what is left to paint is painted here."""
+        with self.room:
+            door, self.door, self.many, free, self.free = self.door, None, 0, self.free, []
+        for line in [painter.line for painter in free] + [door] * bool(door):
+            line.close()
+
+    def hire(self):
+        """One more painter."""
+        import socket
+        ours, theirs = socket.socketpair()
+        try:
+            with self.room:
+                socket.send_fds(self.door, [b"+"], [theirs.fileno()])
+        except BaseException:
+            ours.close()
+            raise
+        finally:
+            theirs.close()
+        ours.settimeout(PAINTER_SLOW + 5)
+        return Painter(ours)
+
+    def take(self, place, side=False):
+        """A painter for something at that `place` of a page, once there is one; for what goes on
+        at the `side` once no page waits for one, and one more is left."""
+        with self.room:
+            self.asked += not side
+            while self.door and (not self.free and self.out >= self.many or side and (
+                    self.asked or self.out >= max(1, self.many - 1))):
+                self.room.wait(1.0)
+            self.asked -= not side
+            if not self.door:
+                raise EOFError
+            self.out += 1
+            if self.free:
+                return self.free.pop(next((n for n, one in enumerate(self.free)
+                                           if place in one.places), -1))
+        try:
+            return self.hire()
+        except BaseException:
+            self.back(None)
+            raise
+
+    def back(self, painter):
+        """A painter has done what it was sent for, or (None) is never to come back."""
+        with self.room:
+            self.out -= 1
+            if painter and self.door:
+                self.free.append(painter)
+            elif painter:
+                painter.line.close()
+            self.room.notify_all()
+
+    def make(self, make, later=False, side=False):
+        """What `make` makes: an Errand by a painter where one can be had, anything else here.
+        `later`: nobody waits for it, and what no painter can do is left (None); `side`: it is no
+        part of a page. Both leave a painter for those."""
+        if not isinstance(make, Errand):
+            return make()
+        if self.door and make.kind() not in self.unfit:
+            try:
+                words = make.words()
+            except Exception:  # noqa: BLE001 - it has something that stays in the app
+                self.unfit.add(make.kind())
+                words = b""
+            for _ in range(self.many + 1 if words else 0):  # those who have gone home are no help
+                painter = None
+                try:
+                    painter = self.take(make.place(), side or later)
+                    done, made = self.sent(painter, words, later)
+                except Exception:  # noqa: BLE001 - the line is dead, or none can be had
+                    if painter:
+                        painter.line.close()
+                        self.back(None)
+                        continue
+                    break
+                painter.places = [make.place(), *painter.places[:7]]
+                self.back(painter)
+                if done == "made":
+                    return make.landed(made)
+                self.failed += not later
+                break
+        if later:
+            return None
+        with self.here:
+            return make()
+
+    @staticmethod
+    def sent(painter, words, sure=False):
+        """A painter's answer to an errand: ("made", what) or ("failed", why). `sure`: it fails
+        where the app has not got something that it looks up."""
+        import pickle
+        here, renewed, lacks = globals(), [], False
+        news = {name: here[name] for name in PAINTER_NEWS}
+        told = pickle.dumps(news, 5)
+        for store in PAINTER_STORES:
+            names, painter.heard[store] = here[store].news(painter.heard[store])
+            renewed += [(store, name) for name in names]
+        line_say(painter.line, ({} if told == painter.news else news, renewed, words))
+        painter.news = told
+        while True:
+            said, what = line_hear(painter.line)
+            if said != "want":
+                return ("failed", "") if lacks and sure else (said, what)
+            store, name = what
+            found = here[store].get(name)
+            lacks = lacks or found is None
+            line_say(painter.line, found)
+
+
+PAINTERS = Painters()
+
+
+SHEETS_ROOM = 32 << 20      # 8.66.1: bytes of painted pictures that the app keeps to show again
+
+
+def sheet_weight(thing):
+    """How many bytes a picture has that a SheetMaker keeps, or some with what goes with them."""
+    if isinstance(thing, tuple):
+        return sum(map(sheet_weight, thing))
+    return len(thing) if isinstance(thing, bytes) else 0
+
+
+class Needed(Errand):
+    """An Errand that a page is laid out by, not just shown: what a logo's colour is, say."""
+
+    __slots__ = ()
+
+
+class Dressing(Needed):
+    """SbShelf.dressed's: `work` is gone through with a picture (`png`, held as `name`), and gives
+    the one to show. What a painter finds out about it on the way (sb_known) comes back with it."""
+
+    __slots__ = ()
+
+    def __init__(self, name, png, work, *given):
+        super().__init__(sb_dress, name, png, work, *given)
+
+    def __call__(self):
+        _, png, work, *given = self.given
+        return png, work(*given)                # `png` stays with it: no other has its id
+
+    def kind(self):
+        return getattr(self.given[2], "__name__", "")
+
+    def landed(self, made):
+        """What a painter made of it, as the app keeps it."""
+        name, png, *_ = self.given
+        shown, found = made
+        shown = png if shown is None else shown
+        for (kind, *more), answer in found.items():
+            _SB_GROUNDS[(kind, name, id(shown), *more)] = answer
+        return png, shown
+
+
+def tinted(tint, make, *given):
+    """The picture that `make` makes, in CRT mode's one colour where it has one (`tint`:
+    Graphics.tint): one function, so that a painter can be sent off with it."""
+    made = make(*given)
+    return tint(made) if made and tint else made
 
 
 class SheetMaker:
@@ -11549,31 +12112,83 @@ class SheetMaker:
 
     WAITING = 20            # 8.62.0: 20 (10 before): a page's eight bands and a logo or two,
     #                         and those of a window over it
+    LATER = 240             # 8.66.1: and of those that nobody has asked for yet (ahead)
 
-    def __init__(self, on_ready=None, keep=48):
+    def __init__(self, on_ready=None, keep=48, room=0):
         self.on_ready = on_ready
         self.keep = keep
+        self.room = room        # 8.66.1: how many bytes of pictures it keeps, 0 for any number
+        self.held = 0           # and how many it has
         self.made = {}          # key -> PNG (None: it could not be made)
         self.waiting = {}       # key -> its maker, the newest last
         self.lock = threading.Lock()
-        self.busy = False
         self.making = None      # the key being made now (8.12.0: not asked for twice)
+        self.under = {}         # 8.66.1: key -> its maker, of all that are being made now
+        self.wanted = set()     # those of them that a page has asked for
+        self.hands = 0          # and how many threads there are for it (PAINTERS)
+        self.later = {}         # what nobody has asked for yet (ahead), the first to go first
         self.quiet = frozenset()        # 8.49.0: keys whose maker nudges nobody
         self.count = 0          # how many there have been, those gone again too
+
+    @property
+    def busy(self):
+        """Whether something that a page has asked for is on its way."""
+        return bool(self.waiting or self.wanted)
 
     def get(self, key, make):
         with self.lock:
             if key in self.made:                # the last to go, now (8.37.0)
                 self.made[key] = found = self.made.pop(key)
                 return found
-            if key not in self.waiting and key != self.making:
+            if key in self.under:
+                self.wanted.add(key)
+            elif key not in self.waiting:
+                self.later.pop(key, None)
                 self.waiting[key] = make
                 while len(self.waiting) > self.WAITING:
                     self.waiting.pop(next(iter(self.waiting)))
-            if not self.busy:
-                self.busy = True
-                threading.Thread(target=self._work, daemon=True).start()
+            self._hire()
         return None
+
+    def ahead(self, key, make):
+        """A picture that nobody has asked for yet (Understudy): it is made when there is
+        nothing else to do, and only by a painter; one that cannot be is left to `get`."""
+        with self.lock:
+            if key in self.made or key in self.waiting or key in self.under:
+                return
+            self.later[key] = make
+            while len(self.later) > self.LATER:
+                self.later.pop(next(iter(self.later)))
+            self._hire()
+
+    def _hire(self):
+        """One more thread where there is work for it; whoever calls it has the lock."""
+        if self.hands < max(1, PAINTERS.many) and self._next() is not None:
+            self.hands += 1
+            threading.Thread(target=self._work, daemon=True).start()
+
+    def _next(self):
+        """The newest that can be begun now, None for none (8.66.1): several of those that the
+        painters make at a time, one of the others; and one that is wanted later as long as a
+        painter is left for what may be asked for meanwhile. Whoever calls it has the lock."""
+        alone = any(not isinstance(make, Errand) for make in self.under.values())
+        found = next((key for key in reversed(self.waiting)
+                      if not alone or isinstance(self.waiting[key], Errand)), None)
+        if found is None and self.later and not self.waiting and \
+                len(self.under) < PAINTERS.many - 1:
+            found = next(iter(self.later))
+        return found
+
+    def _keep(self, key, thing):
+        """One more thing that has been made, and the oldest go; whoever calls it has the
+        lock."""
+        for old in (key, *self.made):
+            if old != key and len(self.made) < self.keep and not (
+                    self.room and self.held + sheet_weight(thing) > self.room):
+                break
+            self.held -= sheet_weight(self.made.pop(old, None))
+        self.made[key] = thing
+        self.held += sheet_weight(thing)
 
     def ready(self, key):
         """Whether `key` is done with (made, or found not to make)."""
@@ -11583,10 +12198,8 @@ class SheetMaker:
     def put(self, key, png):
         """A picture made elsewhere, as if get() had been asked for it (8.47.0)."""
         with self.lock:
-            self.made[key] = png
+            self._keep(key, png)
             self.count += 1
-            while len(self.made) > self.keep:
-                self.made.pop(next(iter(self.made)))
 
     def forget(self, test):
         """Drop the makers still waiting whose key passes `test` (8.12.0: an
@@ -11598,23 +12211,28 @@ class SheetMaker:
     def _work(self):
         while True:
             with self.lock:
-                if not self.waiting:
-                    self.busy = False
+                key = self._next()
+                if key is None:
+                    self.hands -= 1
                     return
-                key = next(reversed(self.waiting))
-                make = self.waiting.pop(key)
+                later = key not in self.waiting
+                make = self.under[key] = (self.later if later else self.waiting).pop(key)
                 self.making = key
+                if not later:
+                    self.wanted.add(key)
             try:
-                png = make()
+                png = PAINTERS.make(make, later)
             except Exception:  # noqa: BLE001 - a glow is a nicety, never a crash
                 png = None
             with self.lock:
-                self.made[key] = png
-                self.making = None
-                self.count += 1
-                while len(self.made) > self.keep:
-                    self.made.pop(next(iter(self.made)))
-            if self.on_ready and key not in self.quiet:
+                if png or not later:
+                    self._keep(key, png)
+                self.under.pop(key, None)
+                self.making = next(iter(self.under), None)
+                later = key not in self.wanted
+                self.wanted.discard(key)
+                self.count += not later
+            if self.on_ready and key not in self.quiet and not later:
                 self.on_ready()
 
 
@@ -12362,6 +12980,14 @@ def glow_plain(image, cols, rows, cell, box):
     cw, ch = max(1, round(cell[0])), max(1, round(cell[1]))
     width, height = cols * cw, rows * ch
     return png_encode(width, height, bytes(glow_canvas(image, width, height, box)))
+
+
+def glow_made(png, cols, rows, cell, halo, inner, colours, box, plain=True):
+    """A logo's glow sheet (glow_sheet), or without `colours` the logo as it stands in the glow's
+    frame (glow_plain); `halo`, `inner`: glow_source's."""
+    logo = glow_source(png, cols, rows, cell, halo, inner)
+    return glow_sheet(logo, cols, rows, cell, colours, box, plain=plain) if colours else \
+        glow_plain(logo, cols, rows, cell, box)
 
 
 def glow_sheet(image, cols, rows, cell, colours, box=None, plain=True):
@@ -19642,6 +20268,13 @@ def championship_picture(logo, inner, outline, width, height, cell_h):
     return png_encode(width, height, canvas), rows
 
 
+def championship_made(tint, png, *given):
+    """championship_picture of a logo's file, turned to CRT mode's colours by `tint`: (the picture,
+    how many rows it takes), None without one."""
+    picture, used = championship_picture(png_decode(png), *given)
+    return (tint(picture) if tint else picture, used) if picture else None
+
+
 def _logo_dark(image):
     """Whether a logo is mostly too dark to read on a dark screen."""
     _, _, data = image
@@ -20203,6 +20836,15 @@ def bowl_and_trophy(bowl, trophy, cols, rows, cell):
                (height - logo[1]) // 2)
     paste_rgba(canvas, width, height, cup, width - cup[0], height - cup[1])
     return png_encode(width, height, canvas), used
+
+
+def bowl_and_trophy_made(tint, png, photo, cols, rows, cell):
+    """bowl_and_trophy of two files, turned to CRT mode's colours by `tint`: (the picture, how many
+    columns it takes), None without one."""
+    logo, cup = png_decode(png), png_decode(photo)
+    # a logo lettered in black with its black made white (8.22.4)
+    made = bowl_and_trophy(bowl_on_screen(logo), cup, cols, rows, cell) if logo and cup else None
+    return (tint(made[0]) if tint else made[0], made[1]) if made else None
 
 
 def bowl_on_screen(image):
@@ -57827,29 +58469,70 @@ def nfl_seed_order(entries):
 def scale_rgba(image, width, height):
     """An RGBA image (w, h, bytes) resized to width x height, each output
     pixel the alpha-weighted average of the patch it covers."""
+    # 8.66.1: a row at a time, its pixels side by side in one long number: rows are added up as
+    # numbers, and a pixel gets the next ones of its row added by moving the number on
+    from array import array
+    from operator import add, floordiv, itemgetter
     src_w, src_h, data = image
-    width, height = max(1, width), max(1, height)
-    out = bytearray(width * height * 4)
+    width, height, out = max(1, width), max(1, height), bytearray()
+    stride, number = src_w * 4, int.from_bytes
+    low = number(b"\xff\0\0\0" * src_w, "little")
+    starts = [x * src_w // width for x in range(width)]
+    wides = [max(1, (x + 1) * src_w // width - x0) for x, x0 in enumerate(starts)]
+    kinds = sorted(set(wides))
+    pick = itemgetter(*[kinds.index(wide) * src_w + x0 for x0, wide in zip(starts, wides)], 0)
+
+    def weighed(y):
+        """A row's red, green and blue, each times how solid its pixel is, and that; None for
+        one with nothing on it."""
+        line = data[y * stride:(y + 1) * stride]
+        solid = line[3::4]
+        whole, clear = solid.count(255), solid.count(0)
+        if clear == src_w:
+            return None
+        parts = ()
+        if whole + clear < src_w:
+            line, parts = bytearray(line), [array("I", bytes(stride)) for _ in range(3)]
+            red, green, blue = parts
+            for spot in GT_PARTLY.finditer(solid):
+                x = spot.start()
+                level, i = solid[x], x * 4
+                red[x], green[x], blue[x] = \
+                    line[i] * level, line[i + 1] * level, line[i + 2] * level
+                line[i:i + 3] = b"\0\0\0"
+        row = number(line, "little")
+        solid = row >> 24 & low
+        row = [(row >> 8 * k & solid) * 255 for k in range(3)]
+        for k, part in enumerate(parts):
+            row[k] += number(part.tobytes(), "little")
+        return *row, solid
+
+    last, made = None, b""
     for y in range(height):
         y0 = y * src_h // height
         y1 = max(y0 + 1, (y + 1) * src_h // height)
-        for x in range(width):
-            x0 = x * src_w // width
-            x1 = max(x0 + 1, (x + 1) * src_w // width)
-            r = g = b = a = count = 0
-            for yy in range(y0, y1):
-                base = yy * src_w * 4
-                for xx in range(x0, x1):
-                    i = base + xx * 4
-                    alpha = data[i + 3]
-                    r += data[i] * alpha
-                    g += data[i + 1] * alpha
-                    b += data[i + 2] * alpha
-                    a += alpha
-                    count += 1
-            if a:
-                o = (y * width + x) * 4
-                out[o:o + 4] = bytes((r // a, g // a, b // a, a // count))
+        if (y0, y1) != last:
+            last, made = (y0, y1), bytearray(width * 4)
+            some = [row for row in map(weighed, range(y0, y1)) if row]
+            sums, most = None, max(1, 66_000 // kinds[-1])
+            while some:                         # (so many that none of the sums runs over)
+                lines, more = [sum(line) for line in zip(*some[:most])], []
+                for line in lines:
+                    grown, wide, kept = line, 1, b""
+                    for kind in kinds:
+                        while wide < kind:
+                            grown += line >> 32 * wide
+                            wide += 1
+                        kept += grown.to_bytes(stride + 4, "little")[:stride]
+                    more.append(pick(memoryview(kept).cast("I"))[:width])
+                sums = [tuple(map(add, *pair)) for pair in zip(sums, more)] if sums else more
+                some = some[most:]
+            if sums:
+                solid = [level or 1 for level in sums[3]]
+                for k in range(3):
+                    made[k::4] = bytes(map(floordiv, sums[k], solid))
+                made[3::4] = bytes(map(floordiv, sums[3], [wide * (y1 - y0) for wide in wides]))
+        out += made
     return width, height, out
 
 
@@ -77181,8 +77864,7 @@ class TapePaint:
         key = ("toward", level, round(part, 3))
         found = self.kept.get(key)
         if found is None:
-            found = self.kept[key] = bytes(int(old + (level - old) * part + 0.5)
-                                           for old in range(256))
+            found = self.kept[key] = gt_wash(level, clamp(key[2], 0.0, 1.0))
         return found
 
     def limits(self):
@@ -104762,6 +105444,7 @@ JOLPICA_TRIES = 3
 JOLPICA_WAIT_CAP = 10.0
 _JOLPICA_LOCK = threading.Lock()
 _JOLPICA_NEXT = [0.0]
+_JOLPICA_WAITS = []         # 8.66.1: those who wait for their turn, the first to come first
 
 
 def retry_after(exc, default, cap):
@@ -104792,13 +105475,26 @@ def retry_after(exc, default, cap):
 
 def jolpica_turn():
     """Wait for this request's turn: JOLPICA_GAP after the last one began,
-    whichever thread asked."""
+    whichever thread asked. One that the page on the screen waits for goes before the others
+    (8.66.1)."""
+    def mine(wanted=getattr(WORKING, "wanted", None)):
+        return wanted is None or wanted()
     with _JOLPICA_LOCK:
-        now = time.time()
-        start = max(now, _JOLPICA_NEXT[0])
-        _JOLPICA_NEXT[0] = start + JOLPICA_GAP
-    if start > now:
-        time.sleep(start - now)
+        _JOLPICA_WAITS.append(mine)
+    slept = None                            # until when it has waited already
+    try:
+        while True:
+            with _JOLPICA_LOCK:
+                now, due = time.time(), _JOLPICA_NEXT[0]
+                first = next((one for one in _JOLPICA_WAITS if one()), _JOLPICA_WAITS[0]) is mine
+                if first and (now >= due or slept == due):
+                    _JOLPICA_NEXT[0] = now + JOLPICA_GAP
+                    return
+                slept = due if first else None
+            time.sleep(min(max(due - now, 0.0), JOLPICA_WAIT_CAP) + (0.0 if first else 0.02))
+    finally:
+        with _JOLPICA_LOCK:
+            _JOLPICA_WAITS.remove(mine)
 
 
 def jolpica(path, timeout=15):
@@ -107426,20 +108122,20 @@ CORNER_SCREEN = (16, 19, 24)                 # a dark screen, to judge it on
 def picture_detail(image, back):
     """How much a picture shows over a background colour: the sum of the
     brightness steps between neighbouring pixels, laid over it."""
+    from operator import sub
     w, h, data = image
-    lum = [0.0] * (w * h)
-    for i in range(w * h):
-        a = data[i * 4 + 3] / 255.0
-        b = 1.0 - a
-        lum[i] = (0.299 * (data[i * 4] * a + back[0] * b) +
-                  0.587 * (data[i * 4 + 1] * a + back[1] * b) +
-                  0.114 * (data[i * 4 + 2] * a + back[2] * b))
-    total = 0.0
-    for y in range(h - 1):
-        row = y * w
-        for x in range(w - 1):
-            here = lum[row + x]
-            total += abs(here - lum[row + x + 1]) + abs(here - lum[row + w + x])
+    shares, total, above = (0.299, 0.587, 0.114), 0.0, None
+    red, green, blue = [[value * share for value in range(256)] for share in shares]
+    ground = sum(value * share for value, share in zip(back, shares))
+    for y in range(h):
+        line = data[y * w * 4:(y + 1) * w * 4]
+        row = [red[r] + green[g] + blue[b] if a == 255 else ground if not a else
+               (red[r] + green[g] + blue[b]) * a / 255.0 + ground * (1.0 - a / 255.0)
+               for r, g, b, a in zip(line[::4], line[1::4], line[2::4], line[3::4])]
+        if above:
+            total += sum(map(abs, map(sub, above, above[1:]))) + \
+                sum(map(abs, map(sub, above[:-1], row)))
+        above = row
     return total
 
 
@@ -109161,6 +109857,11 @@ def race_badge(png):
     return color, bool(solid) and light < solid * 0.10
 
 
+def race_badges(found):
+    """race_badge of several cars' numbers {number: its picture}."""
+    return {number: race_badge(png) for number, png in found.items()}
+
+
 def race_blank(image):
     """Whether a photo is only the grey outline F1 sends for a driver it has none
     of: next to no colours in it."""
@@ -109168,6 +109869,11 @@ def race_blank(image):
     tones = {bytes(value >> 3 for value in data[at:at + 3])
              for at in range(h // 3 * w * 4, len(data) - 4, 4 * 97) if data[at + 3] > 240}
     return len(tones) < 6
+
+
+def race_blanked(png):
+    """race_blank of a photo's file, {"blank": whether it is one}."""
+    return {"blank": race_blank(png_decode(png))}
 
 
 def race_sprite(png, width, height, bust, phosphor):
@@ -127793,6 +128499,12 @@ def golf_map_marks(buf, big_w, big_h, unit, scale, c, s, paint):
     lay(f"{yards} YD", left, base - 12 * size, 7 * size)
 
 
+def golf_drawn(layout, width, height, phosphor, pars):
+    """A course's drawing for its pop-up, as a painter is told of it (8.66.1)."""
+    tint = (lambda rgb: crt_tint(rgb, phosphor)) if phosphor else None
+    return golf_course_png(layout, width, height, detail=True, tint=tint, pars=pars)
+
+
 def golf_course_drawing(names, place, width, height, phosphor=None, pars=None, timeout=15):
     """{'png', 'name', 'holes'}: a course's drawing for its pop-up (8.7.0:
     golf_course_png in detail) from its map, kept on disk once per map,
@@ -127814,8 +128526,10 @@ def golf_course_drawing(names, place, width, height, phosphor=None, pars=None, t
     except OSError:
         png = b""
     if not png_size(png):
-        tint = (lambda rgb, p=phosphor: crt_tint(rgb, p)) if phosphor else None
-        png = golf_course_png(layout, width, height, detail=True, tint=tint, pars=pars)
+        # 8.66.1: most of a second of work, for forty courses one after another: beside the app,
+        # where that leaves painters enough for the pages and their logos
+        drawn = Errand(golf_drawn, layout, width, height, phosphor, pars)
+        png = PAINTERS.make(drawn, side=True) if PAINTERS.many > 2 else drawn()
         try:
             os.makedirs(CACHE_DIR, exist_ok=True)
             for old in os.listdir(CACHE_DIR):
@@ -129177,57 +129891,130 @@ def gt_outline(points, half, closed=False):
 
 def gt_cover(shapes, low=-1e9, high=1e9, subs=4):
     """What outlines cover together: {row: [(from, to, how much of it)]}. A row is
-    looked at in `subs` places; whole pixels between two edges are one span."""
+    looked at in `subs` places; whole pixels between two edges are one span. The rows that
+    the same edges run through, none crossing another, are worked out together (8.66.1)."""
     edges = []
     for pts in shapes:
-        for (xa, ya), (xb, yb) in zip(pts, pts[1:] + pts[:1]):
-            if abs(yb - ya) < 1e-9:
-                continue
-            if ya < yb:
-                edges.append((ya, yb, xa, (xb - xa) / (yb - ya), 1))
-            else:
-                edges.append((yb, ya, xb, (xa - xb) / (ya - yb), -1))
+        xa, ya = pts[-1]
+        for xb, yb in pts:
+            tall = yb - ya
+            if tall >= 1e-9:
+                edges.append((ya, yb, xa, (xb - xa) / tall, 1))
+            elif tall <= -1e-9:
+                edges.append((yb, ya, xb, (xb - xa) / tall, -1))
+            xa, ya = xb, yb
     if not edges:
         return {}
     edges.sort()
-    top, foot = max(low, edges[0][0]), min(high, max(edge[1] for edge in edges))
-    out, part, near, nxt = {}, 1.0 / subs, [], 0
-    for y in range(int(math.floor(top)), int(math.ceil(foot))):
-        while nxt < len(edges) and edges[nxt][0] < y + 1:
+    top, foot = max(low, edges[0][0]), min(high, max([edge[1] for edge in edges]))
+    out, part, near, nxt, many = {}, 1.0 / subs, [], 0, len(edges)
+    floor, half, begins = math.floor, part / 2.0, edges[0][0]
+    y, last = int(floor(top)), int(math.ceil(foot))
+    while y < last:
+        while begins < y + 1:
             near.append(edges[nxt])
             nxt += 1
+            begins = edges[nxt][0] if nxt < many else 1e9
         near = [edge for edge in near if edge[1] > y]
-        cover = {}
-        for step in range(subs):
-            yy = y + (step + 0.5) * part
-            if not top <= yy <= foot:
-                continue
-            hits = sorted((edge[2] + (yy - edge[0]) * edge[3], edge[4]) for edge in near
-                          if edge[0] <= yy < edge[1])
-            wind, start = 0, 0.0
-            for x, turn in hits:
-                if wind == 0:
-                    start = x
-                wind += turn
-                if wind == 0 and x > start:
-                    a, b = int(math.floor(start)), int(math.floor(x))
-                    if a == b:
-                        cover[a] = cover.get(a, 0.0) + (x - start) * part
-                        cover[a + 1] = cover.get(a + 1, 0.0) - (x - start) * part
-                    else:
-                        first, last = (a + 1 - start) * part, (x - b) * part
-                        cover[a] = cover.get(a, 0.0) + first
-                        cover[a + 1] = cover.get(a + 1, 0.0) + part - first
-                        cover[b] = cover.get(b, 0.0) - part + last
-                        cover[b + 1] = cover.get(b + 1, 0.0) - last
-        level, spans, marks = 0.0, [], sorted(cover)
-        for at, to in zip(marks, marks[1:]):
-            level += cover[at]
-            if level > 0.004:
-                spans.append((at, to, min(1.0, level)))
-        if spans:
-            out[y] = spans
+        if not near:
+            if nxt >= many:
+                break
+            y = int(floor(begins))
+            continue
+        # the rows from here to `end` have all of these edges, from top to foot, and no other
+        end, first = y, y + half
+        if top <= first and max([edge[0] for edge in near]) <= first:
+            end = min(int(math.ceil(min(min([edge[1] for edge in near]), begins) - 1 + half)),
+                      int(floor(foot - 1 + half)) + 1)
+        if end > y:
+            far = end - y - part                # from the first look to the last one
+            lines = sorted([(edge[2] + (first - edge[0]) * edge[3], edge[4], edge[3])
+                            for edge in near])
+            ends = [at + far * slope for at, _, slope in lines]
+            if any([one > two for one, two in zip(ends, ends[1:])]):
+                end = y                         # two of them cross: a row at a time
+        if end == y:
+            looks = []
+            for step in range(subs):
+                yy = y + (step + 0.5) * part
+                if top <= yy <= foot:
+                    looks.append(sorted([(edge[2] + (yy - edge[0]) * edge[3], edge[4])
+                                         for edge in near if edge[0] <= yy < edge[1]]))
+            pairs = []
+            for hits in looks:
+                wind = 0
+                for x, turn in hits:
+                    if not wind:
+                        start = x
+                    wind += turn
+                    if not wind and x > start:
+                        pairs.append((start, x))
+            spans = gt_summed(pairs, part)
+            if spans:
+                out[y] = spans
+            y += 1
+            continue
+        pairs, wind = [], 0
+        for line in lines:
+            if not wind:
+                one = line
+            wind += line[1]
+            if not wind:
+                pairs.append([one[0], one[2], line[0], line[2]])
+        spread, still = 1 - part, not any([one[1] or one[3] for one in pairs])
+        while y < end:
+            spans, before = [], -1e9
+            for xa, da, xb, db in pairs:
+                a, b = int(floor(xa)), int(floor(xb))
+                if a <= before or a >= b or floor(xa + da * spread) != a or \
+                        floor(xb + db * spread) != b:
+                    # a side lies too flat, or two share a pixel: look by look
+                    spans = gt_summed([
+                        (one + slope * step * part, two + lean * step * part)
+                        for one, slope, two, lean in pairs for step in range(subs)
+                        if two + lean * step * part > one + slope * step * part], part)
+                    break
+                before = b
+                level = a + 1 - xa - da * spread / 2.0
+                if level > 0.004:
+                    spans.append((a, a + 1, level))
+                if b > a + 1:
+                    spans.append((a + 1, b, 1.0))
+                level = xb + db * spread / 2.0 - b
+                if level > 0.004:
+                    spans.append((b, b + 1, level))
+            rows = range(y, end) if still else (y,)     # upright sides: every row the same
+            if spans:
+                for y in rows:
+                    out[y] = spans
+            y = rows[-1] + 1
+            for pair in pairs:
+                pair[0] += pair[1]
+                pair[2] += pair[3]
     return out
+
+
+def gt_summed(pairs, part):
+    """The spans of a row (gt_cover) that is covered from one place to another, [(from, to)], with
+    `part` of its strength each."""
+    cover, floor = {}, math.floor
+    for start, x in pairs:
+        a, b = int(floor(start)), int(floor(x))
+        if a == b:
+            cover[a] = cover.get(a, 0.0) + (x - start) * part
+            cover[a + 1] = cover.get(a + 1, 0.0) - (x - start) * part
+        else:
+            first, last = (a + 1 - start) * part, (x - b) * part
+            cover[a] = cover.get(a, 0.0) + first
+            cover[a + 1] = cover.get(a + 1, 0.0) + part - first
+            cover[b] = cover.get(b, 0.0) - part + last
+            cover[b + 1] = cover.get(b + 1, 0.0) - last
+    level, spans, marks = 0.0, [], sorted(cover)
+    for at, to in zip(marks, marks[1:]):
+        level += cover[at]
+        if level > 0.004:
+            spans.append((at, to, min(1.0, level)))
+    return spans
 
 
 # -- the painter's letters -------------------------------------------------------------
@@ -130091,7 +130878,7 @@ def gt_hand_room(text, h, room, cell=(11.0, 22.0)):
 
 # -- photos and flags ------------------------------------------------------------------
 
-GT_PICTURES = {}            # a held picture's name -> its PNG
+GT_PICTURES = Told()        # a held picture's name -> its PNG
 _GT_PHOTOS, _GT_TURN = {}, itertools.count(1)   # 8.63.1: when a page last asked for each photo
 _GT_IMAGES, _GT_PATCHES, _GT_WASHES, _GT_TILES = {}, {}, {}, {}
 GT_PICTURES_MOST = 700      # photos, that is (8.63.1): logos all stay
@@ -130180,17 +130967,19 @@ def gt_decode(png):
 def gt_trim(image):
     """An image cut to what shows of it; None where nothing does."""
     w, h, data = image
-    alpha = data[3::4]
-    rows = [y for y in range(h) if max(alpha[y * w:(y + 1) * w]) > 24]
-    if not rows:
+    shows = bytes(data[3::4]).translate(GT_SHOWS)
+    top = (len(shows) - len(shows.lstrip(b"\0"))) // w
+    if top >= h:
         return None
-    top, foot = rows[0], rows[-1] + 1
-    shown = [max(alpha[x + top * w:foot * w:w]) > 24 for x in range(w)]
-    left, right = shown.index(True), w - shown[::-1].index(True)
+    foot, seen = (len(shows.rstrip(b"\0")) - 1) // w + 1, 0
+    for y in range(top, foot):              # its columns: all its rows over one another
+        seen |= int.from_bytes(shows[y * w:(y + 1) * w], "little")
+    line = seen.to_bytes(w, "little")
+    left, right = w - len(line.lstrip(b"\0")), len(line.rstrip(b"\0"))
     if (left, top, right, foot) == (0, 0, w, h):
         return image
     return (right - left, foot - top,
-            b"".join(data[(y * w + left) * 4:(y * w + right) * 4] for y in range(top, foot)))
+            b"".join([data[(y * w + left) * 4:(y * w + right) * 4] for y in range(top, foot)]))
 
 
 def gt_ready(png):
@@ -130201,42 +130990,144 @@ def gt_ready(png):
     return gt_png(*image, True) if image else None
 
 
+# 8.66.1: rows of pixels are worked on a run at a time: what is solid is copied, what is clear
+# left out, and only what is part solid, a drawing's edge, gone through pixel by pixel
+GT_PARTLY = re.compile(rb"[\x01-\xfe]")
+GT_NOT_WHOLE = re.compile(rb"\0+|[\x01-\xfe]")
+GT_SHOWS = bytes(level > 24 for level in range(256))
+# ESPN's logos are 254 parts in 255 solid where they are solid: that is taken for whole, and next
+# to nothing for nothing
+GT_SNAPS = bytes(0 if level < 4 else 255 if level > 251 else level for level in range(256))
+GT_ONES = int.from_bytes(b"\1" * 256, "little")
+_GT_WAYS = {}
+
+
+def gt_wash(level, part):
+    """What every value of a colour's part turns into with `level` laid over it, `part` (0 to 1)
+    of its strength: how far it is from `level` then, from below and from above, added to it
+    as one number."""
+    ways = _GT_WAYS.get(part)
+    if ways is None:
+        if len(_GT_WAYS) >= 1200:
+            _GT_WAYS.clear()
+        left = 1.0 - part
+        ways = _GT_WAYS[part] = (
+            bytes([math.ceil(off * left - 0.5) for off in range(255, -1, -1)]),
+            bytes([int(off * left + 0.5) for off in range(256)]))
+    below, above = ways
+    over = 256 - level
+    out = ((GT_ONES >> level * 8) * level +
+           int.from_bytes(above[:over], "little")).to_bytes(over, "little")
+    if level:
+        out = ((GT_ONES >> over * 8) * level -
+               int.from_bytes(below[over - 1:255], "little")).to_bytes(level, "little") + out
+    return out
+
+
+def gt_shares(share):
+    """Two tables: what is left of a value with something laid over it, `share` (0 to 1) of its
+    strength, and what that adds. Whole runs of pixels go through them and are added up as one
+    number."""
+    part = int(share * 256 + 0.5)
+    held = _GT_WAYS.get(("two", part))
+    if held is None:
+        adds = bytes([value * part + 128 >> 8 for value in range(256)])
+        held = _GT_WAYS["two", part] = bytes([value - adds[value] for value in range(256)]), adds
+    return held
+
+
+def gt_weigh(line):
+    """A row of RGBA pixels, each colour by how solid its pixel is."""
+    solid = line[3::4]
+    if solid.count(255) == len(solid):
+        return bytes(line)
+    line = bytearray(line)
+    for found in GT_NOT_WHOLE.finditer(solid):
+        x, end = found.span()
+        level, i = solid[x], x * 4
+        if level:
+            line[i] = line[i] * level // 255
+            line[i + 1] = line[i + 1] * level // 255
+            line[i + 2] = line[i + 2] * level // 255
+        else:
+            line[i:end * 4] = bytes(end * 4 - i)
+    return bytes(line)
+
+
+def gt_unweigh(line):
+    """gt_weigh() the other way."""
+    solid = line[3::4]
+    if solid.count(255) + solid.count(0) == len(solid):
+        return bytes(line)
+    line = bytearray(line)
+    for found in GT_PARTLY.finditer(solid):
+        x = found.start()
+        level, i = solid[x], x * 4
+        line[i] = min(255, line[i] * 255 // level)
+        line[i + 1] = min(255, line[i + 1] * 255 // level)
+        line[i + 2] = min(255, line[i + 2] * 255 // level)
+    return bytes(line)
+
+
+def gt_toned(data, color, part):
+    """RGBA pixels with their light kept and their colours `part` of the way to `color`."""
+    planes, out = (data[::4], data[1::4], data[2::4]), bytearray(data)
+    light = bytes([(3 * red + 6 * green + blue) // 10 for red, green, blue in zip(*planes)])
+    adds = [value * part for value in range(256)]
+    left = bytes([value - int(add + 0.5) for value, add in enumerate(adds)])
+    for k, (plane, tone) in enumerate(zip(planes, color)):
+        lit = light.translate(bytes([int(add * tone / 255.0 + 0.5) for add in adds]))
+        out[k::4] = (int.from_bytes(plane.translate(left), "little") +
+                     int.from_bytes(lit, "little")).to_bytes(len(lit), "little")
+    return out
+
+
+def gt_rounded(data, wide, tall):
+    """RGBA pixels (a bytearray) cut to a disc, its edge smoothed."""
+    r = min(wide, tall) / 2.0
+    for y in range(tall):
+        off, row = (y + 0.5 - tall / 2.0) ** 2, y * wide
+        # up to where nothing of the row is in it, from there on part of a pixel, and all of it
+        out, whole = (int(max(0.0, wide / 2.0 - math.sqrt(max(0.0, reach * reach - off))) + step)
+                      for reach, step in ((r + 0.5, 0), (max(0.0, r - 0.5), 2)))
+        for x in range(min(wide, out)):
+            data[(row + x) * 4 + 3] = data[(row + wide - 1 - x) * 4 + 3] = 0
+        for x in range(out, min(wide, whole)):
+            far = r + 0.5 - math.hypot(x + 0.5 - wide / 2.0, y + 0.5 - tall / 2.0)
+            if far < 1:
+                for at in {x, wide - 1 - x}:
+                    i = (row + at) * 4 + 3
+                    data[i] = int(data[i] * max(0.0, far))
+    return data
+
+
 def gt_scale(image, width, height):
     """scale_rgba's picture, each pixel the mean of those it covers, worked out a row at a
     time: the image halved while it is more than four times as large, then its rows and
     columns taken up to four together. The colours go weighed by how solid they are, and
     are weighed back at the end."""
     import array
+    from operator import itemgetter
     w, h, data = image
-    stride = w * 4
-    low = int.from_bytes(b"\x7f" * stride, "little")
-    solid = bytes((0,)) + b"\xff" * 255
-    rows = []
-    for y in range(h):                          # weighed: only a photo's edge is part solid
-        line = bytearray(data[y * stride:(y + 1) * stride])
-        alpha = line[3::4]
-        if alpha.count(255) != w:
-            mask = alpha.translate(solid)
-            for k in (0, 1, 2):
-                line[k::4] = (int.from_bytes(line[k::4], "little") &
-                              int.from_bytes(mask, "little")).to_bytes(w, "little")
-            for x, level in enumerate(alpha):
-                if level and level != 255:
-                    for i in range(x * 4, x * 4 + 3):
-                        line[i] = line[i] * level // 255
-        rows.append(bytes(line))
+    stride, number = w * 4, int.from_bytes
+    low = number(b"\x7f" * stride, "little")
+    rows = [None] * h                           # weighed as they are needed
+    if w >= 4 * width and h >= 4 * height:
+        rows = [gt_weigh(data[y * stride:(y + 1) * stride]) for y in range(h)]
 
-    def mean(a, b, size):
-        if a == b:
-            return a
-        a, b = int.from_bytes(a, "little"), int.from_bytes(b, "little")
-        return ((a & b) + (((a ^ b) >> 1) & (low & ((1 << size * 8) - 1)))).to_bytes(size,
-                                                                                     "little")
+    def mean(some, low):
+        """The mean of one, two or four rows, each one number."""
+        while len(some) > 1:
+            some = [(a & b) + (((a ^ b) >> 1) & low) for a, b in zip(some[::2], some[1::2])]
+        return some[0]
     while w >= 4 * width and h >= 4 * height:
         half, some = w // 2, []
+        across, down = low & ((1 << w * 32) - 1), low & ((1 << half * 32) - 1)
         for y in range(0, h - 1, 2):
-            line = memoryview(mean(rows[y], rows[y + 1], w * 4)[:half * 8]).cast("I")
-            some.append(mean(line[::2].tobytes(), line[1::2].tobytes(), half * 4))
+            line = mean([number(rows[y], "little"), number(rows[y + 1], "little")], across)
+            line = memoryview(line.to_bytes(w * 4, "little")[:half * 8]).cast("I")
+            some.append(mean([number(line[k::2].tobytes(), "little") for k in (0, 1)],
+                             down).to_bytes(half * 4, "little"))
         rows, w, h = some, half, h // 2
 
     def spots(old, new):
@@ -130251,25 +131142,23 @@ def gt_scale(image, width, height):
             return [some[:1] for some in out]
         most = max(map(len, out))
         return [some * (most // len(some)) for some in out]
-    across, held, made, out = list(zip(*spots(w, width))), None, b"", []
-
-    def merge(some, size):
-        while len(some) > 1:
-            some = [mean(a, b, size) for a, b in zip(some[::2], some[1::2])]
-        return some[0]
+    # all of a row's pixels are taken at once, from the first of their places, the second...
+    takes = [itemgetter(*column) if width > 1 else lambda line, x=column[0]: (line[x],)
+             for column in zip(*spots(w, width))]
+    held, made, out = None, b"", []
+    across, down = low & ((1 << w * 32) - 1), low & ((1 << width * 32) - 1)
     for some in spots(h, height):
         if some != held:
-            line, held = memoryview(merge([rows[y] for y in some], w * 4)).cast("I"), some
-            made = merge([array.array("I", [line[x] for x in column]).tobytes()
-                          for column in across], width * 4)
-            alpha = made[3::4]
-            if alpha.count(255) + alpha.count(0) != width:
-                line = bytearray(made)
-                for x, level in enumerate(alpha):
-                    if level and level != 255:
-                        for i in range(x * 4, x * 4 + 3):
-                            line[i] = min(255, line[i] * 255 // level)
-                made = bytes(line)
+            held = some
+            for y in some:
+                if rows[y] is None:
+                    rows[y] = gt_weigh(data[y * stride:(y + 1) * stride])
+            line = rows[some[0]] if len(set(some)) == 1 else mean(
+                [number(rows[y], "little") for y in some], across).to_bytes(w * 4, "little")
+            line = memoryview(line).cast("I")
+            made = [array.array("I", take(line)).tobytes() for take in takes]
+            made = gt_unweigh(made[0] if len(made) == 1 else mean(
+                [number(one, "little") for one in made], down).to_bytes(width * 4, "little"))
         out.append(made)
     return width, height, b"".join(out)
 
@@ -130280,11 +131169,21 @@ def gt_image(name):
     if held and held[0] is png:
         return held[1]
     image = gt_decode(png) if png else None
-    image = gt_trim(image) if image else None
+    if image:
+        data = bytearray(image[2])
+        data[3::4] = data[3::4].translate(GT_SNAPS)
+        image = gt_trim((*image[:2], bytes(data)))
     for old in list(_GT_IMAGES)[:-80]:      # 8.49.0: safe with two threads at it
         _GT_IMAGES.pop(old, None)
     _GT_IMAGES[name] = (png, image)
     return image
+
+
+def gt_shape(name):
+    """How large gt_image is, (width, height), None without one. 8.66.1: a page is laid out by
+    that, so the app need not read a photo itself where one of its copies has (Understudy)."""
+    return sb_known("cut", name, lambda: (gt_image(name) or ())[:2]) or None \
+        if name in GT_PICTURES else None
 
 
 def gt_patch(name, w, h, fill, tone, round_, phosphor=None):
@@ -130321,36 +131220,12 @@ def gt_patch(name, w, h, fill, tone, round_, phosphor=None):
     out = gt_scale(image, *size)
     wide, tall, data = out[0], out[1], bytearray(out[2])
     if tone is not None:                    # its light kept, its colours toward one
-        color, part = tone
-        red, green, blue = hex_to_rgb("#" + color)
-        for i in range(0, len(data), 4):
-            light = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 2550.0
-            data[i] = int(data[i] + (red * light - data[i]) * part)
-            data[i + 1] = int(data[i + 1] + (green * light - data[i + 1]) * part)
-            data[i + 2] = int(data[i + 2] + (blue * light - data[i + 2]) * part)
+        data = gt_toned(data, hex_to_rgb("#" + tone[0]), tone[1])
     if phosphor and CRT_PHOSPHORS.get(phosphor, ("",) * 4)[2]:
         data = crt_rgba(data, phosphor)
     if round_:
-        r = min(wide, tall) / 2.0
-        for y in range(tall):
-            for x in range(wide):
-                far = math.hypot(x + 0.5 - wide / 2.0, y + 0.5 - tall / 2.0)
-                if far > r - 0.5:
-                    i = (y * wide + x) * 4 + 3
-                    data[i] = int(data[i] * max(0.0, min(1.0, r + 0.5 - far)))
-    runs = []
-    for y in range(tall):
-        row, spans, x = data[y * wide * 4 + 3:(y + 1) * wide * 4:4], [], 0
-        while x < wide:
-            level, to = row[x], x + 1
-            if level:
-                whole = level == 255
-                while to < wide and row[to] and (row[to] == 255) == whole:
-                    to += 1
-                spans.append((x, to, whole))
-            x = to
-        runs.append(spans)
-    held = _GT_PATCHES[key] = (wide, tall, bytes(data), runs)
+        data = gt_rounded(data, wide, tall)
+    held = _GT_PATCHES[key] = (wide, tall, bytes(data), sb_runs(wide, tall, data))
     # 8.53.0: safe with two threads at it, the rail's painter beside a tab's
     kept = list(_GT_PATCHES.items())
     weight = sum(len(one[2]) for _, one in kept)
@@ -130403,9 +131278,9 @@ class GtPaint(ScoutPaint):
         key = level, int(alpha * 200 + 0.5)
         held = _GT_WASHES.get(key)
         if held is None:
-            part = key[1] / 200.0
-            held = _GT_WASHES[key] = bytes(int(old + (level - old) * part + 0.5)
-                                           for old in range(256))
+            if len(_GT_WASHES) >= 20000:
+                _GT_WASHES.clear()
+            held = _GT_WASHES[key] = gt_wash(level, key[1] / 200.0)
         return held
 
     def under(self, x0, y0, x1, y1):
@@ -130424,21 +131299,46 @@ class GtPaint(ScoutPaint):
 
     def span(self, y, a, b, rgb, alpha=1.0):
         """Pixels a up to b of row y."""
-        a, b = max(self.x0, a), min(self.x1, b)
-        if b <= a or not self.y0 <= y < self.y1 or alpha <= 0:
-            return
-        row = (y - self.top) * self.stride
-        i, j, buf = row + a * 4, row + b * 4, self.pixels
-        if alpha >= 0.996:
-            buf[i:j] = bytes((rgb[0], rgb[1], rgb[2], 255)) * (b - a)
-        elif b - a < 6:
-            for at in range(i, j, 4):
-                buf[at] = int(buf[at] + (rgb[0] - buf[at]) * alpha + 0.5)
-                buf[at + 1] = int(buf[at + 1] + (rgb[1] - buf[at + 1]) * alpha + 0.5)
-                buf[at + 2] = int(buf[at + 2] + (rgb[2] - buf[at + 2]) * alpha + 0.5)
-        else:
-            for k in (0, 1, 2):
-                buf[i + k:j:4] = buf[i + k:j:4].translate(self.wash(rgb[k], alpha))
+        if self.y0 <= y < self.y1:
+            self.fill_rows({y: ((a, b, 1.0),)}, rgb, alpha)
+
+    def fill_rows(self, rows, rgb, alpha=1.0, down=0, right=0):
+        """8.66.1: what gt_cover says of a shape in one colour, moved `down` and to the `right`.
+        Everything this painter paints ends up here, so it goes without a call for each run."""
+        x0, x1, stride, wash = self.x0 - right, self.x1 - right, self.stride, self.wash
+        low, high, buf = self.y0 - down, self.y1 - down, self.pixels
+        red, green, blue = rgb
+        ink, base = bytes((red, green, blue, 255)), (down - self.top) * stride + right * 4
+        for y, spans in rows.items():
+            if not low <= y < high:
+                continue
+            row = base + y * stride
+            for a, b, level in spans:
+                if a < x0:
+                    a = x0
+                if b > x1:
+                    b = x1
+                level *= alpha
+                if b <= a or level <= 0:
+                    continue
+                i, j = row + a * 4, row + b * 4
+                if level >= 0.996:
+                    buf[i:j] = ink * (b - a)
+                elif b - a < 6:
+                    part = int(level * 256 + 0.5)
+                    for i in range(i, j, 4):
+                        old = buf[i]
+                        buf[i] = old + ((red - old) * part + 128 >> 8)
+                        i += 1
+                        old = buf[i]
+                        buf[i] = old + ((green - old) * part + 128 >> 8)
+                        i += 1
+                        old = buf[i]
+                        buf[i] = old + ((blue - old) * part + 128 >> 8)
+                else:
+                    buf[i:j:4] = buf[i:j:4].translate(wash(red, level))
+                    buf[i + 1:j:4] = buf[i + 1:j:4].translate(wash(green, level))
+                    buf[i + 2:j:4] = buf[i + 2:j:4].translate(wash(blue, level))
 
     def glow(self, x, y, across, down, color, strength):
         """ScoutPaint's soft light, worked out once for two rows where what is under them
@@ -130480,20 +131380,18 @@ class GtPaint(ScoutPaint):
         """A box of whole rows, its sides smoothed."""
         top, foot = max(self.y0, int(round(y0))), min(self.y1, int(round(y1)))
         a, b = int(math.ceil(x0 - 1e-6)), int(math.floor(x1 + 1e-6))
-        left, right = a - x0, x1 - b
-        for y in range(top, foot):
-            self.span(y, a, b, rgb, alpha)
+        left, right, row = a - x0, x1 - b, [(a, b, 1.0)] if b > a else []
         if left > 0.02 or right > 0.02:
-            for y in range(top, foot):
-                self.span(y, a - 1, a, rgb, alpha * left)
-                self.span(y, b, b + 1, rgb, alpha * right)
+            row += [(a - 1, a, left), (b, b + 1, right)]
+        if row and foot > top:
+            self.fill_rows(dict.fromkeys(range(top, foot), row), rgb, alpha)
 
     def fill_shape(self, points, rgb, alpha=1.0):
         """A filled shape of any outline, its edge smoothed."""
         if len(points) > 2:
-            for y, spans in gt_cover([list(points)], self.y0, self.y1).items():
-                for a, b, level in spans:
-                    self.span(y, a, b, rgb, alpha * level)
+            across = [spot[0] for spot in points]
+            if max(across) > self.x0 and min(across) < self.x1:
+                self.fill_rows(gt_cover([list(points)], self.y0, self.y1), rgb, alpha)
 
     def fill_path(self, points, rgb, thick=2.0, alpha=1.0, close=False):
         """A line along a path, `thick` pixels wide, round at its ends."""
@@ -130620,28 +131518,39 @@ class GtPaint(ScoutPaint):
         """A photo laid with its top left corner at `left`, `top`, the lowest `melt` share
         of it running out into what is there."""
         w, h, data, runs = patch
-        buf, whole = self.pixels, alpha
+        buf, x0, x1, tables = self.pixels, self.x0 - left, self.x1 - left, None
+        if x1 <= 0 or x0 >= w or alpha <= 0:
+            return
+        whole = share = alpha
         for y in range(max(0, self.y0 - top), min(h, self.y1 - top)):
-            base, src = (top + y - self.top) * self.stride, y * w * 4
-            alpha = whole
+            base, src = (top + y - self.top) * self.stride + left * 4, y * w * 4
             if melt and y > h * (1 - melt):
                 t = (h - y) / (h * melt)
-                alpha = whole * t * t * (3 - 2 * t)
+                share, tables = whole * t * t * (3 - 2 * t), None
             for a, b, solid in runs[y]:
-                a, b = max(a, self.x0 - left), min(b, self.x1 - left)
+                if a < x0:
+                    a = x0
+                if b > x1:
+                    b = x1
                 if b <= a:
                     continue
-                if solid and alpha >= 0.996:
-                    buf[base + (left + a) * 4:base + (left + b) * 4] = data[src + a *
-                                                                            4:src + b * 4]
-                    continue
-                share = alpha / 255.0
-                for x in range(a, b):
-                    i, j = base + (left + x) * 4, src + x * 4
-                    part = data[j + 3] * share
-                    buf[i] = int(buf[i] + (data[j] - buf[i]) * part)
-                    buf[i + 1] = int(buf[i + 1] + (data[j + 1] - buf[i + 1]) * part)
-                    buf[i + 2] = int(buf[i + 2] + (data[j + 2] - buf[i + 2]) * part)
+                i, j, end = base + a * 4, src + a * 4, base + b * 4
+                if solid and share >= 0.996:
+                    buf[i:end] = data[j:src + b * 4]
+                elif solid and b - a > 5:       # what is left of what is there, and the photo's
+                    left_, adds = tables = tables or gt_shares(share)
+                    buf[i:end] = (int.from_bytes(buf[i:end].translate(left_), "little") +
+                                  int.from_bytes(data[j:src + b * 4].translate(adds), "little")
+                                  ).to_bytes(end - i, "little")
+                else:
+                    for i, j in zip(range(i, end, 4), range(j, src + b * 4, 4)):
+                        part = int(data[j + 3] * share * 1.00393)       # of 256
+                        old = buf[i]
+                        buf[i] = old + ((data[j] - old) * part + 128 >> 8)
+                        old = buf[i + 1]
+                        buf[i + 1] = old + ((data[j + 1] - old) * part + 128 >> 8)
+                        old = buf[i + 2]
+                        buf[i + 2] = old + ((data[j + 2] - old) * part + 128 >> 8)
 
     # -- a page's shapes, in cells
 
@@ -130760,19 +131669,25 @@ class GtPaint(ScoutPaint):
         tall = float(max(1, round(size))) if size < 24 else round(size * 4) / 4.0
         top = int(round(y + (size - tall) / 2.0))
         line, wide, bold = gt_line(text, size, brush, squeeze, track)
+        tones = {}                              # a row's colour, the same for all its letters
         for char, at in line:
             at = x + at * unit
             whole = int(math.floor(at))
-            for row, spans in gt_letter_rows(char, tall, wide, bold, int((at - whole) * 4)).items():
+            rows = gt_letter_rows(char, tall, wide, bold, int((at - whole) * 4))
+            if flat and not lean:
+                self.fill_rows(rows, flat, alpha, top, whole)
+                continue
+            for row, spans in rows.items():
                 if self.y0 <= top + row < self.y1:
                     if lean:                    # a row as far over as it is above the foot
                         over = at + (tall - row) * lean
                         whole = int(math.floor(over))
                         spans = gt_letter_rows(char, tall, wide, bold,
                                                int((over - whole) * 4)).get(row, ())
-                    rgb = flat or tone(clamp((row + 0.5) / tall, 0.0, 1.0))
-                    for a, b, level in spans:
-                        self.span(top + row, whole + a, whole + b, rgb, level * alpha)
+                    rgb = flat or tones.get(row)
+                    if rgb is None:
+                        rgb = tones[row] = tone(clamp((row + 0.5) / tall, 0.0, 1.0))
+                    self.fill_rows({row: spans}, rgb, alpha, top, whole)
 
     def type(self, x, y, w, h, text, color, foot, align, brush, track, shadow, edge, alpha,
              tight, most, lean=0.0):
@@ -131159,7 +132074,7 @@ GG_PAINT = {"US Open": ("2F6196", "4C7C54"), "Australian Open": ("1C74C4", "2F8F
             "Indian Wells": ("5B4B9A", "3F7D4B"), "Miami": ("2B6CB0", "2F8F9A"),
             "French Open": ("C4592B", "B24E25"), "ATP Finals": ("24457F", "0F1A33"),
             "WTA Finals": ("24457F", "33245F")}
-GT_MAPS = {}                # the courses on a page, by name (golf_bundle_map's layouts)
+GT_MAPS = Told()            # the courses on a page, by name (golf_bundle_map's layouts)
 _GT_FITS = {}
 
 
@@ -132053,6 +132968,11 @@ def gt_portrait(blob, *head):
     image = jpeg_decode(blob)
     image = gt_trim(gt_bust(image, *head)) if image else None
     return gt_png(*image, True) if image else None
+
+
+def gt_portrayed(head, blob):
+    """gt_portrait, the head's place first."""
+    return gt_portrait(blob, *head)
 
 
 # -- the photos ESPN has none of -------------------------------------------------------------
@@ -134578,21 +135498,32 @@ class GtPictures:
     def __init__(self, on_ready=None, directory=None):
         self.on_ready, self.directory = on_ready, directory or os.path.join(LOGO_DIR, "players")
         # ESPN is asked for a few at a time, Wikimedia for one (it answers a quick run with 429)
-        self.lock, self.queues = threading.Lock(), (queue.LifoQueue(), queue.LifoQueue())
+        self.lock, self.queues = threading.Lock(), (queue.PriorityQueue(), queue.PriorityQueue())
         self.pending, self.none, self.threads, self.arrived = set(), set(), [0, 0], 0
+        # 8.66.1: the place of each that waits, and those that no page on the screen has asked for
+        self.places, self.count, self.aside = {}, 0, set()
 
-    def want(self, name, url, make=gt_ready, slow=False):
+    def want(self, name, url, make=gt_ready, slow=False, aside=False):
         """The picture's name once it is held (gt_hold), '' while it is not or where there is
-        none. `make`: its bytes made ready to keep."""
+        none. `make`: its bytes made ready to keep. The one asked for last comes first; `aside`
+        (8.66.1): the page on the screen has not asked for it, and it goes after those that
+        that one has."""
         if gt_held(name):
             return name
         with self.lock:
-            if name in self.pending or name in self.none:
+            if not aside:
+                self.aside.discard(name)
+            if name in self.none or name in self.pending and (
+                    aside or self.places.get(name, 0) <= 0):
                 return ""
+            if aside:
+                self.aside.add(name)
             self.pending.add(name)
+            self.count += 1
+            place = self.places[name] = self.count if aside else -self.count
             more = self.threads[slow] < (1 if slow else 3)
             self.threads[slow] += more
-        self.queues[slow].put((name, url, make))
+        self.queues[slow].put((place, name, url, make))
         if more:
             threading.Thread(target=self.work, args=(slow,), name="gt-pictures",
                              daemon=True).start()
@@ -134609,7 +135540,7 @@ class GtPictures:
         if sport == "tennis" and ident in GT_PORTRAITS:
             name, *head = GT_PORTRAITS[ident]
             return self.want(f"tennis-{ident}-w1", wikimedia_thumb(name, 330),
-                             lambda blob: gt_portrait(blob, *head), True)
+                             functools.partial(gt_portrayed, head), True)
         w, h = GT_FACE_SIZES[bool(big)]
         return (self.want(f"{sport}-{ident}-{w}", GT_FACES.format(sport, ident, w, h)) or
                 (self.want(f"{sport}-{ident}-200",
@@ -134617,7 +135548,11 @@ class GtPictures:
 
     def work(self, slow):
         while True:
-            name, url, make = self.queues[slow].get()
+            place, name, url, make = self.queues[slow].get()
+            with self.lock:
+                if self.places.get(name) != place:
+                    continue                    # asked for again since, and further on
+                del self.places[name]
             path = os.path.join(self.directory, name)
             try:
                 png = self.kept(path)
@@ -134628,12 +135563,14 @@ class GtPictures:
                 png = None
             with self.lock:
                 self.pending.discard(name)
+                quietly = name in self.aside
+                self.aside.discard(name)
                 if png:
                     gt_hold(name, png, True)
-                    self.arrived += 1
+                    self.arrived += not quietly
                 else:
                     self.none.add(name)
-            if self.on_ready:
+            if self.on_ready and not quietly:
                 self.on_ready()
 
     def kept(self, path):
@@ -134676,7 +135613,7 @@ class GtPictures:
                 time.sleep(pause)
         if png is None:
             return None
-        png = make(png) if png else None
+        png = PAINTERS.make(Errand(make, png), side=True) if png else None
         good = bool(png)
         try:
             os.makedirs(self.directory, exist_ok=True)
@@ -144383,25 +145320,15 @@ SB_LAMP, SB_RED, SB_ORANGE = "FFC84A", "E0262F", "FF8A1E"
 SB_GOLD = ((0.0, "FFEFC0"), (0.50, "FFC84A"), (1.0, "E08A1E"))
 SB_SILVER = ((0.0, "FFFFFF"), (0.55, "F1F4F7"), (1.0, "B9C2CC"))
 SB_RUNS = re.compile(rb"\xff+|[\x01-\xfe]+")
+SB_SHOWS = bytes(level > 130 for level in range(256))
 _SB_TILES, _SB_GROUNDS = {}, {}
 
 
 def sb_runs(width, height, data):
     """The runs of pixels that show in each row, as gt_patch keeps them."""
     solid = bytes(data[3::4])
-    return [[(run.start(), run.end(), solid[y * width + run.start()] == 255)
-             for run in SB_RUNS.finditer(solid[y * width:(y + 1) * width])] for y in range(height)]
-
-
-def sb_weigh(line, back=False):
-    """A row of RGBA pixels, each colour by how solid its pixel is; `back`: the other way."""
-    solid = bytes(line[3::4])
-    if solid.count(255) + solid.count(0) * back != len(solid):
-        for x, level in enumerate(solid):
-            if level != 255 and (level or not back):
-                for k in range(x * 4, x * 4 + 3):
-                    line[k] = min(255, line[k] * 255 // level) if back else line[k] * level // 255
-    return line
+    return [[(run.start(), run.end(), line[run.start()] == 255) for run in SB_RUNS.finditer(line)]
+            for line in [solid[at:at + width] for at in range(0, width * height, width)]]
 
 
 def sb_grow(image, width, height):
@@ -144426,9 +145353,9 @@ def sb_grow(image, width, height):
     def turn(lines, count):
         whole = memoryview(b"".join(lines)).cast("I")
         return [whole[k::count].tobytes() for k in range(count)]
-    rows = [bytes(sb_weigh(bytearray(data[y * w * 4:(y + 1) * w * 4]))) for y in range(h)]
-    out = bytearray(b"".join(turn(stretch(turn(stretch(rows, height), w), width), height)))
-    sb_weigh(out, True)
+    rows = [gt_weigh(data[y * w * 4:(y + 1) * w * 4]) for y in range(h)]
+    out = turn(stretch(turn(stretch(rows, height), w), width), height)
+    out = bytearray(gt_unweigh(b"".join(out)))
     out[3::4] = out[3::4].translate(bytes(int(clamp((level - 128) * 1.7 + 128, 0, 255))
                                           for level in range(256)))
     return width, height, bytes(out)
@@ -144474,36 +145401,47 @@ def sb_outlined(patch, ground, always, reach, phosphor=None):
     w, h, data, runs = patch
     if sb_one_colour(phosphor):                 # the patch is as the phosphor shows it
         ground = sb_hex(crt_tint(hex_to_rgb("#" + ground), phosphor))
-    solid = [level > 130 for level in data[3::4]]
-    edge = [at for at, there in enumerate(solid) if there and (
-        at % w in (0, w - 1) or at < w or at >= w * (h - 1) or
-        not (solid[at - 1] and solid[at + 1] and solid[at - w] and solid[at + w]))]
-    if not edge:
+    shows = bytes(data[3::4]).translate(SB_SHOWS)       # a row of pixels is one number (8.66.1)
+    rows = [int.from_bytes(shows[at:at + w], "little") for at in range(0, w * h, w)]
+    # the edge: what shows where one beside it, over it or under it does not
+    edges = [row ^ (row & row << 8 & row >> 8 & over & under)
+             for row, over, under in zip(rows, [0] + rows[:-1], rows[1:] + [0])]
+    if not any(edges):
         return patch
     if not always:
         tones = {}
-        for at in edge:
-            tone = tuple(level >> 3 << 3 for level in data[at * 4:at * 4 + 3])
+        for found in re.finditer(b"\1", b"".join([row.to_bytes(w, "little") for row in edges])):
+            i = found.start() * 4
+            tone = data[i] >> 3 << 3, data[i + 1] >> 3 << 3, data[i + 2] >> 3 << 3
             tones[tone] = tones.get(tone, 0) + 1
         lost = sum(many for tone, many in tones.items() if sb_apart(sb_hex(tone), ground) < 1.9)
-        if lost <= len(edge) * 0.27:
+        if lost <= sum(tones.values()) * 0.27:
             return patch
-    wide, tall, near = w + 2 * reach, h + 2 * reach, {}
-    across = range(-reach, reach + 1)
-    spots = [((a + reach) * wide + b + reach,
-              min(255, int(255 * (reach + 0.35 - math.hypot(a, b)))))
-             for a in across for b in across if math.hypot(a, b) < reach + 0.3]
-    for at in edge:
-        first = at // w * wide + at % w
-        for off, level in spots:
-            if level > near.get(first + off, 0):
-                near[first + off] = level
-    out = bytearray(wide * tall * 4)
+    wide, tall, spots = w + 2 * reach, h + 2 * reach, {}
+    for a in range(-reach, reach + 1):
+        for b in range(-reach, reach + 1):
+            if math.hypot(a, b) < reach + 0.3:
+                level = min(255, int(255 * (reach + 0.35 - math.hypot(a, b))))
+                spots.setdefault(level, []).append((a + reach, (b + reach) * 8))
+    # how strong the line is: the edge on every spot round itself, the strongest first
+    levels, done = [0] * tall, [0] * tall
+    for level in sorted(spots, reverse=True):
+        near = [0] * tall
+        for down, right in spots[level]:
+            for y, row in enumerate(edges, down):
+                near[y] |= row << right
+        for y, row in enumerate(near):
+            row &= ~done[y]
+            done[y] |= row
+            levels[y] += row * level
+    levels = b"".join([row.to_bytes(wide, "little") for row in levels])
     light = (238, 242, 246) if sb_light(ground) < 0.45 else (18, 22, 28)
     if sb_one_colour(phosphor):
         light = crt_tint(light, phosphor)
-    for at, level in near.items():
-        out[at * 4:at * 4 + 4] = bytes((*light, level))
+    out = bytearray(wide * tall * 4)
+    for k, tone in enumerate(light):
+        out[k::4] = levels.translate(b"\0" + bytes((tone,)) * 255)
+    out[3::4] = levels
     for y in range(h):
         for a, b, whole in runs[y]:
             i, j = (y * w + a) * 4, ((y + reach) * wide + a + reach) * 4
@@ -144511,11 +145449,13 @@ def sb_outlined(patch, ground, always, reach, phosphor=None):
                 out[j:j + (b - a) * 4] = data[i:i + (b - a) * 4]
                 continue
             for p, q in zip(range(i, i + (b - a) * 4, 4), range(j, j + (b - a) * 4, 4)):
-                part, under = data[p + 3] / 255.0, out[q + 3]
+                part, under = data[p + 3], out[q + 3]
+                if not under:
+                    out[q:q + 4] = data[p:p + 4]
+                    continue
                 for k in range(3):
-                    out[q + k] = int(data[p + k] * part + out[q + k] * (1 - part)) if under else \
-                        data[p + k]
-                out[q + 3] = max(data[p + 3], under)
+                    out[q + k] = (data[p + k] * part + out[q + k] * (255 - part)) // 255
+                out[q + 3] = max(part, under)
     return wide, tall, bytes(out), sb_runs(wide, tall, out)
 
 
@@ -144701,6 +145641,11 @@ class SbArt(GtArt):
         self.poly(at((-1.9, 8.0), (1.9, 8.0), (2.2, 10.0), (-2.2, 10.0)), tone)
 
 
+def on_the_way(store):
+    """Whether a logo or a photo is on its way that a page on the screen has asked for (8.66.1)."""
+    return len(store.pending) > len(getattr(store, "aside", ()))
+
+
 class SbShelf:
     """The logos and the players' photos of a page, each by the name the painter holds it
     under, '' while it is on its way. `photo`: how to come by one that ESPN has no
@@ -144715,13 +145660,10 @@ class SbShelf:
         self.bare = False                       # Team logos off: letters and numbers alone
         self.whole = True                       # the picked game's frame is in the page's picture
 
-    def dressed(self, name, png, work):
-        """A picture held under its name once `work` has been through it: it gives the picture
-        to show."""
-        key = name, id(png)
-
-        def make():                             # `png` stays with it: no other has its id
-            return png, work()
+    def dressed(self, name, png, work, *given):
+        """A picture held under its name once `work`, called with what is `given`, has been
+        through it: it gives the picture to show."""
+        key, make = (name, id(png)), Dressing(name, png, work, *given)
         if self.dresser:
             found = self.dresser.get(key, make)
         else:
@@ -144733,12 +145675,13 @@ class SbShelf:
         when it lands and again once it is dressed (8.57.1): a page asks for one, and has it
         dressed, only while it is laid out, so it has to hear of both; and of an answer that
         names a player's photo, to ask for that (8.63.1)."""
-        many = len(self.logos.images)
+        many = len(self.logos.images) - getattr(self.logos, "quietly", 0)
         if self.dresser:            # how many it has dressed: it holds the last 2,000 (8.63.3)
-            many += max(getattr(self.dresser, "count", 0), len(self.dresser.made))
+            many += getattr(self.dresser, "count", None) or len(self.dresser.made)
         many += self.told()
         return many + self.pictures.arrived, bool(
-            self.logos.pending or self.pictures.pending or self.dresser and self.dresser.busy)
+            on_the_way(self.logos) or on_the_way(self.pictures) or
+            self.dresser and self.dresser.busy)
 
     def logo(self, league, team):
         """Nothing is asked for where the scoreboard names no logo: a small college ESPN has none
@@ -144749,7 +145692,7 @@ class SbShelf:
         if not png:
             return ""
         name = f"logo-{league}-{team.get('id') or team.get('abbr') or ''}"
-        return self.dressed(name, png, lambda: sb_study(name, png, league, team))
+        return self.dressed(name, png, sb_study, name, png, league, team)
 
     def head(self, one, team):
         """A player's photo: soccer's own leagues' before ESPN's, which has few."""
@@ -144773,15 +145716,28 @@ class SbShelf:
         if not png:
             return ""
         name = f"corner-{ref['id']}"
-
-        def work():
-            shown = item["kind"] == "bowl" and bowl_screen_png(png) or png      # its black words
-            sb_cut_out(gt_hold(name, shown))
-            return shown
-        return self.dressed(name, png, work)
+        return self.dressed(name, png, sb_corner, name, png, item["kind"] == "bowl")
 
 
 # -- the teams' colours
+
+def sb_corner(name, png, bowl):
+    """Works out how a corner's picture stands: a trophy cut out, or the photo of one; a bowl's
+    logo with its black words white."""
+    shown = bowl and bowl_screen_png(png) or png
+    sb_cut_out(gt_hold(name, shown))
+    return shown
+
+
+def sb_dress(name, png, work, *given):
+    """A Dressing as a painter does it: (the picture to show, None where that is `png` itself,
+    {what was found out about it, and in which colours: the answer})."""
+    _SB_GROUNDS.clear()
+    shown = work(*given)
+    GT_PICTURES.pop(name, None)                 # (what goes by that name is the app's to say)
+    return None if shown is png else shown, {
+        key[:1] + key[3:]: found for key, found in _SB_GROUNDS.items() if key[1] == name}
+
 
 def sb_study(name, png, league, node):
     """Works out what a page asks of a team's logo, which is kept: its colour, and the ground
@@ -150495,7 +151451,7 @@ class MaScreen:
             sheets = [(app.sb_sheet(part), part) for part in other.parts]
             app.sheets.quiet = app.sheets.quiet | {key for key, _ in sheets}
             for key, part in sheets:
-                app.sheets.get(key, lambda part=part: part.png(*app.sb_cell()))
+                app.sheets.get(key, Errand(part.png, *app.sb_cell()))
             if not app.sheets.ready(sheets[0][0]):
                 app._sx_awaits = sheets[0][0]   # the last to be made: go on then
 
@@ -151014,7 +151970,7 @@ class UlShelf(SbShelf):
             names += ["-".join(key) for key in self.logos.pending if key[0] == "photo"]
         if self.dresser:
             with self.dresser.lock:
-                works = [*self.dresser.waiting, self.dresser.making]
+                works = [*self.dresser.waiting, *self.dresser.under]
             names += [str(key[0]) for key in works if key]
         return any(ident in f"-{name}-" for name in names)
 
@@ -151023,7 +151979,7 @@ class UlShelf(SbShelf):
         if not name or team.league not in UL_WALLS or not GT_PICTURES.get(name):
             return name
         png, cut = GT_PICTURES[name], ul_soft if team.league in ("ahl", "chky") else ul_cut
-        return self.dressed(name + "-cut", png, lambda: cut(png))
+        return self.dressed(name + "-cut", png, cut, png)
 
     def star(self, one, team):
         """A player's photo as large as the feed has it; the usual one while it comes."""
@@ -154503,7 +155459,7 @@ def tb_face(shelf, league, url, name):
         sport, ident = found.groups()
         return shelf.pictures.want(f"ul-{sport.replace('/', '-')}-{ident}-600",
                                    GT_FACES.format(sport, ident, 600, 436))
-    return shelf.pictures.want(tb_face_name(name), url, lambda blob: tb_face_ready(league, blob))
+    return shelf.pictures.want(tb_face_name(name), url, functools.partial(tb_face_ready, league))
 
 
 def tb_face_name(name):
@@ -154904,7 +155860,7 @@ class TbPage(SbPage):
         """A player's photo on the foot of a box: as tall as the box where that shows the whole
         face; the back of the shirt where there is no photo. `clear`: how much of the box's foot
         something else is written over, which the number on the shirt stays out of."""
-        image = gt_image(star.photo) if star.photo else None
+        image = gt_shape(star.photo) if star.photo else None
         if image:
             shape = image[0] / float(image[1])
             tall = min(h, w * 0.95 / shape)     # the face is in the middle half of the photo
@@ -156271,7 +157227,8 @@ class TbScreen:
             return app.sx_again(time.monotonic() + 0.15)
         at, ways, state = order.index(page.pick), (self.way, -self.way), self.state()
         some = [order[(at + step * way) % len(order)] for step in (1, 2, 3) for way in ways]
-        for ident in dict.fromkeys(some if deck else ()):
+        # (8.66.1: a painter paints the cards that it needs, and those of the app are none to it)
+        for ident in dict.fromkeys(some if deck and not PAINTERS.many else ()):
             block = page.block(tb_card_laid(page, page.cards[ident], *page.room), *cell)
             if not tb_painted(*block):
                 return self.paint(block)
@@ -156281,7 +157238,7 @@ class TbScreen:
         pick = state["cards"].get(other) if other > 1 else game
         for one in (*turns, (other, pick)):
             there = self.lay(made, place, *one)["page"]
-            for block in there.blocks(*cell):
+            for block in () if PAINTERS.many else there.blocks(*cell):
                 if not tb_painted(*block):
                     return self.paint(block)
             for part in reversed(there.parts):
@@ -156300,7 +157257,7 @@ class TbScreen:
         else:
             key = app.sb_sheet(what)
             app.sheets.quiet = app.sheets.quiet | {key}
-            app.sheets.get(key, lambda: what.png(*cell))
+            app.sheets.get(key, Errand(what.png, *cell))
         app._sx_awaits = key
 
     def draw(self, top, height, width, team, caption, back):
@@ -157000,7 +157957,7 @@ class HfStar(TbStar):
                 name.endswith(mark) for name in pictures.pending)
         if self.photo and not found:            # these are narrow: the poster shows their sides
             png = GT_PICTURES[self.photo]
-            self.photo = shelf.dressed(self.photo + "-sides", png, lambda: hf_sides(png))
+            self.photo = shelf.dressed(self.photo + "-sides", png, hf_sides, png)
             self.waits = not self.photo
 
 
@@ -157760,7 +158717,7 @@ class HfScreen:
             team.team.node for team in made["table"].teams]
         coming = [node for node in nodes if not shelf.logo(league, node) and
                   shelf.logos.due(league, node, raw=True)]      # one that is here is gone through
-        return bool(coming or shelf.pictures.pending or shelf.dresser and shelf.dresser.busy)
+        return bool(coming or on_the_way(shelf.pictures) or shelf.dresser and shelf.dresser.busy)
 
     def ahead(self, made, place, page):
         """The posters a key is likely to ask for next, the one the pick is on its way to first,
@@ -158596,6 +159553,27 @@ def pg_stop(stops, at):
     return stops[-1][1]
 
 
+class PgClubs:
+    """The league's teams by their letters, each made once a page names it (8.66.1): a team asks
+    for its logo when it is made, and college football has 640 of them, a player's last games
+    five. `nodes`: {letters: a team as the feeds have it}, `make`: an SbTeam of one."""
+
+    def __init__(self, nodes=(), make=None):
+        self.nodes, self.make, self.made = dict(nodes), make, {}
+
+    def get(self, letters):
+        """The team of those letters, or None."""
+        if letters not in self.made:
+            node = self.nodes.get(letters)
+            self.made[letters] = self.make(node) if node else None
+        return self.made[letters]
+
+    def of(self, ident):
+        """The team of that number, or None."""
+        return next((self.get(letters) for letters, node in self.nodes.items()
+                     if str(node.get("id") or "") == str(ident)), None)
+
+
 class PgScreen:
     """A painted page as App has it. A page's own part says what is on it: `lay`(width, height,
     ...) gives (what it is of, what may be new on it, how it is laid out with a thing picked, the
@@ -158801,18 +159779,23 @@ class PgScreen:
             squad, man, data, waits, error), plain)
 
     def clubs(self):
-        """The league's teams by their letters, as an opponent in a list of games is named."""
+        """The league's teams by their letters (PgClubs), as an opponent in a list of games is
+        named."""
         app, league = self.app, self.app.league
         listed, table = app.load_teams().data, app.load_standings().data
 
-        def make():
+        def read():
             known = [row["team"] for row in standings_index(table).values() if row.get("team")] \
                 if table else []
-            return {str(one.get("abbr") or "").upper(): SbTeam(dict(
+            return {str(one.get("abbr") or "").upper(): one for one in known + parse_teams(listed)}
+
+        def make(one):
+            return self.safe(lambda: SbTeam(dict(
                 ov_marked(league, one), short=one.get("short") or one.get("name"), score=None,
-                record="", rank=None), "home", league, app._sb_shelf)
-                    for one in known + parse_teams(listed)}
-        return self.once(("clubs", league), (listed, table, app.sb_news()), make, {})
+                record="", rank=None), "home", league, app._sb_shelf))
+        nodes = self.once(("letters", league), (listed, table), read, {})
+        return self.once(("clubs", league), (nodes, app.sb_news()), lambda: PgClubs(nodes, make),
+                         PgClubs())
 
     def years(self):
         """Which season the league's numbers are of: '2026-27 SEASON SO FAR'."""
@@ -159036,7 +160019,7 @@ class PgScreen:
                 key = app.sb_sheet(part)
                 if not sheets.ready(key):
                     sheets.quiet = sheets.quiet | {key}
-                    sheets.get(key, lambda part=part: part.png(*app.sb_cell()))
+                    sheets.get(key, Errand(part.png, *app.sb_cell()))
                     app._sx_awaits = key
                     return None
         self.rested = page
@@ -159968,10 +160951,12 @@ class NxScreen(PgScreen):
         app, league, ma = self.app, self.app.league, self.app.ma
         days, waits, back = ma.days(league, self.after())
         self.waits, out, many = self.waits or waits, [], 0
-        for day in days[:5]:
+        for n, day in enumerate(days[:5]):
             result = ma.asked(league, day, NX_TTL)
             if raf_coming(result):
                 self.waits = True
+                if n + 1 < len(days):           # 8.66.1: the day after it as well, at once: a
+                    ma.asked(league, days[n + 1], NX_TTL)       # first day may have one game
                 break
             events = [event for event in app.prepare_events(result.data) if
                       event["state"] != "post" and not sb_void(event) and
@@ -167271,7 +168256,7 @@ def pb_block(page, board, block, men, x, y, tag, each, head, line, hue, first, a
             man.star = pg_head(app, board.league, man.one, team, 600 if board.league == "chky" or
                                board.sport == "soccer" else 352)
         star, held = man.star, pic.box
-        image = gt_image(star.photo) if star.photo else None
+        image = gt_shape(star.photo) if star.photo else None
         pic.clip(left + 0.06, y, each - 0.12, head - plate - 0.15)
         if image:                               # the face is in the middle half of the photo
             shape = 2.0 * image[0] / float(image[1])
@@ -174516,7 +175501,7 @@ class MnPage(PgPage):
             url = RAF_FLAG.format(low)
             name = self.shelf.pictures.want("flag500-" + low, url) if large else \
                 self.shelf.pictures.want("flag160-" + low, url, mn_little)
-        image = gt_image(name) if name else None
+        image = gt_shape(name) if name else None
         shape = image[0] / float(image[1]) if image else 1.5
         wide = min(w, h * 2.0 * shape)
         tall = wide / 2.0 / shape
@@ -174614,7 +175599,7 @@ def mn_frame(page, one, x, y, w, h, metal):
     pic.rect(x + 0.35, y + 0.2, w, h, "000000", 0.5, 2)
     each = w / len(faces)
     for n, name in enumerate(faces):
-        image = gt_image(name)
+        image = gt_shape(name)
         shape = image[0] / float(image[1]) * 2.0 if image else 1.0
         # as wide as its place, what is too much of it cut off below and at the sides
         page.pic.rect(x + n * each, y, each, h, "22304A")
@@ -178323,7 +179308,7 @@ class TuPage(PgPage):
     def stand_up(self, x, y, w, h, side):
         """A person in place of a sign: the photo as large as it goes into a box with its middle
         at x, y, a light round it."""
-        image = gt_image(side.photo)
+        image = gt_shape(side.photo)
         if not image:
             return
         shape = image[0] / float(image[1])
@@ -179507,7 +180492,7 @@ def ts_stand(page, one, middle, floor, tall):
     """A team's best player on the line, `tall` rows high, with dark round the shoulders so that
     nobody melts into the one behind."""
     team, hue, star = one.team, pg_hue(one.team), one.star
-    image = gt_image(star.photo) if star and star.photo else None
+    image = gt_shape(star.photo) if star and star.photo else None
     if image:
         wide = tall * 2.0 * image[0] / float(image[1])
         box = middle - wide / 2.0, floor - tall, wide, tall
@@ -181082,9 +182067,8 @@ class LwScreen(WinScreen):
         one's."""
         app, league = self.app, self.app.league
         stars = [team for team in app.favorites.get(family(league)) or [] if team.get("id")][:6]
-        clubs = self.clubs() if stars else {}
-        teams = [team for team in (next((one for one in clubs.values() if str(one.id) == str(
-            star["id"])), None) for star in stars) if team]
+        clubs = self.clubs() if stars else None
+        teams = [team for team in (clubs.of(star["id"]) for star in stars) if team]
         seasons = [self.season(team, False) for team in teams]
 
         def make():
@@ -181592,7 +182576,7 @@ def hl_fit(page, words, w, sizes, least=0.95):
 def hl_cover(page, name, x, y, w, h, stand=0.3):
     """A photo over all of a box, whatever its shape: what does not go in is cut off at both
     sides, or `stand` of it above and the rest below. False without the photo."""
-    image = gt_image(name) if name else None
+    image = gt_shape(name) if name else None
     if not image or image[0] < 2 or image[1] < 2:
         return False
     shape = image[0] / float(image[1]) * page.cell[1] / float(page.cell[0])     # columns to a row
@@ -189014,7 +189998,7 @@ def nn_five(page, facts, side, one, x, y, w, h, hue, app):
         if not man.star or not man.star.photo:
             man.star = nn_star(app, facts.league, one.team, man.one)
         star, held = man.star, pic.box
-        image = gt_image(star.photo) if star.photo else None
+        image = gt_shape(star.photo) if star.photo else None
         pic.clip(left, y, each, photo)
         if image and facts.league in ("epl", "mls"):    # those photos go down to the belt
             wide = max(each, photo * 3.0)
@@ -189343,9 +190327,10 @@ SETTING_GROUPS = [
         {"key": "auto_refresh", "label": "Auto-refresh", "kind": "bool",
          "say": "Live scores are looked up again on a timer. A turns it on and off for this "
                 "run.",
-         "help": "Re-check live scores on a timer. With it on, what has not been on the screen "
-                 "for half an hour is dropped from memory, and loads again when you go back to "
-                 "it. A toggles it for this run only."},
+         "help": "Re-check live scores on a timer. With it on, the screens beside yours are got "
+                 "ready ahead of their keys (Linux), and what has not been on the screen for "
+                 "half an hour is dropped from memory, and loads again when you go back to it. "
+                 "A toggles it for this run only."},
         {"key": "refresh_seconds", "label": "Refresh every", "kind": "int",
          "say": "How long sportst waits before it looks for new scores. + and - change it for "
                 "this run.",
@@ -190463,6 +191448,7 @@ def iri_to_uri(url):
 # that it trusted them by, and the list of certificates with them in it
 WINDOWS_ROOTS = {"lock": threading.Lock(), "hosts": {}, "found": set(), "context": None}
 WINDOWS_ROOTS_AGAIN = 300           # seconds until Windows is sent to the same host again
+NET_CONTEXT = {"lock": threading.Lock(), "context": None, "none": False}        # (net_context)
 UNKNOWN_ROOT = (2, 19, 20, 21)      # how OpenSSL says that it does not know a site's authority
 
 
@@ -190551,8 +191537,9 @@ def windows_root(host, since):
 def net_open(request, timeout):
     """urlopen, and once more where Windows had a certificate to fetch first (windows_root)."""
     def ask(request):
-        known = {"context": WINDOWS_ROOTS["context"]} if WINDOWS_ROOTS["context"] else {}
-        return urllib.request.urlopen(request, timeout=timeout, **known)
+        known = WINDOWS_ROOTS["context"] or net_context()
+        return urllib.request.urlopen(request, timeout=timeout,
+                                      **({"context": known} if known else {}))
 
     since = time.time()
     try:
@@ -190564,6 +191551,23 @@ def net_open(request, timeout):
     # a request of its own: a proxy leaves its mark on the one that was sent
     return ask(urllib.request.Request(request.full_url, request.data, request.headers,
                                       method=request.get_method()))
+
+
+def net_context():
+    """What the certificates are checked against, read once for all the requests (8.66.1): the
+    computer's 140 authorities were read again for each. None where there is no ssl, and on
+    Windows, which may know of more of them by the next one."""
+    if NET_CONTEXT["context"] is None and not NET_CONTEXT["none"] and os.name != "nt":
+        with NET_CONTEXT["lock"]:
+            if NET_CONTEXT["context"] is None and not NET_CONTEXT["none"]:
+                try:
+                    import ssl
+                    context = ssl.create_default_context()
+                    context.set_alpn_protocols(["http/1.1"])        # as urllib's own
+                    NET_CONTEXT["context"] = context
+                except Exception:  # noqa: BLE001 - urllib says what is wrong, then
+                    NET_CONTEXT["none"] = True
+    return NET_CONTEXT["context"]
 
 
 def net_read(request, timeout):
@@ -229796,6 +230800,12 @@ def rk_ground(team, image=None):
     return found
 
 
+def rk_read(team, png):
+    """rk_ground of a logo's file."""
+    image = gt_decode(png)
+    return rk_ground(team, gt_trim(image) if image else None)
+
+
 # -- logos at their sizes
 
 _RK_PATCHES = {}
@@ -230076,19 +231086,21 @@ class RkLogos:
 
     def work(self):
         while True:
-            key, team, png = self.queue.get()
-            try:
-                image = gt_decode(png)
-                ground = rk_ground(team, gt_trim(image) if image else None)
-            except Exception:  # noqa: BLE001 - one that cannot be read must not end the thread
-                ground = rk_ground(team)
-            name = gt_hold(f"rk:{key[0]}:{key[1]}", png)
-            with self.lock:
-                self.known[key] = png, name, ground
-                self.waiting.discard(key)
-                done = not self.waiting
-            if self.on_ready and (done or len(self.known) % 6 == 0):
-                self.on_ready()
+            self.study(*self.queue.get())
+
+    def study(self, key, team, png):
+        """One of them made ready."""
+        try:
+            ground = PAINTERS.make(Needed(rk_read, team, png), side=True)
+        except Exception:  # noqa: BLE001 - one that cannot be read must not end the thread
+            ground = rk_ground(team)
+        name = gt_hold(f"rk:{key[0]}:{key[1]}", png)
+        with self.lock:
+            self.known[key] = png, name, ground
+            self.waiting.discard(key)
+            done = not self.waiting
+        if self.on_ready and (done or len(self.known) % 6 == 0):
+            self.on_ready()
 
 
 # -- the pages: words and boxes
@@ -233895,20 +234907,21 @@ class PoPictures:
         return self.held("corner", ref, "po-trophy-" + self.league) if ref else None
 
 
-@functools.lru_cache(maxsize=600)
+@functools.lru_cache(maxsize=120)
 def po_logo_tones(name, png):
-    """(The colours a held logo is made of, those along its outline), some
-    hundreds of its points each."""
+    """(The colours a held logo is made of, those along its outline), some hundreds of its
+    points each, as {colour: how many of them}."""
     image = gt_image(name)
     if not image:
-        return (), ()
+        return {}, {}
     width, height, data = image
-    step, inside, edge = max(1, int(math.sqrt(width * height / 1600.0))), [], []
+    step, inside, edge = max(1, int(math.sqrt(width * height / 1600.0))), {}, {}
     for y in range(step // 2, height, step):
         for x in range(step // 2, width, step):
             at = (y * width + x) * 4
             if data[at + 3] > 150:
-                inside.append(tuple(data[at:at + 3]))
+                rgb = tuple(data[at:at + 3])
+                inside[rgb] = inside.get(rgb, 0) + 1
     solid = bytes(int(n > 215) for n in range(256))
     for lines, start, along in ((height, width * 4, 4), (width, 4, width * 4)):
         for n in range(0, lines, max(1, lines // 48)):
@@ -233917,23 +234930,27 @@ def po_logo_tones(name, png):
             row = row.translate(solid)
             for at in (row.find(1), row.rfind(1)):
                 if at >= 0:
-                    edge.append(tuple(data[first + at * along:first + at * along + 3]))
-    return tuple(inside), tuple(edge)
+                    rgb = tuple(data[first + at * along:first + at * along + 3])
+                    edge[rgb] = edge.get(rgb, 0) + 1
+    return inside, edge
 
 
-@functools.lru_cache(maxsize=4000)
 def po_lost_on(name, png, ground):
     """Whether a held logo is lost on a ground's colour: its outline is, and much
     of the rest."""
     def lost(points):
         hits = 0
-        for rgb in points:
+        for rgb, many in points.items():
             color = "%02X%02X%02X" % rgb
-            hits += po_contrast(color, ground) < 1.8 and po_far(color, ground) < 190
-        return hits / float(len(points) or 1)
-    inside, edge = po_logo_tones(name, png)
-    share = lost(inside)
-    return share > 0.85 or share > 0.42 and lost(edge) > 0.5
+            if po_contrast(color, ground) < 1.8 and po_far(color, ground) < 190:
+                hits += many
+        return hits / float(sum(points.values()) or 1)
+
+    def found():
+        inside, edge = po_logo_tones(name, png)
+        share = lost(inside)
+        return share > 0.85 or share > 0.42 and lost(edge) > 0.5
+    return sb_known("lost", name, found, ground)
 
 
 def po_shape(name, light):
@@ -236494,12 +237511,16 @@ class PoScreen:
         league, moment = look["league"], time.monotonic()
         if not wanted or league in NO_ODDS_LEAGUES or is_olympic(league):
             return []
-        if moment - look["board_at"] > (0.4 if look["board_loading"] else 5):
+        firsts = getattr(self.app.fetcher, "firsts", 0)
+        if moment - look["board_at"] > (0.4 if look["board_loading"] else 5) or \
+                look["board_loading"] and firsts != look.get("board_firsts"):
             board, _, loading, _ = self.app.championship_rows()
-            look.update(board_at=moment, board_loading=bool(loading))
+            look.update(board_at=moment, board_loading=bool(loading), board_firsts=firsts)
             if board != look["board"]:
                 look["board"] = board
-        look["late"] = look["late"] or look["board_loading"]
+        if look["board_loading"]:               # 8.66.1: looked at again, whatever else happens
+            look["late"] = True
+            self.due = min(self.due or moment + 0.45, moment + 0.45)
         return look["board"]
 
     def odds(self, look, events):
@@ -236663,8 +237684,8 @@ class PoScreen:
             if not kept or time.time() - kept[1].stamp > 6 * 3600:
                 if node["id"] == pick and moment - look["rest"][1] < self.REST:
                     self.due = look["rest"][1] + self.REST
-                else:
-                    busy = busy or app.load_team_schedule(facts.teams[a]["team"]).loading
+                else:                           # 8.66.1: all of them at once, not one by one
+                    busy = app.load_team_schedule(facts.teams[a]["team"]).loading or busy
             pair = frozenset((a, b))
             if kept:
                 out[pair] = kept[0], kept[1].data
@@ -238526,6 +239547,11 @@ def ro_alone(png):
     return gt_png(w, h, bytes(data))
 
 
+def ro_cut_alone(png):
+    """The same of a photo with the studio's wall behind the player."""
+    return ro_alone(ul_cut(png))
+
+
 class RoShelf(UlShelf):
     """The Game Center's photos, those of the NWSL and the farm teams without what the cut
     leaves beside the player, and College Hockey News's grey man for nobody's. `waits`: whether
@@ -238545,7 +239571,7 @@ class RoShelf(UlShelf):
         works = []
         if self.dresser:
             with self.dresser.lock:
-                works = [*self.dresser.waiting, self.dresser.making]
+                works = [*self.dresser.waiting, *self.dresser.under]
         return any(str(key[0]).startswith("photo-") for key in works if key)
 
     def head(self, one, team):
@@ -238557,7 +239583,7 @@ class RoShelf(UlShelf):
         if team.league in ("ahl", "chky"):
             return super().head(one, team)
         png = GT_PICTURES[name]
-        return self.dressed(name + "-alone", png, lambda: ro_alone(ul_cut(png)))
+        return self.dressed(name + "-alone", png, ro_cut_alone, png)
 
 
 def ro_letters(words, room, size, brush=19, least=0.70, small=0.78):
@@ -245637,7 +246663,7 @@ class RoScreen:
             if missing:
                 app.sheets.quiet = app.sheets.quiet | {key for key, _ in sheets}
                 for key, part in sheets:
-                    app.sheets.get(key, lambda part=part: part.png(*app.sb_cell()))
+                    app.sheets.get(key, Errand(part.png, *app.sb_cell()))
                 app._sx_awaits = missing[0]     # the last to be made: go on then
                 return
 
@@ -245894,6 +246920,570 @@ class RoScreen:
                 ("enter", "player card" if self.league in RO_CARDS else "whole card"),
                 ("w", "web page"), ("esc", "back")]
 
+
+
+# -- the next screens, before their keys are pressed (8.66.1) ------------------------------
+#
+# A new screen asks for its answers, for some more once those are here, for logos and photos,
+# and has its pictures painted: most of the wait for it is that, and all of it can be done
+# before the key is pressed. While nothing goes on a copy of the app is made (a fork: it has
+# the app's memory without a copy of that, for the second or two that it lives), and for each of
+# the keys that come next it makes one of itself, where the key is pressed and the frame drawn
+# that comes of it. What the page would ask for and has not got that one says, and the app asks
+# for it behind the screen. Where nothing is missing any more it hands over what is to be
+# painted, and the painters do that. The app itself never leaves its screen, and nothing in it
+# changes but what it has in store.
+
+STUDY_CALM = 0.7            # seconds since the last key after which a copy goes
+STUDY_STAY = 1.5            # and in a league, or a day of it, before the far tabs are tried
+STUDY_FIRST = 3.0           # as long as pictures and logos of the page are on their way, at most
+STUDY_PAUSE = 0.3           # and since the last copy, for what it asked for to come
+STUDY_TURNS = 6             # how often the same key is tried, until nothing is missing
+STUDY_FRAMES = 4            # frames that a copy draws at most, until they ask for nothing new
+STUDY_STEP = 2.6            # and how many seconds it goes ahead between them, as if it had waited
+STUDY_WAITS = 2.5           # seconds for what a page asked for to come, before it is tried again
+STUDY_SLOW = 8              # seconds after which a copy that is stuck is no more
+STUDY_PICTURES = 120        # logos and photos asked for ahead for one page (most have 10 to 45)
+# what is picked on the tabs: the keys that go on from there are tried again when it changes
+STUDY_PICKS = ("selected_index", "selected_id", "standings_sel", "stats_sel", "sx_picked",
+               "bet_index", "bet_view", "fav_cursor", "overview_cursor", "today_cursor",
+               "overview_side", "rk_sel", "rk_poll", "solo_sel", "solo_open", "gt_picks",
+               "gt_views", "settings_title", "settings_cursor", "room_pick", "tab")
+STUDY_GAME = ("Scouting", "Boxscore", "Game Stats", "Plays")    # the tabs of the picked game
+STUDY_KEPT = ("PG_BULBS",)  # what is kept by words and numbers alone: the app's as it stands
+
+
+class Understudy:
+    """Sends the copies off, one at a time, and sees to what they say. `parts`: what is known of
+    a key: {"mark": what it was tried in, "turns": how often, "done", "asks": the answers it
+    waits for, "more": whether pictures as well, "since"}."""
+
+    def __init__(self, app):
+        self.app, self.parts, self.heard = app, {}, queue.Queue()
+        self.out, self.keys_out = None, {}      # the copy that is out, and for what {key: mark}
+        self.copies, self.lock = set(), threading.Lock()
+        self.lines = None                       # those of the copies, for the thread that listens
+        self.pressed = self.rested = self.came = time.monotonic()
+        self.place = None                       # the league and its day, and when it `came`
+        self.sent, self.failed = 0, 0
+
+    # -- when, and what for
+
+    def calm(self):
+        """Whether there is nothing else to do: no key for a moment, nothing on its way to the
+        screen, and nothing open over the tab. Not where nothing is to reload until R."""
+        app, now = self.app, time.monotonic()
+        first = now < max(self.came, self.pressed) + STUDY_FIRST    # what the key brought, first
+        return PAINTERS.many > 1 and app.post is None and app.palette is not None and \
+            app.auto_refresh and now > self.pressed + STUDY_CALM and not any(
+                getattr(app, name, None) for name in (
+                    "center", "roster", "kim", "video", "player", "popup", "calendar", "article",
+                    "show_help", "show_info", "crt_card", "course_card", "settings_card", "window",
+                    "pending_center", "font_size_due", "font_family_due", "recolour_at")) and \
+            not (app.crt.on and app.crt.boot is not None) and not app.fetcher.busy() and \
+            not app.sheets.waiting and app.fetcher.generation == app.last_generation and not (
+                first and (app.sheets.busy or app._sb_shelf.arrived()[1]))
+
+    def keys(self):
+        """The keys to try, the likeliest first: the pick opened, the thing after it and the one
+        before, then the tabs from this one on, the far ones only of a league that you stay in,
+        the Game Center of the picked game and the board's next day and the one before.
+        [(key, what of the picks it goes by)]"""
+        app = self.app
+        tabs, here = app.tabs, app.tab_name
+        jumps = {name: {"Overview": "H", "Settings": "O", "Favorites": "0",
+                        "Rankings": RANKINGS_KEY}.get(name, str(n)) for n, name in enumerate(tabs)}
+        at, stays = tabs.index(here), time.monotonic() > self.came + STUDY_STAY
+        out = [(10, "here"), (ord("j"), "here"), (ord("k"), "here")] if here != "Settings" else []
+        out += [(ord(jumps[name]), "game" if name in STUDY_GAME else "") for name in sorted(
+            jumps, key=lambda name: (name == "Settings", abs(tabs.index(name) - at)))
+                if name != here and len(jumps[name]) == 1 and
+                abs(tabs.index(name) - at) < (99 if stays else 4)]
+        if stays and app.selected_id and not is_solo(app.league) and \
+                (app.on_board or here in STUDY_GAME):
+            out.append((ord("Z"), "game"))
+        if stays and app.on_board:
+            out += [(ord("l"), "here"), (ord("h"), "here")]
+        return out
+
+    def mark(self, picked):
+        """What the page that a key brings goes by, but for its answers. `picked`: "here" for all
+        that is picked, "game" for the game that is, "" for none of it."""
+        app = self.app
+        place = (app.league, app.day, Date.today(), app.week_mode, app.week, app.seasontype,
+                 app.filter_text, app.live_only, app.term.getmaxyx(), app.cell, app.crt_phosphor,
+                 repr(app.group_filter), repr(app.config), repr(app.favorites),
+                 app.nascar_series, app.tennis_tour)
+        return place + {"here": lambda: tuple(repr(getattr(app, name, None)) for name in
+                                              STUDY_PICKS),
+                        "game": lambda: (app.selected_id, app.selected_index),
+                        "": tuple}[picked]()
+
+    def coming(self, part):
+        """Whether something that a page asked for is still on its way."""
+        app = self.app
+        if time.monotonic() > part["since"] + STUDY_WAITS:
+            return False
+        with app.fetcher.lock:
+            if any(name in app.fetcher.inflight for name in part["asks"]):
+                return True
+        return bool(part["more"] and (app.logos.pending or app.gt_pictures.pending or
+                                      app._sb_shelf.dresser.under or app._raf.dresser.under or
+                                      app._rk_logos.waiting))
+
+    def todo(self):
+        """The keys to try now, with what each goes by [(key, mark)]."""
+        marks, out = {picked: self.mark(picked) for picked in ("here", "game", "")}, []
+        for key, picked in self.keys():
+            mark, part = marks[picked], self.parts.get(key)
+            if part is None or part["mark"] != mark:
+                part = self.parts[key] = {"mark": mark, "turns": 0, "done": False, "asks": (),
+                                          "more": False, "since": 0.0}
+            if not part["done"] and not self.coming(part):
+                out.append((key, mark))
+        return out
+
+    def tick(self, pressed):
+        """Once in the app's loop: what the last copy said, and the next one."""
+        now, place = time.monotonic(), (self.app.league, self.app.day)
+        if place != self.place:
+            self.place, self.came = place, now
+        if pressed:
+            self.pressed = now
+            self.stop()
+        while not self.heard.empty():
+            self.take(*self.heard.get_nowait())
+        if self.out is None and now > self.rested + STUDY_PAUSE and self.calm() and \
+                self.app.frame_fits(0.012):
+            self.rested = now - STUDY_PAUSE + 0.1       # (looked into ten times a second at most)
+            todo = self.todo()
+            if todo:
+                self.send(todo)
+
+    # -- a copy goes, and what it says
+
+    def send(self, keys):
+        """A copy of the app, to try some keys: [(key, mark)]."""
+        import socket
+        import warnings
+        app = self.app
+        app._raf = app._raf or RafHeld(app.logo_ready)  # (so that both of them have one)
+        try:
+            ours, theirs = socket.socketpair()
+        except OSError:
+            self.rested = time.monotonic() + 30.0       # not now
+            return
+        locks, copy = [app.fetcher.lock, app.logos.lock, app.gt_pictures.lock, app.sheets.lock,
+                       app._sb_shelf.dresser.lock, app._rk_logos.lock], None
+        held = [lock for lock in locks if lock.acquire(blocking=False)]
+        try:
+            if len(held) == len(locks):         # (in the copy nobody would ever let go of one)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")     # (Python 3.12 has one for every program
+                    copy = os.fork()                    # with threads; the copy uses none)
+        except OSError:
+            self.rested = time.monotonic() + 30.0
+        finally:
+            for lock in held:
+                lock.release()
+        if copy is None:                        # somebody is at one of them: the next time round
+            ours.close()
+            theirs.close()
+            return
+        if not copy:
+            try:
+                study_keys(app, [key for key, _ in keys], theirs)
+            finally:
+                os._exit(0)
+        theirs.close()
+        self.sent += 1
+        for key, _ in keys:
+            self.parts[key]["turns"] += 1
+        self.out, self.keys_out = copy, dict(keys)
+        with self.lock:
+            self.copies.add(copy)
+        if self.lines is None:                  # (a thread a copy: the start of one can take
+            self.lines = queue.SimpleQueue()    # as long as the copy, with others at work)
+            threading.Thread(target=self.listens, daemon=True).start()
+        self.lines.put((copy, ours))
+
+    def listens(self):
+        while True:
+            self.listen(*self.lines.get())
+
+    def listen(self, copy, line):
+        """What a copy has to say (None: no more), on a thread of its own; it is seen off."""
+        try:
+            line.settimeout(STUDY_SLOW + 1)
+            while True:
+                said = line_hear(line)
+                key, out = said["key"], self.out == copy
+                part, mark = self.parts.get(key) or {}, self.keys_out.get(key)
+                if out and "took" in said and part.get("mark") == mark:
+                    said.update(self.use(said))
+                self.heard.put((copy, said))
+        except Exception:  # noqa: BLE001 - it is no more
+            pass
+        line.close()
+        with self.lock:
+            self.kill(copy)
+            self.copies.discard(copy)
+        try:
+            os.waitpid(copy, 0)
+        except OSError:
+            pass
+        self.heard.put((copy, None))
+
+    @staticmethod
+    def kill(copy):
+        """The end of a copy and of those it made."""
+        import signal
+        for end in (os.killpg, os.kill):
+            try:
+                end(copy, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def stop(self):
+        """A key was pressed, or the app ends: what a copy tries now is of no use."""
+        if self.out is None:
+            return
+        for key in self.keys_out:
+            self.parts[key]["turns"] -= 1
+        self.out, self.keys_out = None, {}
+        with self.lock:
+            for copy in self.copies:
+                self.kill(copy)
+
+    def take(self, copy, said):
+        """What became of a key that a copy tried noted."""
+        if copy != self.out:
+            return
+        if said is None:
+            self.out, self.keys_out, self.rested = None, {}, time.monotonic()
+            return
+        mark, part = self.keys_out.pop(said["key"], None), self.parts.get(said["key"])
+        if not part or part["mark"] != mark:
+            return
+        if "asked" not in said:
+            self.failed += 1
+            part["done"] = part["turns"] > 1
+            return
+        part.update(asks=said["asked"], more=said["more"], since=time.monotonic(),
+                    took=said["took"], done=part["turns"] >= STUDY_TURNS or not said["short"] and
+                    (part["turns"] > 1 or not said["asked"]))   # (else once more with the news)
+
+    def use(self, said):
+        """What a copy said of a key seen to, on the copy's thread here: what the page asks for
+        is asked for, and its pictures are painted. {"asked": the answers, "more": whether it
+        asked for pictures as well}"""
+        import pickle
+        asks, more = [], False
+        pictures = (self.parts.get(said.get("key")) or {}).setdefault("pictures", set())
+        for words in said["asks"]:
+            try:
+                kind, given = pickle.loads(words)
+                if kind != "answer":
+                    pictures.add(hash(words))
+                    if len(pictures) > STUDY_PICTURES:      # hundreds of them: the page asks for
+                        continue                            # the rest, if it is opened at all
+                getattr(self, "ask_" + kind)(*given)
+                asks += [given[0]] * (kind == "answer")
+                more = more or kind != "answer"
+            except Exception:  # noqa: BLE001 - the page asks for it itself, then
+                pass
+        try:
+            more = self.keep(study_read(self.app, said["things"])) or more
+            for store, name, words, of, at in said["errands"]:
+                study_makers(self.app)[store].ahead(name, Handed(words, of, at))
+        except Exception:  # noqa: BLE001 - something that it means is gone: the page makes it
+            pass
+        return {"asked": asks, "more": more}
+
+    def keep(self, things):
+        """What the copy made while it drew, each where the app would have it from now on if the
+        page had been on its own screen: small pictures, and what was found out about others. And
+        what the page is laid out by (Needed) is seen to: True if there is some of that."""
+        app = self.app
+        for store in PAINTER_STORES:
+            held = globals()[store]
+            for name, thing in things[store]:
+                if name not in held:
+                    held[name] = thing
+        for name, key, thing in things["made"]:
+            maker = study_makers(app)[name]
+            if not maker.ready(key):
+                maker.put(key, thing)
+        _SB_GROUNDS.update(things["grounds"])
+        for store, found in things["kept"].items():
+            globals()[store].update(found)
+        for store, key, what in things["needs"]:
+            if store == "marks":
+                app._rk_logos.get(*what)
+            else:
+                study_makers(app)[store].ahead(key, what)
+        return bool(things["needs"])
+
+    def ask_answer(self, key, url, ttl, fallbacks, retry):
+        self.app.fetcher.get(key, url, ttl=ttl, fallbacks=fallbacks, retry=retry, background=True,
+                             soon=True)
+
+    def ask_logo(self, store, league, team, raw):
+        app = self.app
+        (app.logos if store == "logos" else app.sx_pictures()).get(league, team, raw, aside=True)
+
+    def ask_face(self, name, url, make, slow):
+        self.app.gt_pictures.want(name, url, make, slow, aside=True)
+
+
+STUDY_BLANK = png_encode(1, 1, bytes(4))
+
+
+def study_keys(app, keys, line):
+    """What the copy does: for each key it makes one of itself that presses it (Study)."""
+    study_leave(line)
+    for key in keys:
+        copy = os.fork()
+        if not copy:
+            bad = 1
+            try:
+                Study(app).go(key, line)
+                bad = 0
+            finally:
+                os._exit(bad)
+        if os.waitpid(copy, 0)[1]:
+            line_say(line, {"key": key})
+
+
+def study_leave(line):
+    """A copy of the app has nothing of the app's but the memory: no terminal, no connections,
+    and nobody who works beside it."""
+    import gc
+    import signal
+    import stat
+    gc.disable()                                # (which would touch all the memory they share)
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        pass
+    for name in ("SIGALRM", "SIGTERM", "SIGHUP"):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    os.nice(5)
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for name in os.listdir("/proc/self/fd"):
+        try:
+            kind = os.fstat(int(name)).st_mode
+            if int(name) not in (nothing, line.fileno()) and (int(name) < 3 or stat.S_ISSOCK(
+                    kind) or stat.S_ISFIFO(kind) or stat.S_ISCHR(kind)):
+                os.dup2(nothing, int(name))
+        except OSError:
+            pass
+    threading.Thread.start = lambda thread: None
+    PAINTERS.door, PAINTERS.here = None, threading.RLock()
+
+
+class Study:
+    """A key tried, in a copy of the app's copy: it is pressed, the frame is drawn, and what the
+    page asks for is noted."""
+
+    def __init__(self, app):
+        self.app, self.clock = app, 0.0
+        self.asks, self.errands = {}, {}        # what is to be asked for, and to be painted
+        self.needs = {}                         # and to be found out about pictures (Needed)
+        self.short = set()                      # what of it has nothing in its place
+        self.made = []                          # what it has made itself (Understudy.keep)
+        self.fresh = {store: {} for store in PAINTER_STORES}
+        self.grounds = len(_SB_GROUNDS)
+        self.kept = {store: set(globals()[store]) for store in STUDY_KEPT}
+
+    def go(self, key, line):
+        import signal
+        began, app = time.monotonic(), self.app
+        signal.alarm(STUDY_SLOW)                # if it is stuck it ends by itself
+        sys.addaudithook(study_guard)
+        time.monotonic = lambda real=time.monotonic: real() + self.clock
+        time.sleep = self.sleep
+        self.listen()
+        app.handle_key(key)
+        for turn in range(STUDY_FRAMES):
+            before = self.found()
+            app.draw()
+            if turn and before == self.found():
+                break
+            self.clock += STUDY_STEP            # for a pick to rest, say, or logos to come
+        last = app.understudy.parts[key]["turns"] + 1 >= STUDY_TURNS     # (or there are no more)
+        said = {"key": key, "asks": list(self.asks.values()), "short": len(self.short),
+                "errands": [] if self.short and not last else list(self.painting()),
+                "things": self.things(), "tab": app.tab_name, "frames": turn + 1}
+        said["took"] = time.monotonic() - self.clock - began
+        line_say(line, said)
+
+    def found(self):
+        return len(self.asks), len(self.errands), len(self.needs)
+
+    def things(self):
+        """What it has made, in words: the pictures that the app has as well by their names."""
+        import io
+        import itertools
+        import pickle
+        known = {id(png): (where, name, id(png)) for where, store in study_stores(
+            self.app).items() for name, png in store.items()
+                 if name not in self.fresh.get(where, ())}
+        things = {store: [(name, globals()[store][name]) for name in names
+                          if name in globals()[store]] for store, names in self.fresh.items()}
+        things.update(made=self.made, needs=list(self.needs.values()), kept={
+            store: {key: thing for key, thing in globals()[store].items() if key not in known}
+            for store, known in self.kept.items()}, grounds={
+            key: found for key, found in itertools.islice(_SB_GROUNDS.items(), self.grounds, None)
+            if key[2] in known})
+
+        class Writer(pickle.Pickler):
+            def persistent_id(self, thing):
+                return known.get(id(thing)) if type(thing) is bytes else None
+        out = io.BytesIO()
+        Writer(out, 5).dump(things)
+        return out.getvalue()
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def note(self, kind, name, *given):
+        """Something that the app is to ask for."""
+        if (kind, name) not in self.asks:
+            import pickle
+            try:
+                self.asks[kind, name] = pickle.dumps((kind, given), 5)
+            except Exception:  # noqa: BLE001 - it has something that stays in the app
+                self.asks[kind, name] = b""
+
+    def listen(self):
+        """From now on what the pages ask the stores for is noted, where they have it not."""
+        study, app = self, self.app
+        makers = {id(maker): name for name, maker in study_makers(app).items()}
+        fetch, logo, want = Fetcher.get, LogoStore.get, GtPictures.want
+        app.fetcher.queue, app.fetcher.fronts = queue.PriorityQueue(), queue.PriorityQueue()
+        app.graphics.flush = app.present = lambda *_, **__: None
+
+        def get(fetcher, key, url, ttl=30, fallbacks=None, background=False, retry=None, **more):
+            found = fetch(fetcher, key, url, ttl, fallbacks, background, retry, **more)
+            if found.loading:
+                study.note("answer", key, key, url, ttl, fallbacks, retry)
+                if found.data is None and not background:
+                    study.short.add(key)
+            return found
+
+        def picture(store, league, team, raw=False):
+            found = logo(store, league, team, raw)
+            if found is None and store._ident(league, team) and \
+                    not store.missing(league, team, raw):
+                name = id(store), league, store._ident(league, team), raw
+                study.note("logo", name, "logos" if store is app.logos else "sx", league,
+                           dict(team), raw)
+                study.short.add(name)
+            return found
+
+        def face(pictures, name, url, make=gt_ready, slow=False):
+            found = want(pictures, name, url, make, slow)
+            if not found and name not in pictures.none:
+                study.note("face", name, name, url, make, slow)
+                study.short.add(name)
+            return found
+
+        def mark(logos, league, team, png):
+            key = league, team["id"], team["color"], team["alt"]
+            held = logos.known.get(key)
+            if held and held[0] is png:
+                return held[1:]
+            study.needs["marks", key] = "marks", key, (league, team, png)
+            study.short.add(key)
+            return None
+
+        def make(maker, key, work):
+            if key in maker.made:
+                return maker.made[key]
+            if isinstance(work, Needed):
+                study.needs[id(maker), key] = makers[id(maker)], key, work
+                study.short.add(key)
+                return None
+            if maker is app.soft_sheets:        # what stands in for a page until it is there
+                return STUDY_BLANK
+            if isinstance(work, Errand):
+                if id(maker) in makers:
+                    study.errands.setdefault((makers[id(maker)], key), work)
+                return STUDY_BLANK      # (as if it were there: what comes over it is next)
+            try:
+                thing = maker.made[key] = work()
+            except Exception:  # noqa: BLE001 - as SheetMaker._work
+                thing = maker.made[key] = None
+            if id(maker) in makers and study_plain(thing):
+                study.made.append((makers[id(maker)], key, thing))
+            return thing
+
+        def told(store, name, thing):
+            study.fresh["GT_PICTURES" if store is GT_PICTURES else "GT_MAPS"][name] = True
+            dict.__setitem__(store, name, thing)
+        Fetcher.get, LogoStore.get, GtPictures.want = get, picture, face
+        RkLogos.get, SheetMaker.get, Told.__setitem__ = mark, make, told
+
+    def painting(self):
+        """The pictures that are to be painted, in words."""
+        for (store, name), work in self.errands.items():
+            try:
+                yield store, name, work.words(), work.kind(), work.place()
+            except Exception:  # noqa: BLE001 - it has something that stays in the app
+                pass
+
+
+def study_plain(thing):
+    """Whether something that a copy of the app has made can be the app's: a picture, or some
+    of them with a few numbers and words."""
+    return isinstance(thing, bytes) or isinstance(thing, tuple) and bool(thing) and all(
+        one is None or isinstance(one, (bytes, str, int, float)) for one in thing)
+
+
+def study_makers(app):
+    """The app's makers of pictures, by the names that they go by between it and its copies."""
+    return {"sheets": app.sheets, "room": app.room_sheets, "soft": app.soft_sheets,
+            "shelf": app._sb_shelf.dresser, "rafters": app._raf.dresser}
+
+
+def study_stores(app):
+    """Where the app holds pictures that its copies need not hand back."""
+    return {"GT_PICTURES": GT_PICTURES, "logos": app.logos.images,
+            "sx": app._sx_store.images if app._sx_store else {}}
+
+
+def study_read(app, words):
+    """What a copy of the app has made (Study.things): where it means a picture that the app has
+    it is that one, and nothing of it is any good where the app has another one by now."""
+    import io
+    import pickle
+    stores = study_stores(app)
+
+    class Reader(pickle.Unpickler):
+        def persistent_load(self, what):
+            where, name, number = what
+            png = stores[where].get(name)
+            if id(png) != number:
+                raise pickle.UnpicklingError(name)
+            return png
+    return Reader(io.BytesIO(words)).load()
+
+
+def study_guard(event, given):
+    """What a copy of the app may not do (sys.addaudithook): anything that somebody else would
+    notice. It reads, and it says what it has found to the app."""
+    if event == "open":
+        _, mode, flags = given
+        bad = any(letter in "wax+" for letter in mode) if isinstance(mode, str) else \
+            (flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+    else:
+        bad = event.startswith(("socket.", "subprocess.", "shutil.", "tempfile.", "webbrowser.",
+                                "ctypes.", "signal.", "pty.", "os.")) and event not in (
+                                    "os.listdir", "os.scandir", "os.walk", "os.fwalk")
+    if bad:
+        raise PermissionError(event)
 
 
 class App:
@@ -246154,7 +247744,9 @@ class App:
         self.logo_turn = None
         self.logo_turn_last = None
         self.logo_next = None
-        self.sheets = SheetMaker(on_ready=self.logo_ready)
+        # 8.66.1: a league's tabs have some ninety pictures: all of them stay
+        self.sheets = SheetMaker(on_ready=self.logo_ready, keep=300, room=SHEETS_ROOM)
+        self.understudy = Understudy(self)
         self.blinks = LeaderBlinks()
         self.final_glow = {"key": None, "glow": None}
         self.frames_drawn = 0
@@ -246162,6 +247754,9 @@ class App:
         # whether a key or a click came since the last frame (run)
         self.frame_cost = 0.05
         self.keyed = self.frame_held = False
+        # 8.66.1: how many first answers the last frame could show (Fetcher.firsts), when that was
+        # over and how long it took (first_here)
+        self.firsts, self.drew, self.drew_for = 0, 0.0, 0.0
         self.calm = {}                     # screen row -> columns of cells that move
         UNDER["on"] = bool(self.graphics.enabled)
         self.cell = cell_pixels() if self.graphics.enabled else (10.0, 20.0)
@@ -248813,7 +250408,7 @@ class App:
         phosphor = crt_phosphor(self.config.get("crt_phosphor", "green"))
         self.crt.stop()
         self.graphics.clear()            # the pictures go again, in the new colours
-        self.graphics.tint = (lambda png, p=phosphor: crt_png(png, p)) if on else None
+        self.graphics.tint = functools.partial(crt_png, phosphor=phosphor) if on else None
         self.crt_phosphor = phosphor if on else None
         self.rebuild_palette()
         if on and self.palette.enabled:
@@ -249164,7 +250759,7 @@ class App:
                                     if one.id in SL_MARKS):
             size = int(160 / share)
             if self.gt_pictures.want("league-" + league, SL_MARK_URL.format(path, size, size),
-                                     lambda blob, share=share: sl_mark_png(blob, share)):
+                                     functools.partial(sl_mark_png, deep=share)):
                 here.append(league)
         return tuple(here)
 
@@ -249176,7 +250771,7 @@ class App:
         for path, share, league in ((*SL_MARKS[one], one) for one in marks or ()):
             size = int(160 / share)
             if self.gt_pictures.want("lit-" + league, SL_MARK_URL.format(path, size, size),
-                                     lambda blob, share=share: sl_lit_png(blob, share)):
+                                     functools.partial(sl_lit_png, deep=share)):
                 here.append(league)
         return tuple(here)
 
@@ -249512,10 +251107,8 @@ class App:
             key = ("logoturn", turn["turn"], old, new, cell, self.crt_phosphor,
                    wordmark_colours(), room)
 
-            def make(old=old, new=new, name=turn["turn"]):
-                sheet = logo_turn_sheet(cell, name, old, new, tint, room)
-                return sheet if sheet[0] else None
-            ways[way] = (key, self.sheets.get(key, make))
+            ways[way] = (key, self.sheets.get(key, Errand(logo_turn_made, cell, turn["turn"], old,
+                                                          new, tint, room)))
             if ways[way][1]:
                 turn["sheet_" + way] = ways[way]
 
@@ -250176,12 +251769,8 @@ class App:
             outline = hex_to_rgb("#" + item["second"]) or (0, 0, 0)
             key = ("corner", item["id"], cols, rows, cell, self.crt_phosphor)
 
-            def make():
-                picture, used = championship_picture(png_decode(png), inner, outline,
-                                                     cols * cell[0], rows * cell[1],
-                                                     cell[1])
-                return ((tint(picture) if tint else picture), used) if picture else None
-            made = self.sheets.get(key, make)
+            made = self.sheets.get(key, Errand(championship_made, tint, png, inner, outline,
+                                               cols * cell[0], rows * cell[1], cell[1]))
             if not made:
                 return None if self.sheets.ready(key) else [blank()]
             image_id = self.graphics.place(key, made[0], cols, made[1], tinted=True)
@@ -250195,7 +251784,7 @@ class App:
                 # a logo lettered in black, its black made white (8.22.4:
                 # bowl_screen_png), judged off the main thread
                 judged = ("bowlshown", item["id"])
-                made = self.sheets.get(judged, lambda: bowl_screen_png(png))
+                made = self.sheets.get(judged, Errand(bowl_screen_png, png))
                 if made is None and not self.sheets.ready(judged):
                     return [blank()]                # being judged: its room kept
                 if made:
@@ -250211,10 +251800,7 @@ class App:
         width, height = c * cell[0], r * cell[1]
         key = ("trophy", shape, width, height, self.crt_phosphor)
 
-        def make():
-            picture = trophy_picture(shape, width, height)
-            return tint(picture) if picture and tint else picture
-        picture = self.sheets.get(key, make)
+        picture = self.sheets.get(key, Errand(tinted, tint, trophy_picture, shape, width, height))
         if not picture:
             return None if self.sheets.ready(key) else [blank()]
         image_id = self.graphics.place(key, picture, c, r, tinted=True)
@@ -250242,16 +251828,8 @@ class App:
         key = ("cfpcorner", item["id"], cup["id"], cols, rows, cell, self.crt_phosphor)
         tint = self.graphics.tint
 
-        def make():
-            logo, cup = png_decode(png), png_decode(photo)
-            if not (logo and cup):
-                return None
-            # a logo lettered in black with its black made white (8.22.4)
-            made = bowl_and_trophy(bowl_on_screen(logo), cup, cols, rows, cell)
-            if not made:
-                return None
-            return (tint(made[0]) if tint else made[0]), made[1]
-        made = self.sheets.get(key, make)
+        made = self.sheets.get(key, Errand(bowl_and_trophy_made, tint, png, photo, cols, rows,
+                                           cell))
         if not made:
             return None if self.sheets.ready(key) else [blank()]
         image_id = self.graphics.place(key, made[0], made[1], rows, tinted=True)
@@ -250376,7 +251954,7 @@ class App:
         None while it is being made or when it cannot be."""
         cell = (max(1, round(self.cell[0])), max(1, round(self.cell[1])))
         key = ("halo", league, ident, cols, rows, cell, tuple(light))
-        made = self.sheets.get(key, lambda: halo_picture(png, cols, rows, cell, light))
+        made = self.sheets.get(key, Errand(halo_picture, png, cols, rows, cell, light))
         return (key, made) if made else None
 
     def glow_plan(self, size, cols, rows, halo=None, room=None):
@@ -250437,11 +252015,8 @@ class App:
         key, cell = self.glow_key(league, ident, cols, rows, colours, halo, box, lit)
         tint = self.graphics.tint
 
-        def make():
-            sheet = glow_sheet(glow_source(png, cols, rows, cell, halo, inner), cols, rows,
-                               cell, colours, box, plain=not lit)
-            return tint(sheet) if sheet and tint else sheet
-        sheet = self.sheets.get(key, make)
+        sheet = self.sheets.get(key, Errand(tinted, tint, glow_made, png, cols, rows, cell,
+                                            halo, inner, colours, box, not lit))
         if not sheet or phase is None:
             return None
         frame = glow_frame(phase) - (1 if lit else 0)
@@ -250512,11 +252087,8 @@ class App:
                self.crt_phosphor) + ((tuple(halo),) if halo else ())
         tint = self.graphics.tint
 
-        def make():
-            picture = glow_plain(glow_source(png, cols, rows, cell, halo, inner), cols, rows,
-                                 cell, box)
-            return tint(picture) if picture and tint else picture
-        made = self.sheets.get(key, make)
+        made = self.sheets.get(key, Errand(tinted, tint, glow_made, png, cols, rows, cell,
+                                           halo, inner, None, box))
         return (key, made) if made else None
 
     def small_logo(self, league, team, box_w, box_h):
@@ -252333,7 +253905,7 @@ class App:
         game = (facts.back, picture.cols, picture.rows, picture.phosphor, cell)
         key, held = picture.key(), self._tape_held.get(part)
         if not held or held[:2] != (game, key):
-            png = self.sheets.get(key + cell, lambda: picture.png(*cell))
+            png = self.sheets.get(key + cell, Errand(picture.png, *cell))
             if png:
                 held = self._tape_held[part] = (game, key, png)
             elif self.sheets.ready(key + cell):
@@ -252385,7 +253957,8 @@ class App:
         cols, rows = fit_cells(size, TAPE_FACE, rows, self.cell)
         tint, part = self.graphics.tint, ("photo", name, self.crt_phosphor)
         if tint:
-            made = self._tape_held.get(part) or self.sheets.get(part, lambda: tint(png))
+            made = self._tape_held.get(part) or self.sheets.get(part, Errand(tinted, tint, bytes,
+                                                                             png))
             if not made:
                 return [] if self.sheets.ready(part) else None
             png = self._tape_held[part] = made
@@ -252625,10 +254198,7 @@ class App:
             made = coming["made"]
             for index, picture in reversed(list(enumerate(coming["page"].parts))):
                 if index not in made:           # asked for last, made first
-                    key = picture.key() + cell
-
-                    def make(picture=picture):
-                        return picture.png(*cell)
+                    key, make = picture.key() + cell, Errand(picture.png, *cell)
                     png = sheets.get(key, make)
                     if not png and sheets.ready(key):
                         png = sheets.get(key, make)    # made since it was asked for?
@@ -252779,7 +254349,7 @@ class App:
             sheets = [(self.sb_sheet(part), part) for part in page.parts]
             self.sheets.quiet = self.sheets.quiet | {key for key, _ in sheets}
             for key, part in sheets:
-                self.sheets.get(key, lambda part=part: part.png(*self.sb_cell()))
+                self.sheets.get(key, Errand(part.png, *self.sb_cell()))
             if not self.sheets.ready(sheets[0][0]):
                 self._sx_awaits = sheets[0][0]          # the last to be made: go on then
         return found
@@ -252986,7 +254556,7 @@ class App:
 
     def sb_dressed(self):
         """Called from the thread that goes through the logos: a frame after the last."""
-        if not self._sb_shelf.dresser.waiting:
+        if not (self._sb_shelf.dresser.waiting or self._sb_shelf.dresser.under):
             self.logo_ready()
 
     def sb_photo(self, one, team):
@@ -253861,7 +255431,7 @@ class App:
         self._rk_next.update(laid)
         cell = max(4, int(round(self.cell[0]))), max(8, int(round(self.cell[1])))
         for part in reversed(laid["page"].parts):
-            self.sheets.get(part.key() + cell, lambda part=part: part.png(*cell))
+            self.sheets.get(part.key() + cell, Errand(part.png, *cell))
 
     def rk_lists(self, polls):
         """What the tab's second page has in college hockey, baseball and softball: (ESPN's
@@ -255476,10 +257046,8 @@ class App:
             if not found:
                 return [] if self.logos.missing("photo", whole, raw=True) else None
 
-            def make():
-                cut = scout_bust(found, cols * cell[0], rows * cell[1])
-                return tint(cut) if cut and tint else cut
-            png = self.sheets.get(key, make)
+            png = self.sheets.get(key, Errand(tinted, tint, scout_bust, found, cols * cell[0],
+                                              rows * cell[1]))
             if not png:
                 return [] if self.sheets.ready(key) else None
             self._scout_held[key] = png
@@ -255505,10 +257073,7 @@ class App:
         key = ("scoutcrests", league, teams, cols, step, cell, self.crt_phosphor)
         tint, png = self.graphics.tint, self._scout_held.get(key)
         if not png and any(images):
-            def make():
-                strip = scout_strip(images, cols, step, cell)
-                return tint(strip) if tint else strip
-            png = self.sheets.get(key, make)
+            png = self.sheets.get(key, Errand(tinted, tint, scout_strip, images, cols, step, cell))
             if not png and not self.sheets.ready(key):
                 return None
             self._scout_held[key] = png
@@ -258230,10 +259795,8 @@ class App:
             key = ("leaderglow", name, c, r, cell, self.crt_phosphor)
             tint = self.graphics.tint
 
-            def make():
-                sheet = glow_sheet(png, c, r, cell, (LEADER_GLOW,))
-                return tint(sheet) if sheet and tint else sheet
-            sheet = self.sheets.get(key, make)
+            sheet = self.sheets.get(key, Errand(tinted, tint, glow_sheet, png, c, r, cell,
+                                                (LEADER_GLOW,)))
             if sheet and ref.get("glow") is not None:
                 image_id = self.graphics.place(key, sheet, c, LEADER_GLOW_FRAMES * r,
                                                tinted=True, moving=True)
@@ -258244,10 +259807,7 @@ class App:
             key = ("outline", name, c, r, cell, self.crt_phosphor)
             tint = self.graphics.tint
 
-            def make():
-                sheet = outline_sheet(png, c, r, cell)
-                return tint(sheet) if sheet and tint else sheet
-            sheet = self.sheets.get(key, make)
+            sheet = self.sheets.get(key, Errand(tinted, tint, outline_sheet, png, c, r, cell))
             if sheet and ref.get("outline") is not None:
                 image_id = self.graphics.place(key, sheet, c, 2 * r, tinted=True, moving=True)
                 if image_id:
@@ -260671,6 +262231,26 @@ class App:
                  self.kim or self.story_over() or self.crt_card or self.settings_over() or
                  self.banner or self.card_over())
 
+    def first_here(self):
+        """8.66.1: whether an answer that the page on the screen had nothing of has come, and a
+        frame may show it: at once, not with the next one that fresh data gets while the crawl
+        runs (up to a second later, and a page may take three answers, each asked for once the
+        one before is there), with as much time left between two of them as the last one took."""
+        if self.fetcher.firsts == self.firsts or time.monotonic() < self.first_next():
+            return False
+        self.firsts = self.fetcher.firsts
+        return True
+
+    def first_next(self):
+        return self.drew + max(0.03, self.drew_for)
+
+    def first_due(self):
+        """When the loop is to ask that again (time.monotonic): soon while something that the
+        screen waits for is on its way, None for never."""
+        if self.fetcher.firsts != self.firsts:
+            return self.first_next()
+        return time.monotonic() + 0.02 if self.fetcher.busy() else None
+
     def draw_wire_safely(self, row, width, full=False):
         try:
             self.draw_wire(row, width, full)
@@ -262970,8 +264550,7 @@ class App:
         pages = self.room_pages(facts, order[at], 1, None, size, {"desk": self._room_kept["desk"]})
         for name, page, _ in pages if at == last else pages[:1]:
             for picture in page.parts:
-                self.room_maker(name).get(picture.key() + cell,
-                                          lambda picture=picture: picture.png(*cell))
+                self.room_maker(name).get(picture.key() + cell, Errand(picture.png, *cell))
 
     def room_maker(self, name):
         """Who makes the pictures of a part of the room."""
@@ -266221,6 +267800,7 @@ class App:
                 self.dirty = True              # 8.48.0: Center Stage's
             if not live and self.room_nudged():
                 self.dirty = True              # 8.46.1: a part of the Control Room is
+            first = not live and self.first_here()      # 8.66.1: what the page waited for
             if self.recolour_at and time.monotonic() >= self.recolour_at[0]:
                 self.recolour_at.pop(0)
                 self.recolour()
@@ -266255,7 +267835,7 @@ class App:
             # a key or a click, Ask Kim and the self test draw at once
             crawl = not live and self.wire_moving()
             routine = generation != self.last_generation or now - self.last_draw > 1.0
-            urgent = kim_due or (self.dirty and (self.keyed or self.post is not None))
+            urgent = kim_due or first or (self.dirty and (self.keyed or self.post is not None))
             self.keyed = False
             held = waits = False
             if crawl and not urgent and (self.dirty or routine or anim_due):
@@ -266280,6 +267860,7 @@ class App:
                 self.last_generation = generation
                 self.last_draw = now
                 self.dirty = False
+                self.firsts = self.fetcher.firsts
                 began = time.monotonic()
                 try:
                     self.draw()
@@ -266287,7 +267868,9 @@ class App:
                     pass
                 finally:
                     self.anim_frame = False
-                    self.frame_cost = max(time.monotonic() - began, self.frame_cost * 0.9)
+                    self.drew = time.monotonic()
+                    self.drew_for = self.drew - began
+                    self.frame_cost = max(self.drew_for, self.frame_cost * 0.9)
                     for fade in (self.fade, self.inner):        # 8.62.1, 8.63.0
                         fade.stood(began, time.monotonic())
             elif not live and self.rc_due is not None and time.monotonic() >= self.rc_due:
@@ -266360,6 +267943,7 @@ class App:
                         None if live else self.card_flip_due,
                         None if live else self.grey_due,
                         None if live else self.sx_next(),
+                        None if live else self.first_due(),
                         None if live else self.po.soon(),
                         None if live else self.room_due(),
                         None if live or anim_held else self.logo_next):
@@ -266388,9 +267972,12 @@ class App:
             self.forget(key != -1)                  # 8.64.1: what nothing asks for any more
             self.pg_tidy(key != -1)                 # 8.57.0: memory let go of, back to the system
             running = self.handle_key(key)
+            if not live:
+                self.understudy.tick(key != -1)     # 8.66.1: the next screens, ahead of their keys
             self.poll_player()
             self.read_ahead()
             self.save_book()
+        self.understudy.stop()
         self.close_highlight()
         self.stop_clip(quiet=True)
         self.save_book(force=True)
@@ -266398,6 +267985,7 @@ class App:
         self.rc_lift()
         self.ul_lift()
         self.graphics.clear()
+        PAINTERS.end()                          # 8.66.1: they have nothing more to do
 
     # -- F1, NASCAR, golf and tennis (8.3.0) --------------------------------------
     #
@@ -267171,8 +268759,7 @@ class App:
         if self._race_waits > waits:
             return {}
         key = ("racenumbers", facts.year, series, tuple(sorted(found)))
-        colors = self.sheets.get(key, lambda: {number: race_badge(png)
-                                               for number, png in found.items()})
+        colors = self.sheets.get(key, Needed(race_badges, found))
         if colors is None and not self.sheets.ready(key):
             self._race_waits += 1
             return {}
@@ -267215,8 +268802,7 @@ class App:
         found = self.race_picture(name, kept, url)
         if found and self.league == "f1":       # OpenF1 has a grey outline for some
             key = ("raceblank", found)
-            shown = self.sheets.get(key, lambda: {"blank": race_blank(png_decode(
-                self._race_pictures[found]))})
+            shown = self.sheets.get(key, Needed(race_blanked, self._race_pictures[found]))
             if not shown:
                 self._race_waits += not self.sheets.ready(key)
                 return None, 0
@@ -267763,7 +269349,7 @@ class App:
         if not found:
             return None, False
         key = "racedoor", base, facts.series, number
-        look = self.sheets.get(key, lambda: race_badge(self._race_pictures[found]))
+        look = self.sheets.get(key, Needed(race_badge, self._race_pictures[found]))
         self._race_waits += look is None and not self.sheets.ready(key)
         return found, bool(look and look[1])
 
@@ -267962,7 +269548,7 @@ class App:
         picture = SkedPicture(0, cols, rows, self.sked_back(), phosphor)
         picture.add("circuit", 0, 0, cols, rows, key, hue, () if drawn else turns, drawn)
         name = picture.key() + cell
-        png = self.sheets.get(name, lambda: picture.png(*cell))
+        png = self.sheets.get(name, Errand(picture.png, *cell))
         if not png and self.sheets.ready(name):
             return [], "The track's map could not be drawn."
         lines = self.picture_lines(
@@ -273151,7 +274737,7 @@ class App:
         """A number that is a new one when more photos are here: at most every second and
         a half while they come in."""
         store, (count, at), now = self.gt_pictures, self._gt_photos, time.monotonic()
-        if store.arrived != count and (not store.pending or now - at > 1.5):
+        if store.arrived != count and (not on_the_way(store) or now - at > 1.5):
             self._gt_photos = store.arrived, now
         return self._gt_photos[0]
 
@@ -273956,7 +275542,7 @@ class App:
             there = bool(png) or self.logos.missing(league, team, raw=True)
         if png:
             sign = league, team["id"], color
-            made = held.dresser.get(sign, lambda: raf_dress(png, color))
+            made = held.dresser.get(sign, Needed(raf_dress, png, color))
             there = bool(made) or held.dresser.ready(sign)
         second, white = made or ("", None)
         name = f"raf-{league}-{team['id']}"
@@ -275347,6 +276933,49 @@ def steady_lines():
         curses = _vt_curses_module()
 
 
+LEAN_START = """import marshal, sys
+sheet, top = open(int(sys.argv[1]), "rb"), sys.argv[2]
+del sys.argv[1:3]
+del sys.argv[0]
+sys.path[0], __file__ = top, sys.argv[0]
+with sheet:
+    program = marshal.load(sheet)
+exec(program)"""
+
+
+def lean_start():
+    """8.66.1: the app begins again as what Python has made of it (Linux). To read a program of
+    270,000 lines Python takes some 800 MB, and most of it stays with the process in pieces that
+    nobody else can use; the same program as Python has compiled it is 13 MB, and a process that
+    is handed that, in a fifth of a second, holds some 50. It is the same process to the system
+    and to the terminal. Where it cannot be done, or this is not the program that was started
+    but one that reads it (a test), the app goes on as it is."""
+    if sys.platform != "linux" or not hasattr(os, "memfd_create"):
+        return
+    try:
+        import marshal
+        with open("/proc/self/cmdline", "rb") as handle:
+            said = [os.fsdecode(word) for word in handle.read().split(b"\0")[:-1]]
+        flags, frame = said[1:-len(sys.argv)], sys._getframe(1)
+        while frame and frame.f_code.co_name != "<module>":
+            frame = frame.f_back
+        if said[-len(sys.argv):] != sys.argv or frame is None or not sys.argv[0] or \
+                frame.f_globals is not vars(sys.modules["__main__"]) or \
+                globals() is not frame.f_globals or \
+                any(flag[:1] != "-" or flag in ("-c", "-m", "-i", "-") for flag in flags):
+            return
+        sheet = os.memfd_create("sportst")
+        with open(sheet, "wb", closefd=False) as handle:
+            marshal.dump(frame.f_code, handle)
+        os.lseek(sheet, 0, os.SEEK_SET)
+        os.set_inheritable(sheet, True)
+        sys.stdout.flush()
+        os.execv("/proc/self/exe", [sys.executable, *flags, "-c", LEAN_START, str(sheet),
+                                    sys.path[0], *sys.argv])
+    except Exception:  # noqa: BLE001 - it runs as it is, then
+        pass
+
+
 def main(argv=None):
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -275367,6 +276996,15 @@ def main(argv=None):
         print(f"wrote {path}")
         return 0
 
+    oneshot = any([args.scores, args.box, args.standings, args.json, args.stats, args.bets,
+                   args.read,
+                   args.team_stats, args.plays, args.favorites, args.odds,
+                   args.playoffs, args.logo_test, args.medals, args.list_events,
+                   args.kim, args.today, args.rankings])
+    if not oneshot and sys.stdout.isatty():
+        lean_start()                # (it begins again, and does not come back from there)
+        if sys.platform == "linux":
+            goes_by("sportst")
     config = load_config(args.config)
     config["favorites"] = normalize_favorites(config.get("favorites"))
     config["crt_levels"] = crt_levels_saved(crt_levels(config.get("crt_levels")))
@@ -275374,11 +277012,6 @@ def main(argv=None):
     METER["blocks"] = str(config.get("logo_art", "sextants") or "off").lower() \
         not in PLAIN_LOGO_STYLES
     METER["style"] = meter_style(config.get("meter_style"))
-    oneshot = any([args.scores, args.box, args.standings, args.json, args.stats, args.bets,
-                   args.read,
-                   args.team_stats, args.plays, args.favorites, args.odds,
-                   args.playoffs, args.logo_test, args.medals, args.list_events,
-                   args.kim, args.today, args.rankings])
     if oneshot:
         try:
             return run_oneshot(config, args)
@@ -275402,6 +277035,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 0
     steady_lines()
+    if TERMINAL.get("images"):
+        PAINTERS.begin()
 
     def bootstrap(stdscr):
         app = App(stdscr, config, args)

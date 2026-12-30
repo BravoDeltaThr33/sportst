@@ -352,7 +352,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.66.0
+sportst --version               # sportst 8.66.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -405,7 +405,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.66.0
+py sportst --version            # sportst 8.66.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -420,7 +420,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.65.3 to 8.66.0)
+### Upgrading from an earlier version (for example 8.66.0 to 8.66.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -444,10 +444,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.66.0
+sportst --version               # sportst 8.66.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.66.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.66.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -466,7 +466,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.config/sportst/config.json` | settings and favorite teams |
 | `~/.cache/sportst/lines.json` | betting-line history |
 | `~/.cache/sportst/places.json` | where each football venue's town is, from Open-Meteo's geocoder, for the weather at a game's start; looked up once each |
-| `~/.cache/sportst/logos/` | team logos, fetched once each (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
+| `~/.cache/sportst/logos/` | team logos, fetched once each and kept ready to be shown (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/logos/story-*.png` | the photos of the news stories read as The Headline: the newest 24 MB of them, none older than three days |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
@@ -487,6 +487,7 @@ sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your o
 - **"ModuleNotFoundError: No module named '_curses'"**: a version before 7.0.0 on Windows' own Python; 7.0.0 and later bring their own curses there.
 - **"sportst: not a terminal"**: the full-screen app needs a real terminal window. In a pipe or a script use the plain-text modes such as `--scores` (section 18).
 - **"Terminal too small"**: make the window at least 50 columns wide and 10 rows tall.
+- **The system's list shows sportst several times** (Linux): the others are the ones that paint its pages (section 6). They have most of their memory in common with it, come and go by themselves, and end when sportst does.
 - **The colours look wrong or washed out**: try `TERM=xterm-256color sportst`, or add `--no-true-color` (section 14).
 - **"Could not reach ESPN" or a DNS error at the bottom of the screen**: the network is down or blocked (a firewall, VPN or proxy). sportst retries on its own; R retries straight away.
 - **Clips open in the browser instead of playing**: no media player was found. Install mpv and press enter again; Settings shows which player sportst found. If Settings → Clips is set to the browser, set it back to auto.
@@ -607,6 +608,8 @@ Nations show as their IOC code in their own colour (USA, CAN, NOR); medal places
 ## 6. The screens
 
 The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 Plays, 6 Standings, 7 Stats, 8 Playoffs, 9 Betting, 0 Favorites and O Settings; the college sports add # Rankings after Betting, the Premier League has its Title Race where the others have Playoffs, and F1, NASCAR, golf and tennis have tabs of their own (below). Section 16 has every key, and I on any screen explains it.
+
+**Ready before you get there.** On Linux, in a terminal that shows pictures, sportst paints its pages beside the app, on as many of the computer's cores as it can have (up to four), and while you look at one screen it gets those beside it ready ahead of their keys: the other tabs, the games above and below the picked one, what enter opens on it and its Game Center. It asks for what they need after everything that your own screen asks for, a key stops it at once, and what paints goes away when there has been nothing to paint for a while. With Auto-refresh off (A, or Settings) nothing is got ready.
 
 ### The Clubhouse layout
 
@@ -2652,7 +2655,7 @@ With pictures the calendar is a window of The League Wall, with the same keys; a
 | --- | --- | --- |
 | `league` | `nfl` | which league opens first: nfl, cfb, nba, wnba, cbb, wcbb, nhl, ahl, chky, mlb, milb, cbase, csoft, mls, nwsl, epl, f1, nascar, pga, tennis, owg, osg |
 | `refresh_seconds` | `30` | the poll interval; live games poll twice as often (every 10 to 60 seconds) |
-| `auto_refresh` | `true` | poll in the background, or only on R; while it is on, what has not been on the screen for half an hour is dropped from memory, and loads again when you go back to it |
+| `auto_refresh` | `true` | poll in the background, or only on R; while it is on, the screens beside yours are got ready ahead of their keys (section 6), and what has not been on the screen for half an hour is dropped from memory, and loads again when you go back to it |
 | `rounded_borders` | `true` | curved or square box corners |
 | `cfb_group` | `80` | ESPN's college football group: 80 FBS, 81 FCS, 8 SEC, 4 Big 12 |
 | `favorites` | | the per-league lists (one per league, milb, wnba, wcbb and csoft too; drivers and players under f1, nascar, pga and tennis), managed on the Favorites tab |
