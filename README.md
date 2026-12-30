@@ -163,6 +163,10 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![An NFL team's Roster in The Locker Room style: everybody's jersey hanging in a stall along two walls by position, the starters' stalls lit, tags for who is hurt or on the practice squad, and between the walls the picked quarterback's stall open, with a large photo, the season's numbers and their place in the league, the last games, the seasons and the awards](screenshots/roster-locker-room.png) | ![An NBA team's Roster in The Depth Chart style: the five starters in their photos at their places on the team's court, who comes next under each, and at the right the picked player's card with everybody at that place in order](screenshots/roster-depth-chart-basketball.png) | ![An NHL team's Roster in The Depth Chart style: the first line, the first pair and the goalie at their places on the ice, the other lines and pairs under each, tabs for the power play and the penalty kill, and the picked player's card at the right](screenshots/roster-depth-chart-hockey.png) |
 
+| Roster: the player card (enter), the NBA | The player card, men's college basketball | The player card, women's college basketball |
+| --- | --- | --- |
+| ![An NBA player's card on the Roster: the photo in a frame of the metal the season is worth, with the overall rating, the kind of player and the season's numbers under it, twenty-one attributes in six groups, six badges, the hot zones of the last ten games on the court, the last games, the seasons and the awards, the points game by game, and at the left the team with everybody's rating](screenshots/roster-player-card.png) | ![The same card for a player of the men's college team at the top of the Cut Line, in the school's colour with its retro logo, set beside the country's regulars](screenshots/roster-player-card-cbb.png) | ![The same card in women's college basketball, for the player with the team's highest rating](screenshots/roster-player-card-wcbb.png) |
+
 | The Premier League: a match's plays | NASCAR: a car's photo (m) | A team's page: On Deck (Y) |
 | --- | --- | --- |
 | ![The Premier League's Plays tab: a match's last events over its momentum minute by minute, the xG race shot by shot and each starter's average position on the ball, the teams' shapes on the pitch](screenshots/premier-league-plays.png) | ![NASCAR's car pop-up: the picked driver's car, the champion's No. 5 Chevrolet, in the photo from his Wikipedia article as large as the screen allows, who he is over it, his season under it, and the photo's file on Wikimedia Commons](screenshots/nascar-car.png) | ![A team's page in the On Deck style: five decks of cards on a stage in the team's colour, here its stars: the picked player on top in the light with his photo, his points a game and four more numbers, the next cards waiting on both sides and the whole deck in a row along the foot](screenshots/team-page-on-deck.png) |
@@ -344,7 +348,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.64.2
+sportst --version               # sportst 8.65.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -397,7 +401,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.64.2
+py sportst --version            # sportst 8.65.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -412,7 +416,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.64.1 to 8.64.2)
+### Upgrading from an earlier version (for example 8.64.2 to 8.65.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -436,10 +440,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.64.2
+sportst --version               # sportst 8.65.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.64.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.65.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -469,7 +473,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.cache/sportst/rankings-cfb.json` (`-cbb`, `-wcbb`, `-chky`, `-cbase`, `-csoft`), `rankings-cbase-late.json` and `rankings-csoft-late.json` | every week of the season's polls, for Rankings, each asked for once; baseball's and softball's NCAA tournament after the regionals |
 | `~/.cache/sportst/golf-course-*.json`, `golf-draw-*.png` and `golf-courses-YEAR.v1.json` | each golf course's map from OpenStreetMap where sportst does not carry it (kept a month), its drawing for the course's pop-up, and which of the season's courses are drawn |
 
-sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies and of the College Football Playoff's, and `~/.local/share/sportst/grounds/`, where you can keep your own of the teams' stadiums and arenas (both in section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
+sportst also reads `~/.local/share/sportst/trophies/`, where you can keep your own photos of the rivalry trophies, of the College Football Playoff's and of men's college basketball's championship trophy, and `~/.local/share/sportst/grounds/`, where you can keep your own of the teams' stadiums and arenas (both in section 14), and never writes there. If you set XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_DATA_HOME, those folders are used instead. Nothing else is written, except briefly in the temporary folder: while the game's highlights play in their card, their frames pass through it on the way to the terminal (which deletes each as it reads it) and mpv keeps a control socket there, both gone with the card; and sportst's own window on Windows keeps a one-line file there with the size of a character cell (sportst-cell-NUMBER.txt), deleted at the next start after that window has closed.
 
 ### If something goes wrong
 
@@ -604,7 +608,7 @@ The tabs are H Overview, 1 Scoreboard, 2 Scouting, 3 Boxscore, 4 Game Stats, 5 P
 
 sportst opens in the Clubhouse layout. Down the left, 120 columns and wider, runs **the rail**: the sportst wordmark (a picture where the terminal shows them; below), the screens with their keys and a light at the edge beside the one you are on, the leagues in season by their logos, and under them **Around the Leagues**, the day's scores whichever league is picked: under each league's name its games on now, your teams' first with a ★, or else its next one, as many as fit and a new page every few seconds. Beside its own Scoreboard, which has all of them, a league is left out. A click on any of it opens that screen, league or game.
 
-The rail is **compact or expanded**. Compact, as it comes, takes 14 columns and leaves the rest to the screen beside it: a red dot marks a league with games on, and the teams go by their letters. Expanded takes 28 and has the leagues' and the teams' names, the ranks, the next game's channel, and how many games each league has on, to come and over. It is dimly lit as well: the leagues' logos in their own colours, muted, and beside each team a thin strip of its colour, a little of its light under the name, faint before the game and brightest for the side ahead in it. As the rail opens the colours come up out of the grey, and as it closes they fade back into it. Every row stays where it was; only the edge moves. `\` turns it on any screen, and so do a click at the rail's foot, where an arrow points the way the edge will go, and Settings → Display → Rail. sportst opens with the rail as you left it. In a terminal without pictures it is the same rail in letters. (The window sizes that the sections below give for the styles go with the expanded rail; with the compact one a window may be 14 columns narrower.)
+The rail is **compact or expanded**. Compact, as it comes, takes 14 columns and leaves the rest to the screen beside it: a red dot marks a league with a game on, any game of it, a college one of two unranked teams too, and the teams go by their letters. Expanded takes 28 and has the leagues' and the teams' names, the ranks, the next game's channel, and how many games each league has on, to come and over; the header's "live" is all of them on now added up, those that go on past midnight too. It is dimly lit as well: the leagues' logos in their own colours, muted, and beside each team a thin strip of its colour, a little of its light under the name, faint before the game and brightest for the side ahead in it. As the rail opens the colours come up out of the grey, and as it closes they fade back into it. Every row stays where it was; only the edge moves. `\` turns it on any screen, and so do a click at the rail's foot, where an arrow points the way the edge will go, and Settings → Display → Rail. sportst opens with the rail as you left it. In a terminal without pictures it is the same rail in letters. (The window sizes that the sections below give for the styles go with the expanded rail; with the compact one a window may be 14 columns narrower.)
 
 A league is in season from its preseason to a few days after its final (the NFL from August to the Super Bowl, the Premier League from August to May, F1 from winter testing to Abu Dhabi); a league with a game today and the one on screen are listed too. The picker (P) and L still reach every league, and Settings → Display → Rail leagues → every league lists all of them all year. **League name turns:** pick another league (the picker, L, the rail, or a game in another league) and the wordmark turns into the league's name, NFL. in the wordmark's own letters over the same green and white stripes, for three seconds, then turns back. Each time it is one of five turns picked at random, never the same twice running: a **flip board** (each letter flaps over like a departure board's), a **stripe sweep** (the three stripes run back over the name as tall bands and leave the new one behind), a **reel roll** (each letter rolls up out of sight like a scoreboard's reel and the new ones roll in), a **channel change** (the picture shrinks to a bright line like an old set's between channels, a burst of snow, and the new name opens out of the line) and a **speed streak** (the wordmark speeds off to the right and the new name races in from the left, brakes past its mark and settles). Where the terminal shows no pictures the same five play in text; Settings → Display → League name turns → off keeps the wordmark still. Across the top, **the header** names the screen, the league and its week or day, with the games live now and the time. Each panel's title is a label in capitals above it instead of a box round it, and a hairline runs between a list and the game, team or player picked in it; the scrollbar is the heavier stretch of that hairline. Pop-ups keep a thin frame. Along the foot, under the rail too, **the live wire** runs as a marquee while the league on screen has a game on (below).
 
@@ -616,7 +620,7 @@ Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a stri
 
 A race shows the two drivers in front with their cars or numbers and the running order under them, golf the two leaders and the leaderboard, tennis both players and the sets, the Olympics the medal table. All of it is live: scores, laps and holes change where they stand.
 
-How much a thing matters goes by the league, what it is played for (a title, the postseason, a bowl, a major), how close and how late it is, the teams' ranks, how soon it starts, and whether it is one of yours. College sports bring the games of ranked teams, bowls, NCAA tournament games, conference finals and your teams, and on a quiet day whatever is being played.
+How much a thing matters goes by the league, what it is played for (a title, the postseason, a bowl, a major), how close and how late it is, the teams' ranks, how soon it starts, and whether it is one of yours. College sports bring the games of ranked teams, bowls, NCAA tournament games, conference finals and your teams, and on a quiet day whatever is being played. The numbers at the top right (live, to come, final) count every game of the day, those without a tile too.
 
 Under the poster are two rows of tiles:
 
@@ -884,9 +888,22 @@ Who is on the team, in one of two styles, the same in every league. Y, or a clic
 | College football and basketball, the WNBA, the AHL, Minor League Baseball, MLS, the NWSL and the Premier League | who started the last game, in soccer at the places of that day's formation; the rest by how much they have played |
 | Men's college hockey | who has played the most games |
 
-**The whole card** (enter, or a second click on a player) is the page behind both: the players in a thin list on the left and everything there is about the picked one on the right, in boxes that fit themselves to the window: who that is beside the photo (any status but active in orange); LATEST, RotoWire's newest note or the latest headline; STATS for this season, the last five, the career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls.
+**The player card** (enter, or a second click on a player) is the next page in the NBA, the WNBA and men's and women's college basketball: the player's season the way a basketball video game would rate it, the team down the left with everybody's rating to go through (j / k, the wheel, a click).
 
-Both styles are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 133x36 (136x38 with CRT mode on). Anywhere else the Roster is the whole card with its list. The cards come from ESPN's player pages, HockeyTech's for the AHL, MLB's for the minor leagues and College Hockey News's for college hockey; the photos of MLS, NWSL and Premier League players are the league's own. College baseball, college softball and the Olympic tournaments have no rosters.
+| On the card | Shows |
+| --- | --- |
+| OVERALL | the whole season as one number up to 99, and what kind of player that makes (two-way slasher, sharpshooting playmaker ...). It is John Hollinger's Game Score, a game's points, rebounds, assists, steals, blocks, misses and turnovers in one number, set beside everybody's in the league (in college the 800 players with the most minutes). The frame goes by it, from bronze, silver and gold by the gems to dark matter at 99 |
+| ATTRIBUTES | twenty-one things in six groups (outside and inside scoring, playmaking, defense, rebounding, endurance), each on the same scale by how many of the league's regulars are better at it, beside the number it comes from. Few tries count for less |
+| BADGES | what the player is among the best at: hall of fame for the league's first 1%, gold 5%, silver 12%, bronze 25% |
+| HOT ZONES | the shots of the team's last ten games on the court: red where the player makes more of them than everybody in those games does from there (left and right taken together), blue where fewer, grey where it is about the same or fewer than three were tried |
+| SCORING, FORM | where the season's points come from; the points in each of the last ten games |
+| beside them | the season's numbers with their place in the league, the last games, the seasons, the awards, the vitals and the newest note or headline |
+
+The ratings are sportst's own, worked out from ESPN's season totals and play by play. They are not the video game's.
+
+**The whole card** (enter; in basketball enter on the player card) is the page behind: the players in a thin list on the left and everything there is about the picked one on the right, in boxes that fit themselves to the window: who that is beside the photo (any status but active in orange); LATEST, RotoWire's newest note or the latest headline; STATS for this season, the last five, the career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls.
+
+Both styles and the player card are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 133x36 (136x38 with CRT mode on). Anywhere else the Roster is the whole card with its list. The cards come from ESPN's player pages, HockeyTech's for the AHL, MLB's for the minor leagues and College Hockey News's for college hockey; the photos of MLS, NWSL and Premier League players are the league's own. College baseball, college softball and the Olympic tournaments have no rosters.
 
 ### Stats (7), Playoffs (8), Betting (9) and Favorites (0)
 
@@ -1434,7 +1451,7 @@ A gold star marks your favorites.
 
 **The chances** are sportst's own, each game played out to the final: from the two records and home field, points % in hockey, the goals scored and let in in soccer, the NET in college basketball, the NPI in college hockey, and in college football the lines and the title market.
 
-The page is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 155x35 (158x37 with CRT mode on; four rows more for college basketball's 64). Anywhere else the tab is the lists. The trophies are sportst's own drawings, all but college football's: that one is the photo of the real one, or your own (section 14).
+The page is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 155x35 (158x37 with CRT mode on; four rows more for college basketball's 64). Anywhere else the tab is the lists. The trophies are sportst's own drawings, all but two: college football's is the photo of the real one, or your own, and men's college basketball's is your own photo of the championship trophy once you have put one in its folder (section 14).
 
 ### The Gauntlet (PgDn)
 
@@ -1571,7 +1588,7 @@ Men's and women's college basketball show 75 schools' marks from their past in p
 - **SEC:** Alabama, Arkansas, Auburn, Florida, Georgia, Kentucky, LSU, Mississippi State, Missouri, Oklahoma, South Carolina, Tennessee, Texas, Texas A&M, Vanderbilt
 - **Big East:** Butler, Creighton, DePaul, Georgetown, Marquette, St. John's, Seton Hall, UConn, Villanova, Xavier
 
-Each comes from Chris Creamer's [SportsLogos.Net](https://www.sportslogos.net) (section 20), fetched once, cut to the mark and kept with the other logos: about half a second's work the first time a school shows, so a list of them fills in over a few seconds the first time; until a mark arrives the school's own logo stands in. A school whose old marks are a Native American likeness or Confederate, or no different from today's, keeps its own logo, as every other school does.
+Each comes from Chris Creamer's [SportsLogos.Net](https://www.sportslogos.net) (section 20), fetched once, cut to the mark and kept with the other logos: about half a second's work the first time a school shows, so a list of them fills in over a few seconds the first time; until a mark arrives the school's own logo stands in. The white of the sheet it was drawn on is cleared round the mark and in the gaps inside it (between an arm and the body, a tail and a leg); the white that belongs to the drawing stays. A school whose old marks are a Native American likeness or Confederate, or no different from today's, keeps its own logo, as every other school does.
 
 ### College hockey's retro logos
 
@@ -1776,6 +1793,8 @@ Ghostty   font-family = "IBM 3270"      in ~/.config/ghostty/config (ctrl+shift+
 A college rivalry's trophy is drawn in its game's corner on the Scoreboard (a cup, a bell, a hat ...): college football's, and men's and women's basketball's, hockey's and baseball's (Braggin' Rights, the Beanpot, the Governor's Cup ...; I on the Scoreboard lists the league's). sportst ships no photos of them, since they belong to the schools and papers that took them, but it shows your own in a terminal that shows pictures: put a photo in `~/.local/share/sportst/trophies/` named after the trophy, as a JPEG or a PNG, and the corner cuts it to the trophy, makes a white background see-through and keeps the result in the cache. The Scoreboard's styles show the same photo. The I pop-up on a rivalry game names its trophy's file, for example `golden-boot.jpg` for LSU and Arkansas. A changed or replaced photo shows at once; take it away and the drawn trophy comes back.
 
 The College Football Playoff's trophy goes in the same folder as `cfp-national-championship-trophy.png` (or `.jpg`), and every Playoff game's corner then shows it, within a few seconds even while sportst runs: beside the bowl's logo in the quarterfinals and semifinals the bowls host, beside the Playoff's own mark in the first round and beside the title game's logo in the National Championship (over the game's name while a logo cannot be had), at the same size in every Playoff game. The champion's stage on the Playoffs tab (section 12) uses it in place of the photo it fetches. A photo whose background is already see-through (a PNG cut out round the trophy) is used as it is. The I pop-up on a Playoff game names the file; without it the corner shows the game's logo alone.
+
+Men's college basketball's championship trophy goes there as `ncaa-mens-basketball-championship-trophy.png` (or `.jpg`): Center Stage (section 12) then stands it on the stage in place of the drawn one, cut out the same way.
 
 ### Your own photos of the grounds
 
@@ -2182,10 +2201,12 @@ In the highlights card:
 | `j` `k` | the next / previous player |
 | `g` `G`, Home End | the first / last player |
 | tab, shift-tab | The Locker Room: the next / previous group (centers, wingers ...); The Depth Chart: the next / previous unit (the defense, the power play ...; a click on its tab too) |
-| enter, space, `J`, PgDn | the whole card, beside a list of the players |
+| enter, space, `J`, PgDn | the player card in the NBA, the WNBA and college basketball, and on it, or in the other leagues, the whole card beside a list of the players |
 | `W` | the player's page (ESPN's, the AHL's, MiLB's or College Hockey News's) in your browser |
 | `R` | ask for the roster, who starts and the cards again |
-| esc, `M`, `Q`, backspace | back to the team's page |
+| esc, `M`, `Q`, backspace | back to the team's page (from the player card esc, backspace and PgUp go back to the style) |
+
+On the player card `j` `k`, the wheel, a click on a player and the BACK and NEXT at the top right go through the team, `Y` turns to the other style.
 
 On the whole card, which is all there is in a small window and in a terminal without pictures:
 
