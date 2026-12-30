@@ -67595,7 +67595,7 @@ def wire_situation(situation):
 
 
 def game_second(number, clock, left=True):
-    """8.64.2: how many seconds into a hockey game a period's clock is: '3:01' left of it, or gone."""
+    """8.64.2: how many seconds into a hockey game a period's clock is, '3:01' left or gone."""
     minutes, _, seconds = wire_clock(clock).partition(":")
     gone = _int(minutes) * 60 + _int(seconds)
     if left:
@@ -75362,7 +75362,8 @@ INFO_GAME_CENTER = [
                          "the gauge the chance to win. Round the stands run the teams' "
                          "numbers, the visitors' left of each name, the home side's right "
                          "of it; along the foot, each side's best (basketball: its top "
-                         "scorers) and the last play or the line score. A score lights its team's logo and runs round "
+                         "scorers) and the last play or the line score. A score lights "
+                         "its team's logo and runs round "
                          "the stands; hockey's and soccer's new shots blink five times, "
                          "a goal ten; a photo pulses white as its player's numbers "
                          "change"),
