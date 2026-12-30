@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.65.2"
+VERSION = "8.65.3"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -50813,7 +50813,7 @@ def screen_info_sections(app):
     if tab == "Settings":
         return info_settings(app)
     if tab == "Overview" and getattr(getattr(app, "ma", None), "tells", False):
-        return info_ma(app.ma.alone)                                    # 8.50.0
+        return info_ma(app.ma.alone, family(league))                    # 8.50.0
     if tab == "Overview":
         return info_overview(LOOK["clubhouse"])
     if tab == "Favorites" and getattr(app, "_raf_page", None) is not None:
@@ -52964,7 +52964,8 @@ HELP_TEXT = [
     ("enter, Z", "live: Game Center · to come: Scouting · final: Game Stats; a race, golf, "
                  "tennis: its tab · Z any game's Game Center"),
     ("B", "the picked team of yours: its last result's Game Stats"),
-    ("T", "the league on the rail alone, with its next days (T again: every sport)"),
+    ("T", "the league on the rail alone, led by its best-ranked game (without ranks the two best "
+          "records), with its next days (T again: every sport)"),
     ("esc", "back to the main event, then to every sport"),
     ("PgDn, PgUp", "on to The Full Slate, then to the lists, which a small window or a "
                    "terminal without pictures shows; PgUp from their top, or esc, goes back"),
@@ -146873,6 +146874,7 @@ OV_FINALS = re.compile(r"\b(?:championship(?: game)?|finals?)$", re.I)
 OV_CLOSE = {"football": (8, "ONE SCORE"), "basketball": (5, ""), "hockey": (1, "ONE GOAL"),
             "baseball": (1, "ONE RUN"), "soccer": (1, "ONE GOAL")}
 OV_STAY = 3.0               # what the main event has over the others: two as good do not take turns
+OV_LATE = 0.66              # how much of a game is gone when it is late: hockey's third period on
 
 
 def ov_local(stamp):
@@ -146917,7 +146919,8 @@ class OvWho:
 class OvOne:
     """One thing to watch: a game (`game`, SbGame) or a race, a tournament, a match or the
     Olympics (`solo`, one of ov_f1's and the others' below). `lg`: the league it stands under;
-    `heat`: how much it matters now, `why`: the reason in a few capitals, `also`: a second."""
+    `heat`: how much it matters now, `why`: the reason in a few capitals, `also`: a second.
+    `wait`: what the hours until a game begins have taken off its heat."""
 
     def __init__(self, league, now, game=None, solo=None, shelf=None):
         self.league, self.lg, self.now, self.game, self.solo = (
@@ -146937,6 +146940,7 @@ class OvOne:
             self.star, self.tv = bool(solo.get("star")), solo.get("tv") or ""
             self.name, self.place = solo["name"], solo.get("where") or ""
             self.note = solo.get("note") or ""
+        self.wait = ov_wait(self) if game else 0.0
         self.heat, self.why, self.also = ov_weigh(self)
 
     def days(self):
@@ -147116,6 +147120,21 @@ def ov_weigh(one):
     return heat, (whys or [""])[0], (whys + ["", ""])[1]
 
 
+def ov_wait(one):
+    """What the hours until a game begins take off how much it matters now."""
+    if not one.next:
+        return 0.0
+    left = max(0.0, (one.start - one.now).total_seconds() / 3600.0) if one.start else 99.0
+    return min(30.0, left * 1.6)
+
+
+def ov_ranked(game):
+    """How high the two teams of a game are ranked: two ranked ones before one, then the lower
+    their ranks; (0, 0) where neither is."""
+    ranks = [team.rank for team in (game.away, game.home) if team.rank and team.rank <= 25]
+    return len(ranks), -sum(ranks)
+
+
 def ov_weigh_game(one, heat):
     """ov_weigh for a game: its heat, and the reasons, the best first."""
     game, (points, stage) = one.game, ov_stage(one.game)
@@ -147136,8 +147155,7 @@ def ov_weigh_game(one, heat):
                       "YOUR TEAM IS ON" if one.star else "", "JUST STARTED" if gone < 0.1 else
                       "" if one.star else "ON NOW"]
     if game.next:
-        left = max(0.0, (game.start - one.now).total_seconds() / 3600.0) if game.start else 99.0
-        heat += 6 - min(30.0, left * 1.6)
+        heat += 6 - one.wait
         if game.chance is not None:
             heat += 7 * (1.0 - abs(2 * game.chance - 1.0))
         return heat, [stage, both, ov_day_name(game.start, one.now),
@@ -147220,6 +147238,7 @@ class OvDay:
                  still=(), back=None, rail=None):
         self.now, self.yours, self.rail = now, list(yours), rail or {}
         self.champs, self.form, self.back = champs or {}, form or {}, back or {}
+        self.stay, self.held = stay, bool(still)
         places = {key: n for n, key in enumerate(still)}
         self.all = sorted(today, key=lambda one: (places.get(one.key, len(places)),
                                                   -one.heat - OV_STAY * (one.key == stay)))
@@ -147238,10 +147257,35 @@ class OvDay:
         """What a league has after today."""
         return (self.later.get(league) or [])[:most]
 
+    def best(self, league, some):
+        """The main event of a league on its own page, out of `some` of its games: of a league of
+        teams the best-ranked one that is not over, whatever the hour, one of yours before the
+        others (8.65.3). Where nobody is ranked it is the one with the two best records
+        (bi_bill), and one that is close late while it is. In a sport of its own, and while the
+        tiles keep their places, it is as they stand."""
+        was = next((one for one in some if self.held and one.key == self.stay), None)
+        if was or league not in SLATE_LEAGUES:
+            return was or some[0]
+
+        def now(one):                           # how much it matters, whatever the hour
+            return one.heat + one.wait + OV_STAY * (one.key == self.stay)
+        ahead = [one for one in some if not one.over]
+        if any(ov_ranked(one.game)[0] for one in ahead or some):
+            return max(ahead or some, key=lambda one: (one.star, ov_ranked(one.game), now(one)))
+        if not ahead:
+            return some[0]
+        top = max(ahead, key=lambda one: (one.star, bi_bill(one.game), now(one)))
+        close = [one for one in ahead if one.live and one.star == top.star and
+                 one.game.gone() >= OV_LATE and ov_tense(one.game)]
+        return max([top] + close, key=now)
+
     def lead(self, league):
-        """What a league is opened on when it has nothing today: what is next, in a sport of
-        its own the next great event within six weeks."""
+        """What a league is opened on when it has nothing today: the best of its next day's games
+        (between two seasons the first), in a sport of its own what is next, or the next great
+        event within six weeks."""
         some = self.coming(league, 99)
+        if some and league in SLATE_LEAGUES and not self.rests(league):
+            return self.best(league, [one for one in some if one.days() == some[0].days()])
         great = [one for one in some if one.solo and one.days() <= 42 and
                  (one.solo.get("major") or one.solo.get("great"))]
         return (great or some or [None])[0]
@@ -148868,7 +148912,8 @@ def ma_page(day, width, height, shelf, phosphor=None, pick=None, league=None, tu
     order = [one for one in day.all if league in (None, one.lg)]
     after = day.coming(league) if league else ov_after(day)
     rests = bool(league) and day.rests(league)
-    first = order[0] if order else day.lead(league) if league else (after or [None])[0]
+    first = (day.best(league, order) if order else day.lead(league)) if league else \
+        (order or after or [None])[0]
     if first and not rests:
         page.main = first.key
     one = day.picked(pick)
@@ -149640,11 +149685,21 @@ def ma_back(page, first, x, y, w, h, left):
 
 # -- what the i pop-up and the bottom line say of it --------------------------------------------
 
-def info_ma(alone):
+def info_ma(alone, league=""):
     """The pop-up over the Overview's first page (8.50.0). `alone`: with one league on it."""
+    first = _p("What to watch: the game, race or match that matters most now, out of every league. "
+               "It goes by the stage it is on, how close and how late it is, the ranks, and your "
+               "teams.")
+    if alone and league in COLLEGE_LEAGUES:     # 8.65.3
+        first = _p("What to watch in this league: its best-ranked game that is not over, from the "
+                   "morning on. Two ranked teams go before one, then the higher ranks, and your "
+                   "teams before all. With nobody ranked, the two best records.")
+    elif alone and league in SLATE_LEAGUES:
+        first = _p("What to watch in this league: the game with the two best records, from the "
+                   "morning on, until it is over; another one while it is close late. Your teams "
+                   "go before all.")
     return [("The Main Event", [
-        _p("What to watch: the game, race or match that matters most now, out of every league. It "
-           "goes by the stage it is on, how close and how late it is, the ranks, and your teams."),
+        first,
         ("the ribbon", "why this one"),
         ("the poster", "each side's best player, the score or the start, along the foot the chance "
                        "to win"),
@@ -149685,6 +149740,7 @@ MA_HOLD = 2.5               # how long after a key the tiles keep their places
 MA_AHEAD = 60.0             # and how long the posters beside the pick are painted ahead
 MA_KEPT = 300               # how much of what was made of the answers is kept
 MA_QUIET = 22               # with fewer games and events than this on a day the next ones count
+MA_DAYS = 6                 # how many of a league's next days are looked at
 MA_MAKE = {"f1": ov_f1, "nascar": ov_nascar, "pga": ov_golf, "tennis": ov_tennis}
 
 
@@ -150014,7 +150070,7 @@ class MaScreen:
     def days(self, league, today):
         """(the days after today a league plays on, as far as its calendar is known, whether that
         is on its way, the day it is back where no game of it is known yet)."""
-        app, first, back = self.app, today + timedelta(days=1), None
+        app, first, back, found = self.app, today + timedelta(days=1), None, []
         if not in_season(league, today):
             back, since, waits = self.begins(league, today)
             if waits or not back:
@@ -150031,14 +150087,16 @@ class MaScreen:
             result = app.fetcher.get(key, source, ttl=6 * 3600 if league == "ahl" else 3 * 3600,
                                      background=True, retry=600)
             if raf_coming(result):
-                return [], True, None
+                return found, True, None
             data = result.data or {}
             known = {game["day"] for game in data.get("games") or []} if league == "ahl" else \
                 set(data.get("days") or [])
-            found = sorted(day for day in known if day >= first.isoformat())
-            if found:
-                return [Date.fromisoformat(day) for day in found], False, None
-        return [], False, back
+            found += [day for day in map(Date.fromisoformat, sorted(
+                one for one in known if one >= first.isoformat())) if day not in found]
+            # 8.65.3: football's calendar has one month, and at its end the next week was left out
+            if found and (len(found) >= MA_DAYS or sport_of(league) != "football"):
+                break
+        return found, False, back if not found else None
 
     def begins(self, league, today):
         """(the day a league between two seasons is back, off ESPN's calendar of the season or,
@@ -150069,7 +150127,7 @@ class MaScreen:
         college day's, not only those worth a look; `vital`: the page waits for them."""
         days, waits, back = self.days(league, today)
         out = []
-        for day in days[:6]:
+        for day in days[:MA_DAYS]:
             some, coming = self.board(league, day)
             waits = waits or coming
             out += [event for event in some if event["big"] or (
