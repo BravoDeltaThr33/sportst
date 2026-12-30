@@ -3754,7 +3754,7 @@ def style_for(hex_color, selected=False, bold=False, dim=False, fallback="normal
 
 
 class Result:
-    __slots__ = ("data", "error", "loading", "stamp", "until", "place")
+    __slots__ = ("data", "error", "loading", "stamp", "until", "place", "unseen")
 
     def __init__(self, data=None, error=None, loading=False, stamp=0.0):
         self.data = data
@@ -3763,6 +3763,7 @@ class Result:
         self.stamp = stamp
         self.until = 0.0            # how long the fetcher keeps it unasked for (8.64.1)
         self.place = None           # and on which page it was asked for last (Fetcher.place)
+        self.unseen = False         # it failed while no page had asked for it yet (8.66.1)
 
     @property
     def ok(self):
@@ -3883,6 +3884,7 @@ class Fetcher:
     FRONT, NEXT, BACK = 0, 4, 5         # NEXT (8.66.1): what the next screens may ask for
     FRONT_WORKERS = 6           # 8.66.1: for the screen alone: what is asked for behind it kept
     #                             all four busy, and a new page's requests stood in line
+    again = True                # 8.66.1: what failed unseen is asked for again (not in a copy)
 
     def __init__(self, workers=4, timeout=15):
         self.timeout = timeout
@@ -3916,7 +3918,7 @@ class Fetcher:
                 continue
             self.begun[key] = time.monotonic()
             WORKING.wanted = functools.partial(self.wanted, key)
-            data, error = None, None
+            data, error, sure = None, None, False       # (sure: there is nothing to be had)
             for candidate in [url] + list(fallbacks or []):
                 host = source_host(candidate)
                 # A failed DNS lookup or dropped connection is nearly always a
@@ -3928,17 +3930,20 @@ class Fetcher:
                         break
                     except urllib.error.HTTPError as exc:
                         error = f"HTTP {exc.code} from {host}"
+                        sure = exc.code in (400, 404, 410)
                         if exc.code not in RETRY_STATUS:
                             break
                     except urllib.error.URLError as exc:
-                        error = describe_network_error(exc, host)
+                        error, sure = describe_network_error(exc, host), False
                     except (TimeoutError, ConnectionError) as exc:
-                        error = describe_network_error(exc, host)
+                        error, sure = describe_network_error(exc, host), False
                     except json.JSONDecodeError:
-                        error = f"bad JSON from {host}"
+                        error, sure = f"bad JSON from {host}", False
                         break
                     except Exception as exc:  # noqa: BLE001 - a TUI must not die here
                         error = f"{type(exc).__name__}: {exc}"
+                        sure = isinstance(exc, (ValueError, LookupError, TypeError,
+                                                AttributeError))
                         break
                     if attempt == 0:
                         time.sleep(0.75)
@@ -3951,11 +3956,17 @@ class Fetcher:
                     self.landed = clock
                 background = not self.wanted(key)
                 previous = self.cache.get(key)
+                # 8.66.1: the network gone for a moment while the next pages are got ready
+                # (Understudy), and they would do without for as long as an answer is good for:
+                # the first page that wants it asks for it again
+                unseen = data is None and not sure and \
+                    self.inflight.get(key, (0, self.BACK))[1] == self.NEXT
                 if data is None and previous is not None and previous.data is not None:
-                    previous.error = error
+                    previous.error, previous.unseen = error, unseen
                     previous.stamp = time.time()
                 else:
                     new = self.cache[key] = Result(data, error, False, time.time())
+                    new.unseen = unseen
                     new.until = clock + (KEPT_BEHIND if background else KEPT_FOR)
                     new.place = previous.place if previous is not None else None
                 # A game with no posted line is normal, not worth a footer
@@ -4004,7 +4015,11 @@ class Fetcher:
         with self.lock:
             entry = self.cache.get(key)
             keep = ttl
-            if retry is not None and entry is not None and entry.data is None and \
+            if entry is not None and entry.unseen and not soon and self.again:
+                entry.unseen, keep = False, 0       # 8.66.1: as if nobody had asked for it yet
+                if entry.data is None:
+                    entry.error = None
+            elif retry is not None and entry is not None and entry.data is None and \
                     entry.error:
                 keep = min(ttl, retry)
             fresh = entry is not None and ((self.frozen and entry.data is not None) or
@@ -11451,6 +11466,7 @@ class LogoStore:
         # 8.66.1: those that no page on the screen has asked for (Understudy), of the ones on
         # their way, and how many of the ones that are here came like that
         self.aside, self.quietly = set(), 0
+        self.unseen = set()     # and those of them that could not be had: a page asks again
         for _ in range(LOGO_WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
 
@@ -11497,8 +11513,9 @@ class LogoStore:
                 return self.images[key]
             if not aside:
                 self.aside.discard(key)
+                self.unseen.discard(key)
             place = self.places.get(key)        # None once it is being fetched
-            if key in self.failed or key in self.pending and (
+            if key in self.failed or key in self.unseen or key in self.pending and (
                     aside or not place or place[0] == -self.turn):
                 return None
             if aside:
@@ -11537,13 +11554,14 @@ class LogoStore:
         if more:
             threading.Thread(target=self._worker, args=(True,), daemon=True).start()
 
-    def missing(self, league, team, raw=False):
+    def missing(self, league, team, raw=False, unseen=False):
         """Whether a logo was looked for and could not be had (7.6.0: the
-        corner of a college football game draws its own then)."""
+        corner of a college football game draws its own then). `unseen` (8.66.1): or was not
+        to be had while no page had asked for it."""
         ident = self._ident(league, team)
         key = self._key(league, ident, raw)
         with self.lock:
-            return key in self.failed
+            return key in self.failed or unseen and key in self.unseen
 
     def worked(self, lock, what, *given):
         """What there is to work out of a logo's file: by a painter where there are any (8.66.1),
@@ -11593,7 +11611,7 @@ class LogoStore:
                     continue                    # asked for again since, and further on
                 del self.places[key]
             raw = len(key) > 2
-            image = None
+            image, later = None, False      # (later: it may be had another time)
             try:
                 image = self.kept(path, league, team, raw, crunch)
             except Exception:  # noqa: BLE001 - it is not there, or no picture: fetched, then
@@ -11620,8 +11638,9 @@ class LogoStore:
                                 if exc.code == 429 and not attempt:
                                     time.sleep(2)      # busy for a moment: once more
                                     continue
-                            except Exception:  # noqa: BLE001 - a missing logo is cosmetic
-                                pass
+                                later = later or exc.code not in (400, 404, 410)
+                            except Exception as exc:  # noqa: BLE001 - a missing logo is cosmetic
+                                later = later or isinstance(exc, OSError)
                             break
                         if decoded is None:
                             continue
@@ -11658,7 +11677,7 @@ class LogoStore:
                 quietly = key in self.aside
                 self.aside.discard(key)
                 if image is None:
-                    self.failed.add(key)
+                    (self.unseen if quietly and later else self.failed).add(key)
                 else:
                     self.images[key] = image
                     self.quietly += quietly
@@ -135502,6 +135521,7 @@ class GtPictures:
         self.pending, self.none, self.threads, self.arrived = set(), set(), [0, 0], 0
         # 8.66.1: the place of each that waits, and those that no page on the screen has asked for
         self.places, self.count, self.aside = {}, 0, set()
+        self.unseen = set()     # and those of them that could not be had: a page asks again
 
     def want(self, name, url, make=gt_ready, slow=False, aside=False):
         """The picture's name once it is held (gt_hold), '' while it is not or where there is
@@ -135513,7 +135533,8 @@ class GtPictures:
         with self.lock:
             if not aside:
                 self.aside.discard(name)
-            if name in self.none or name in self.pending and (
+                self.unseen.discard(name)
+            if name in self.none or name in self.unseen or name in self.pending and (
                     aside or self.places.get(name, 0) <= 0):
                 return ""
             if aside:
@@ -135568,8 +135589,9 @@ class GtPictures:
                 if png:
                     gt_hold(name, png, True)
                     self.arrived += not quietly
-                else:
-                    self.none.add(name)
+                else:                   # (known to be none, or not to be had now)
+                    later = quietly and self.kept(path) is None
+                    (self.unseen if later else self.none).add(name)
             if self.on_ready and not quietly:
                 self.on_ready()
 
@@ -247363,6 +247385,7 @@ class Study:
         makers = {id(maker): name for name, maker in study_makers(app).items()}
         fetch, logo, want = Fetcher.get, LogoStore.get, GtPictures.want
         app.fetcher.queue, app.fetcher.fronts = queue.PriorityQueue(), queue.PriorityQueue()
+        app.fetcher.again = False       # (what failed is no news: the page itself asks again)
         app.graphics.flush = app.present = lambda *_, **__: None
 
         def get(fetcher, key, url, ttl=30, fallbacks=None, background=False, retry=None, **more):
@@ -247374,9 +247397,9 @@ class Study:
             return found
 
         def picture(store, league, team, raw=False):
+            failed = store.missing(league, team, raw, True)
             found = logo(store, league, team, raw)
-            if found is None and store._ident(league, team) and \
-                    not store.missing(league, team, raw):
+            if found is None and store._ident(league, team) and not failed:
                 name = id(store), league, store._ident(league, team), raw
                 study.note("logo", name, "logos" if store is app.logos else "sx", league,
                            dict(team), raw)
@@ -247384,8 +247407,9 @@ class Study:
             return found
 
         def face(pictures, name, url, make=gt_ready, slow=False):
+            failed = name in pictures.none or name in pictures.unseen
             found = want(pictures, name, url, make, slow)
-            if not found and name not in pictures.none:
+            if not found and not failed:
                 study.note("face", name, name, url, make, slow)
                 study.short.add(name)
             return found
