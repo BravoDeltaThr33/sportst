@@ -870,13 +870,13 @@ It opens on your favorite in that conference, else on its first team. j and k go
 | 4 STARS | a player: the photo, the number that says it best and four more |
 | 5 NUMBERS | the chance to win the title and the five teams with the best; then the team's place in the league in a number each, with every team on one line and the best five under it |
 
-Enter opens the card on top: a game's scouting report or box score, a month's games, a rival's own page (esc comes back to this one), a player on the team's Roster, a number on the Stats tab.
+Enter opens the card on top: a game's scouting report or box score, a month's games, a rival's own page (esc comes back to this one), a player on the team's Roster (in the NBA, the WNBA and college basketball on the player card), a number on the Stats tab.
 
 Between two seasons both styles look back on the last one until the new one has begun. They are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 149x36 (152x38 with CRT mode on). Anywhere else the page is a plain one: the season game by game beside the season at a glance (the splits, the numbers, the report card, the next game, the road ahead, the title odds), the games and the season taking turns below 120 columns (V). Schedules come from ESPN, HockeyTech for the AHL and MLB for the minors; the Olympic tournaments have none, so the Scoreboard and the calendar have their games.
 
 ### The Roster (M on a team's page)
 
-Who is on the team, in one of two styles, the same in every league. Y, or a click on the switch at the top right, goes from one to the other, and Settings keeps the choice (Game day → Roster style). It opens on the team's best player, or on the one you picked on the team's page.
+Who is on the team, in one of two styles, the same in every league. Y, or a click on the switch at the top right, goes from one to the other, and Settings keeps the choice (Game day → Roster style). It opens on the team's best player, or on the one you picked on the team's page or on The Player Board (in the NBA, the WNBA and college basketball on that player's card).
 
 **The Locker Room** hangs everybody's jersey in a stall along two walls, by position: football's offense at the left and its defense and kickers at the right, hockey's forwards and its defense and goalies, baseball's pitchers and its hitters, soccer's back and front, basketball's guards and its forwards and centers. The starters' stalls are lit, and a tag hangs on the jersey of anybody who is hurt (IR, IL, OUT, D doubtful, Q questionable) or on the practice squad (PS). Between the walls the picked player's stall stands open: a large photo, who that is, the season's numbers with their place in the league, the last games, the seasons, the awards and the latest note or headline. College football's hundred and more take both walls a half at a time.
 
@@ -897,11 +897,11 @@ Who is on the team, in one of two styles, the same in every league. Y, or a clic
 | BADGES | what the player is among the best at: hall of fame for the league's first 1%, gold 5%, silver 12%, bronze 25% |
 | HOT ZONES | the shots of the team's last ten games on the court: red where the player makes more of them than everybody in those games does from there (left and right taken together), blue where fewer, grey where it is about the same or fewer than three were tried |
 | SCORING, FORM | where the season's points come from; the points in each of the last ten games |
-| beside them | the season's numbers with their place in the league, the last games, the seasons, the awards, the vitals and the newest note or headline |
+| beside them | the season's numbers with their place in the league, the last games, the seasons, the awards, the vitals and the newest note or headline about the player |
 
 The ratings are sportst's own, worked out from ESPN's season totals and play by play. They are not the video game's.
 
-**The whole card** (enter; in basketball enter on the player card) is the page behind: the players in a thin list on the left and everything there is about the picked one on the right, in boxes that fit themselves to the window: who that is beside the photo (any status but active in orange); LATEST, RotoWire's newest note or the latest headline; STATS for this season, the last five, the career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls.
+**The whole card** (enter; in basketball enter on the player card) is the page behind: the players in a thin list on the left and everything there is about the picked one on the right, in boxes that fit themselves to the window: who that is beside the photo (any status but active in orange); LATEST, RotoWire's newest note or the latest headline about the player; STATS for this season, the last five, the career and the playoffs; LAST GAMES; BY SEASON; AWARDS; and TEAMS. A small screen trims the least important parts, then scrolls.
 
 Both styles and the player card are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 133x36 (136x38 with CRT mode on). Anywhere else the Roster is the whole card with its list. The cards come from ESPN's player pages, HockeyTech's for the AHL, MLB's for the minor leagues and College Hockey News's for college hockey; the photos of MLS, NWSL and Premier League players are the league's own. College baseball, college softball and the Olympic tournaments have no rosters.
 

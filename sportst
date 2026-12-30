@@ -37475,12 +37475,19 @@ class StoryParser(HTMLParser):
         self.flush()
 
 
+def wire_words(text):
+    """The first sentence of a recap or a preview from ESPN's feeds, without the dash that stood
+    between it and the dateline, which they leave out (8.65.0)."""
+    return re.sub(r"^\s*(?:[—–]+\s*|-+\s+)", "", clean(text or ""))
+
+
 def story_blocks(markup):
     """A story's HTML as blocks (see StoryParser). Recaps and previews come
     as plain text, a blank line between paragraphs; a link ESPN left
     unclosed (href="… with no quote) is mended so it cannot swallow the
     rest."""
     text = clean(markup).replace("\r", "")
+    text = re.sub(r"\s--\s+(?=—|&mdash;|&#8212;)", " ", text)     # a recap's dateline has both
     if not re.search(r"<\s*(p|div|br|li|h\d|hl2|table|blockquote)\b", text, re.I):
         text = "".join(f"<p>{part}</p>" for part in re.split(r"\n\s*\n", text))
     text = re.sub(r'(<a\s+href="[^"<>\s]*)\s(?=[^"<>]*</a>)', r'\1">', text, flags=re.I)
@@ -37611,7 +37618,7 @@ def article_lines(ref, data, width, loading=False, error=None, video_window=Fals
         meta.append(_duration(video[2]))
     lines.extend(wrap_styled([(" · ".join(meta), "muted")], width))
     lines.append(blank())
-    summary = clean(item.get("description") or ref.get("description") or "")
+    summary = wire_words(item.get("description") or ref.get("description"))
     if summary.lower() == clean(item.get("headline") or ref.get("headline") or "").lower():
         summary = ""                     # a clip's description is often its title again
     if not item:
@@ -52754,10 +52761,11 @@ HELP_TEXT = [
     ("tab, shift-tab", "the next / previous group, in The Depth Chart unit (defense, kicks, the "
                        "power play …)"),
     ("enter, PgDn", "in the NBA, the WNBA and college basketball the player card (8.65.0): the "
-                    "season as ratings to 99, badges and hot zones, j / k go through the team. "
-                    "Then, and in the other leagues at once, the whole card beside a list of the "
-                    "players (a second click on one too): J / K scroll it, esc or PgUp goes back. "
-                    "A small window and a terminal without pictures show the list"),
+                    "season as ratings to 99, badges and hot zones, j / k go through the team (who "
+                    "was picked on the team's page is on it at once). Then, and in the other "
+                    "leagues at once, the whole card beside a list of the players (a second click "
+                    "on one too): J / K scroll it, esc or PgUp goes back. A small window and a "
+                    "terminal without pictures show the list"),
     ("W", "the player's page in your browser"),
     ("R", "ask for the roster, who starts and the cards again"),
     ("esc, M", "back to the team's page"),
@@ -64469,10 +64477,11 @@ def espn_player_card(league, player_id, timeout=15):
     roto = overview.get("rotowire") or {}
     card["note"] = clean(roto.get("headline") or "")
     card["story"] = clean(roto.get("story") or "")
-    if not card["note"]:
-        news = [n for n in overview.get("news") or [] if clean(n.get("headline") or "")]
-        if news:
-            card["note"] = clean(news[0].get("headline") or "")
+    if not card["note"]:        # ESPN fills the list with the league's news where it has none
+        card["note"] = next((clean(one["headline"]) for one in race_dicts(overview.get("news"))
+                             if clean(one.get("headline") or "") and str(player_id) in [
+                                 str(tag.get("athleteId"))
+                                 for tag in race_dicts(one.get("categories"))]), "")
     stats = overview.get("statistics") or {}
     rows = [(STAT_SPLITS.get(clean(split.get("displayName") or ""),
                              clean(split.get("displayName") or "")),
@@ -68560,7 +68569,7 @@ def game_detail_extras(event, league, width):
     wanted = DETAIL_LEADERS.get(sport)
     lines = []
     for headline in raw.get("headlines") or []:
-        text = clean(headline.get("shortLinkText") or headline.get("description") or "")
+        text = wire_words(headline.get("shortLinkText") or headline.get("description"))
         if text:
             lines.append(heading("Recap"))
             lines.extend(wrap_spans(text, width, "normal"))
@@ -74479,7 +74488,7 @@ def pane_recap(summary, width, rows=8):
     if not head:
         return []
     out = wrap_spans(head, width, "bold")[:3]
-    out += wrap_spans(clean(article.get("description") or ""), width, "normal")
+    out += wrap_spans(wire_words(article.get("description")), width, "normal")
     return out[:rows]
 
 
@@ -74490,7 +74499,7 @@ def pane_preview(summary, width, rows=6):
     if not head or "recap" in str(article.get("type") or "").lower():
         return []
     out = wrap_spans(head, width, "bold")[:2]
-    out += wrap_spans(clean(article.get("description") or ""), width, "dim")
+    out += wrap_spans(wire_words(article.get("description")), width, "dim")
     return out[:rows]
 
 
@@ -143727,8 +143736,7 @@ class SbGame:
         for item in pl_records(self.board.get("headlines")) if self.over else ():
             said = re.sub(r"\s+", " ", clean(item.get("shortLinkText") or "")).strip()
             self.headline = self.headline or said.replace("; ", ", ")
-            self.recap = self.recap or re.sub(r"^\s*[—–-]+\s*", "",
-                                              clean(item.get("description") or ""))
+            self.recap = self.recap or wire_words(item.get("description"))
         weather = dig(self.event, "raw", "weather", default=None) or self.board.get("weather") or {}
         self.sky = ""
         if weather.get("temperature") and not self.event.get("indoor"):
@@ -166437,7 +166445,7 @@ class PbRow:
             return f"{int(round(value)):+d}" if round(value) else "0"
         if self.form == "%d":
             return f"{int(round(value)):,}"
-        return self.form % half_up(value)
+        return self.form % half_up(round(value, 4) if callable(self.key) else value)
 
 
 def pb_value(key, numbers):
@@ -169291,9 +169299,9 @@ def pd_owners_page(facts, season, width, height, shelf, phosphor, now, pick):
     pic.mark()
     who, hue = one.men[0], one.hue
     pd_ground(page, one, W, tall, 0.86)
-    photo = who.photo(RG_LARGE)
+    photo, marks = who.photo(RG_LARGE), pd_car_marks(season, one.num)
     held = pic.box
-    pic.clip(0, 0, W, tall)
+    pic.clip(0, 0, W, tall - 0.25 if marks else tall)       # no lower than the strip of races
     if photo:
         pic.photo(W * 0.72, tall * 0.02, W * 0.28, tall * 0.98, photo, fill=False, align=1.0,
                   stand=1.0)
@@ -169311,7 +169319,6 @@ def pd_owners_page(facts, season, width, height, shelf, phosphor, now, pick):
     page.sign(left, tall * 0.640, W * 0.24 if photo else plate, size, pg_dots(who.name, who.make),
               SB_WHITE, side, 20, 3)
     page.sign(1.7, at - 0.1, W * 0.44, size, pg_dots(*one.told), SB_LAMP, 0.0, 19, 3)
-    marks = pd_car_marks(season, one.num)
     if marks:
         foot = tall * 0.235
         pic.rect(0.6, tall - foot - 0.25, W - 1.2, foot, "05080B", 0.72, 5)
@@ -181551,7 +181558,7 @@ def hl_words(ref, data, width, loading=False, error=None, window=False):
     shows - as article_lines has it, without the headline and the line under it, which the page
     paints. While it loads, or where it cannot, the summary from the feed."""
     kind, item, lines = news_kind(ref), hl_item(data), []
-    summary = clean(item.get("description") or ref.get("description") or "")
+    summary = wire_words(item.get("description") or ref.get("description"))
     if summary.lower() == clean(item.get("headline") or ref.get("headline") or "").lower():
         summary = ""                        # a clip's description is often its title again
     lead = wrap_styled([(summary, "normal")], width) + [blank()] if summary else []
@@ -240008,6 +240015,11 @@ PC_BADGES = (
 PC_MEDALS = (                       # up to which share of the league's regulars, its name, colours
     (0.01, "HALL OF FAME", "B06CFF", "F1E2FF"), (0.05, "GOLD", "F2B632", "FFF1C4"),
     (0.12, "SILVER", "B9C4D0", "FFFFFF"), (0.25, "BRONZE", "BE7A45", "FFE2C8"))
+PC_OWN = {                          # the numbers ESPN has itself, shown as it rounds them
+    "three": "offensive.threepointfieldgoalpct", "line": "offensive.freethrowpct",
+    "pass": "offensive.avgassists", "steal": "defensive.avgsteals",
+    "block": "defensive.avgblocks", "boards": "general.avgrebounds",
+    "legs": "general.avgminutes"}
 PC_ICONS = {                        # a badge's picture on a square of 100: its lines and shapes
     "flame": (("poly", ((52, 6), (60, 28), (76, 42), (82, 62), (72, 84), (52, 94), (32, 88),
                         (19, 68), (22, 46), (34, 54), (38, 30))),
@@ -240086,6 +240098,7 @@ def pc_marks(numbers, per):
         numbers.get("general.doubledouble")
     twos, near, plays = made - threes, tried - far, tried + 0.44 * trips
     clock = (minutes + 60.0) / per
+    often = min(1.0, far * per / minutes / 3.0)     # one who hardly tries a three has not got it
 
     def rate(part, whole, times=100.0):
         return times * part / whole if whole else None
@@ -240099,7 +240112,8 @@ def pc_marks(numbers, per):
         "boards": boards / games, "glass": boards / minutes * per, "doubles": doubles,
         "legs": minutes / games, "fit": games, "load": (plays + lost) / minutes * per}
     by = {
-        "three": (threes + 6.0) / (far + 20.0), "range": said["range"],
+        "three": (threes + 3.6 + 5.4 * often) / (far + 30.0) if far else 0.0,
+        "range": said["range"],
         "line": (line + 6.5) / (trips + 10.0), "iq": (pts + 14.4) / (2 * plays + 30.0),
         "close": (twos + 7.0) / (near + 15.0), "finish": said["finish"], "trips": said["trips"],
         "punch": pts / clock, "pass": said["pass"], "vision": passes / clock,
@@ -240111,6 +240125,9 @@ def pc_marks(numbers, per):
         by["clean"] = -(fouls + 8.0) / (minutes + 90.0) * per
     if doubles is not None:
         by["doubles"] = doubles / games
+    for key, name in PC_OWN.items():
+        if said[key] is not None and name in numbers:
+            said[key] = numbers[name]
     return said, by
 
 
@@ -240283,7 +240300,8 @@ class PcRates:
         rows, total, weights, held = [], 0, 0, self.beside.get("marks") or {}
         for label, key, form, weight in some:
             rating = self.rating(key, by.get(key), held.get(key)) if held else 0
-            words = "-" if said[key] is None else form.format(said[key], per=per)
+            shown = said[key] if key in PC_OWN or said[key] is None else round(said[key], 4)
+            words = "-" if shown is None else form.format(half_up(shown), per=per)
             rows.append((label, words, rating))
             total, weights = total + rating * weight, weights + (weight if rating else 0)
         return name, int(total / weights + 0.5) if weights else 0, rows
@@ -240318,22 +240336,27 @@ class PcRates:
 
     def told(self):
         """What kind of player that is, by the two groups with the best ratings: the way to the
-        points comes before what else there is."""
+        points comes before what else there is. A sharpshooter hits more threes than most."""
         held = {name: rating for name, rating, _ in self.groups if rating and name != "ENDURANCE"}
         if len(held) < 5 or not self.whole:
             return ""
         if min(held.values()) >= 80:
             return "COMPLETE PLAYER"
+        if max(held.values()) < (67 if self.level == "college" else 60):
+            return "ROLE PLAYER"                    # four of five regulars are better at it all
         first, second = sorted(held, key=lambda name: -held[name] - 3 * (
             name in ("OUTSIDE SCORING", "INSIDE SCORING", "PLAYMAKING")))[:2]
         if first == "DEFENSE" and held[second] >= held[first] - 8:
             first, second = second, first
         steals, blocks = (row[2] for row in self.groups[3][2][:2])
-        nouns = {"OUTSIDE SCORING": "SHARPSHOOTER", "PLAYMAKING": "PLAYMAKER",
+        sharp = self.groups[0][2][0][2] >= (80 if self.level == "college" else 75)
+        nouns = {"OUTSIDE SCORING": "SHARPSHOOTER" if sharp else "SHOT CREATOR",
+                 "PLAYMAKING": "PLAYMAKER",
                  "INSIDE SCORING": "FINISHER" if self.man.group == "CENTERS" or
                  held["REBOUNDING"] >= 88 else "SLASHER", "REBOUNDING": "GLASS CLEANER",
                  "DEFENSE": "RIM PROTECTOR" if blocks > steals else "STOPPER"}
-        front = {"OUTSIDE SCORING": "SHARPSHOOTING", "PLAYMAKING": "PLAYMAKING",
+        front = {"OUTSIDE SCORING": "SHARPSHOOTING" if sharp else "SHOT-CREATING",
+                 "PLAYMAKING": "PLAYMAKING",
                  "INSIDE SCORING": "HIGH-SCORING", "REBOUNDING": "GLASS-CLEANING",
                  "DEFENSE": "TWO-WAY"}
         return f"{front[second]} {nouns[first]}"
@@ -240808,7 +240831,8 @@ class PcCard(RoPage):
         after it."""
         nights, pic, court = self.facts.nights, self.pic, court_for(self.squad.league)
         made, tried = (sum(some[k] for some in zones.values()) for k in (0, 1))
-        self.tab(x, y, w, "HOT ZONES", f"{made} of {tried} in {nights['shots']} games"
+        many = nights["shots"] if nights else 0
+        self.tab(x, y, w, "HOT ZONES", f"{made} of {tried} in {many} game{'s' * (many != 1)}"
                  if nights else "on their way")
         wide, rows = w, h - 2.3
         foot = wide * 11 / 50.0                     # pixels of a foot
@@ -240876,7 +240900,7 @@ class PcCard(RoPage):
                      "05070A" if dark else SB_WHITE, align=0.5, brush=22, tight=0.55,
                      shadow=None if slim or dark else ("000000", 2))
             pic.type(cx - room / 2, cy + 0.08, room, size * 0.80,
-                     f"{100.0 * some[0] / some[1]:.0f}%", "05070A" if dark else SB_WHITE,
+                     f"{half_up(100.0 * some[0] / some[1]):.0f}%", "05070A" if dark else SB_WHITE,
                      align=0.5, brush=20, tight=0.55, alpha=0.9)
         down, at = int(math.ceil(top + tall)), int(x)
         if down >= y + h:
@@ -240946,7 +240970,8 @@ class PcCard(RoPage):
         """The picked one's points in each of the team's last games, the season's average across
         them."""
         pic, average = self.pic, self.mine.numbers.get("offensive.avgpoints") or 0.0
-        self.tab(x, y, w, "FORM", f"points in the last {len(games)} games")
+        self.tab(x, y, w, "FORM", "points in the last " +
+                 (f"{len(games)} games" if len(games) > 1 else "game"))
         self.point("FORM", x, y, w, h)
         base, step = y + h - 1.0, w / float(len(games))
         unit = (h - 3.0) / max([line[0] for line in mine.values()] + [average * 1.25, 8.0])
@@ -240988,7 +241013,7 @@ class PcCard(RoPage):
             if wide > 0.3:
                 pic.rect(left, y + 1.18, wide - 0.15, 0.80, tone, 1.0, 2)
             if wide > 4:
-                pic.type(left, y + 1.26, wide, 0.64, f"{100 * many / points:.0f}%",
+                pic.type(left, y + 1.26, wide, 0.64, f"{half_up(100 * many / points):.0f}%",
                          "0A0E13" if sb_light(tone) > 0.30 else SB_WHITE, align=0.5, brush=22)
             left += wide
             pic.rect(at + 0.2, y + 2.24, 1.3, 0.52, tone, 1.0, 2)
@@ -241238,6 +241263,8 @@ class RoScreen:
                                       words=words or "No roster on file."))
         players = [player for _, some in self.made["parts"][0] for player in some]
         self.find_star(players)
+        if self.near and style != "card":       # it was opened on a player: on the card at once
+            return self.page("card", width, height)
         if self.listed:                         # it was picked in the list
             self.who = players[clamp(self.roster["cursor"], 0, len(players) - 1)]["id"]
             self.listed, self.picked = False, True
@@ -241264,10 +241291,12 @@ class RoScreen:
         if not coming:
             kept = self.lay(style, size, clock, squad, man, self.unit)
         first = not self.kept
-        if first and (card.waits or shelf.waits or shelf.arrived()[1]) and \
+        if first and (card.waits or shelf.waits or shelf.arrived()[1] or
+                      style == "card" and self.facts(squad).waits) and \
                 clock < self.known + RO_FACES:
             app.sx_again(clock + 0.1)           # they are nearly here
-            return self.laid(self.lay(style, size, clock, words="Loading the roster…"))
+            return self.laid(self.lay(app.tab_style("roster_style"), size, clock,
+                                      words="Loading the roster…"))
         self.kept = kept
         found = self.laid(kept)
         if found and found[0] is found[1] and found[3] >= height:
@@ -241487,11 +241516,12 @@ class RoScreen:
 
     def find_star(self, players):
         """The pick goes to whom the roster was opened on (App.open_roster), once the players are
-        here."""
+        here, and in the basketball leagues the player card comes up (8.65.0)."""
         tells = players and self.roster.pop("star", None)
         at = next((n for n, one in enumerate(players) if tells(one)), None) if tells else None
         if at is not None:
             self.roster["cursor"], self.who, self.picked = at, players[at]["id"], True
+            self.near = self.league in PC_LEAGUES
         elif tells:
             self.app.status_message = "That player is not on the roster."
 
@@ -260830,7 +260860,7 @@ class App:
         """The team's roster, in the place of its page: The Locker Room or The Depth Chart
         (8.55.0) and behind them the list, the players down the left and the picked one's
         card on the right, its cursor and how far each is scrolled kept here. `star`: whether
-        a row of the roster is the player to open it on."""
+        a row of the roster is the player to open it on, in basketball on the player card."""
         self.roster = {"team": dict(team), "league": self.league, "cursor": 0, "offset": 0,
                        "scroll": 0, "due": time.monotonic(), "box": None, "star": star}
 
