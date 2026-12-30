@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.65.0"
+VERSION = "8.65.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2926,7 +2926,7 @@ LEAGUE_SEASONS = {
     "nhl": [((9, 20), (6, 30))],        # the preseason to the Stanley Cup Final
     "ahl": [((10, 1), (6, 30))],        # to the Calder Cup Finals
     "chky": [((10, 1), (4, 20))],       # to the Frozen Four
-    "mlb": [((2, 20), (11, 10))],       # spring training to the World Series
+    "mlb": [((2, 17), (11, 10))],       # spring training to the World Series
     "milb": [((3, 25), (9, 30))],
     "cbase": [((2, 10), (6, 30))],      # opening day to the College World Series
     "csoft": [((2, 1), (6, 15))],       # to the Women's College World Series
@@ -2944,6 +2944,8 @@ LEAGUE_SEASONS_FROM = {
     # then summer to spring from July, with no games from mid-December into
     # February
     "mls": [(2027, [((2, 1), (5, 31)), ((7, 1), (12, 20))])],
+    # the NWSL (its own announcement): 2027 begins on February 11, before the World Cup's break
+    "nwsl": [(2027, [((2, 1), (11, 30))]), (2028, [((3, 1), (11, 30))])],
 }
 
 
@@ -2981,6 +2983,19 @@ def in_season(league, today=None):
         elif day >= first or day <= last:       # over the new year
             return True
     return False
+
+
+def season_began(league, today=None):
+    """The year in which the season that a league is in on a day began, its preseason or spring
+    training with it; None between two, or with no dates on file (8.65.1)."""
+    today = today or Date.today()
+    day = (today.month, today.day)
+    for first, last in season_spans(family(league), today.year):
+        if first <= day <= last or first > last and day >= first:
+            return today.year
+        if first > last and day <= last:        # over the new year
+            return today.year - 1
+    return None
 
 
 BASE_TABS = ["Overview", "Scoreboard", "Scouting", "Boxscore", "Game Stats", "Plays", "Standings",
@@ -4156,10 +4171,14 @@ class Espn:
         params = {"level": "3"}
         if not season and league == "csoft":
             # 7.0.0: ESPN's college softball table, asked for no season, is a
-            # season old; this year's (or, before it starts, last year's) is asked
-            season = Date.today().year
+            # season old; this year's is asked or, before it starts, last year's
+            # (8.65.1: in January there is nobody in the new one)
+            today = Date.today()
+            season = today.year if today.month > 1 else today.year - 1
         if season:
             params["season"] = str(season)
+            if league == "cbase":       # 8.65.1: the NCAA tournament's games in it, as in the
+                params["seasontype"] = "5"      # one asked for no season
         if meta.get("year"):
             params = {"season": str(meta["year"])}
             query = urllib.parse.urlencode(params)
@@ -12457,6 +12476,7 @@ HALO_RING = 0.10        # the solid ring round the logo, a share of a cell's hei
 HALO_REACH = 0.32       # how far the glow reaches past the logo, the same way
 HALO_CONTRAST = 2.0     # a light shows on a panel this much lighter or darker (WCAG)
 HALO_APART = 60000      # or this far from it (color_distance): plainly another hue
+HALO_SAME = 12000       # this near it, a colour is as good as the light's own
 HALO_WHITE = (255, 255, 255)
 
 
@@ -12483,13 +12503,23 @@ def halo_light(league, team, panel):
     return HALO_WHITE if _contrast(HALO_WHITE, back) >= HALO_CONTRAST else BADGE_DARK
 
 
+def halo_own(pixels, edge, light):
+    """8.65.1: whether a logo is in the light's own colour: most of its pixels
+    (RGBs), and most of those at its `edge`. It shows on the panel by itself then,
+    and a ring of that colour does nothing but fill its gaps (Tulsa's gold script
+    on its blue, a blur)."""
+    return all(sum(color_distance(rgb, light) < HALO_SAME for rgb in some) * 2 > len(some)
+               for some in (edge, pixels))
+
+
 def halo_picture(image, cols, rows, cell, light):
     """8.22.2: a logo as one PNG of cols x rows cells at the cell's size, its
     outline glowing in `light`: the logo cut to what shows of it and set in
     from the edges by the glow's reach, a solid ring round it HALO_RING of a
     cell's height thick, and past that a glow fading into the clear by
-    HALO_REACH; the logo's own pixels as they are. None when the logo will
-    not do or the box is too small for a glow."""
+    HALO_REACH; the logo's own pixels as they are. One in that colour itself
+    (halo_own) has a faint glow without the ring. None when the logo will not
+    do or the box is too small for a glow."""
     if isinstance(image, (bytes, bytearray)):
         image = png_decode(image)
     if not image or cols < 1 or rows < 1 or not light:
@@ -12511,10 +12541,14 @@ def halo_picture(image, cols, rows, cell, light):
     for y in range(inner_h):
         at = ((reach + y) * width + reach) * 4
         canvas[at:at + inner_w * 4] = logo[y * inner_w * 4:(y + 1) * inner_w * 4]
+    alpha = canvas[3::4]
+    ink = {i: tuple(canvas[i * 4:i * 4 + 3]) for i, a in enumerate(alpha) if a >= 128}
+    own = halo_own(ink.values(), [rgb for i, rgb in ink.items() if not (
+        i - 1 in ink and i + 1 in ink and i - width in ink and i + width in ink)], light)
+    strong = 0.35 if own else 0.85
     # the ring: the logo's shape grown by `ring` pixels; the glow: the ring
     # spread outward, fading
-    solid = [255 if a >= 24 else 0
-             for a in box_blur(canvas[3::4], width, height, ring)]
+    solid = [255 if a >= 24 else 0 for a in box_blur(alpha, width, height, ring)]
     spread = max(1, (reach - ring) // 2)
     soft = box_blur(box_blur(solid, width, height, spread), width, height, spread)
     red, green, blue = light
@@ -12524,7 +12558,8 @@ def halo_picture(image, cols, rows, cell, light):
         la = canvas[at + 3] / 255
         if la >= 0.996:
             continue
-        ha = max(0.95 if solid[i] else 0.0, min(1.0, soft[i] / 255 * 1.4) * 0.85) * (1 - la)
+        ha = max(0.95 if solid[i] and not own else 0.0,
+                 min(1.0, soft[i] / 255 * 1.4) * strong) * (1 - la)
         out_a = la + ha
         if out_a <= 0.004:
             continue
@@ -12556,12 +12591,16 @@ def halo_cells(image, cols, rows, box, sub_x, sub_y, light):
     """8.22.2: render_logo's pixels for a logo with its ring (halo_outline):
     the logo a pixel in from every side of its cols x rows cells, so the ring
     has room, its colours snapped as render_logo's are; None where the cells
-    are too few for a ring."""
+    are too few for a ring, or the logo is in its colour itself (halo_own)."""
     width, height = cols * sub_x, rows * sub_y
     if width < 4 or height < 4:
         return None
     inner = quantize(logo_cells(image, width - 2, height - 2, box, 1, 1), limit=6)
     grid = [[None] * width] + [[None] + row + [None] for row in inner] + [[None] * width]
+    ink = [(y, x) for y in range(height) for x in range(width) if grid[y][x]]
+    if halo_own([grid[y][x] for y, x in ink], [grid[y][x] for y, x in ink if None in (
+            grid[y - 1][x], grid[y + 1][x], grid[y][x - 1], grid[y][x + 1])], light):
+        return None
     return halo_outline(grid, light)
 
 
@@ -30479,10 +30518,27 @@ def _standings_unplayed(data):
                     played += int(float(stat_display(table, [key]) or 0))
                 except ValueError:
                     pass
-    if not groups or played:
+    if played:                      # 8.65.1: one without a team in it is a new season's as well
         return None
     year = dig(data, "season", "year")
     return year if isinstance(year, int) else None
+
+
+def played_standings(api, league, timeout=15):
+    """8.65.1: a league's table or, until somebody has played in a new season, the last one's
+    (as App.load_standings has it for the full screen)."""
+    data = fetch_first(api.standings(league), timeout)
+    if LEAGUES[league].get("source", "espn") != "espn" or is_olympic(league):
+        return data
+    year = standings_unplayed(data)
+    if year:
+        try:
+            last = fetch_first(api.standings(league, season=year - 1), timeout)
+        except Exception:  # noqa: BLE001 - the empty one, then
+            return data
+        if standings_season(last)[1]:
+            return last
+    return data
 
 
 _UNPLAYED_IN = {}    # a league's table -> (its payload, standings_unplayed's answer), 8.46.0
@@ -31570,6 +31626,14 @@ def bracket_cbb(events):
     # would push the whole bracket out of seed order, so the field starts at 64
     return [(name, sorted(entries, key=position)) for name, entries in rounds
             if name != "First Four"]
+
+
+def playoff_years(league, today=None):
+    """8.65.1: the seasons whose playoffs may stand on a day, the newer first. Football's are
+    played in the January after its season."""
+    today = today or Date.today()
+    year = today.year - (sport_of(league) == "football" and today.month < 8)
+    return year, year - 1
 
 
 def basketball_postseason_urls(api, league, season):
@@ -35245,16 +35309,24 @@ def stat_defs(league):
                                                                   RECORD_STATS)
 
 
+# 8.65.1: the day of a league's first game that counts, as the newest calendar has it, and a year's
+# own. Until it is over there are no numbers but last season's
+FIRST_GAMES = {"mls": (2, 19), "nwsl": (3, 13), "mlb": (3, 24), "cbase": (2, 19), "csoft": (2, 11),
+               "wnba": (5, 7), "nhl": (9, 28)}
+FIRST_GAMES_OF = {("nwsl", 2027): (2, 11)}
+
+
 def season_start_year(league, today=None):
     """The calendar year a league's current season started in."""
     today = today or Date.today()
     sport = sport_of(league)
-    if league in ("mls", "nwsl"):
-        # 8.0.0: February to December (MLS Cup in early December); the
+    if league in FIRST_GAMES:
+        # 8.0.0: MLS's is February to December (MLS Cup in early December); the
         # 2027 sprint season and the summer-to-spring 2027-28 will need a look.
         # 8.3.0: the NWSL's March to November the same; the Premier
         # League's August to May is the rule at the end
-        return today.year if today.month >= 2 else today.year - 1
+        first = FIRST_GAMES_OF.get((league, today.year), FIRST_GAMES[league])
+        return today.year - ((today.month, today.day) <= first)
     if sport == "baseball":
         return today.year if today.month >= 3 else today.year - 1
     if sport in ("hockey", "basketball"):
@@ -35452,7 +35524,7 @@ def record_extras(table):
 
 def mlb_extras(timeout=15):
     """{normalised team name: values} from MLB's Stats API."""
-    season = Date.today().year if Date.today().month >= 3 else Date.today().year - 1
+    season = season_start_year("mlb")
     out = {}
     for group in ("hitting", "pitching", "fielding"):
         url = (f"{STATS_API}/teams/stats?season={season}&group={group}&stats=season"
@@ -35704,7 +35776,7 @@ def team_stats_table(league, timeout=15, extras=True):
             lost = exc
     elif not is_olympic(league) and league != "ahl":
         try:
-            standings = standings_rows(fetch_first(api.standings(league), timeout))
+            standings = standings_rows(played_standings(api, league, timeout))
         except Exception as exc:  # noqa: BLE001 - stats still work without groups
             lost = exc
     elif is_olympic(league):
@@ -78347,6 +78419,7 @@ class ScoutFacts:
         its last (`recent`), what they add up to (`form`) and where it stands
         (`said`)."""
         self.season, self.recent, self.form, self.said, self.whole = {}, {}, {}, {}, {}
+        self.older = {}                 # whether a side's games are last season's (8.65.1)
         before, ident = str(self.event.get("date") or ""), str(self.event.get("id"))
         # the playoff series this game is one of, as its summary lists it
         self.rounds = next((block["events"] for block in self.summary.get("seasonseries") or []
@@ -78377,6 +78450,7 @@ class ScoutFacts:
             # last be where they are more than the record counts (8.57.1)
             older = len(games) > played if five else said and played <= 0
             self.whole[side] = self.olympic or len(games) >= 0.8 * played and not (games and older)
+            self.older[side] = bool(games and older)
             self.season[side], self.recent[side] = games, extra if short else games
             self.form[side] = self.run(side, games, self.recent[side])
             # its place before its first game is the last season's, or the alphabet's; in the
@@ -78712,7 +78786,7 @@ class ScoutFacts:
         other = str(self.team["home"].get("id"))
         games = [game for game in self.season["away"] if game["opp_id"] == other]
         if not self.rounds:
-            return games, "the season series"
+            return games, "last season's series" if self.older.get("away") else "the season series"
         ids = {str(event.get("id")) for event in self.rounds}
         return [game for game in games if game["id"] in ids], "the series"
 
@@ -78731,10 +78805,12 @@ class ScoutFacts:
         losses = sum(1 for game in games if game["letter"] in ("L", "O"))
         ties = len(games) - wins - losses
         score = f"{max(wins, losses)}-{min(wins, losses)}" + (f"-{ties}" if ties else "")
+        over = what.startswith("last")          # 8.65.1
         if wins == losses:
-            return f"{scout_cap(what)} is {score}"
+            return f"{scout_cap(what)} {'was' if over else 'is'} {score}"
         side = "away" if wins > losses else "home"
-        return f"{self.cap(side)} {'lead' if self.many[side] else 'leads'} {what} {score}"
+        leads = "won" if over else "lead" if self.many[side] else "leads"
+        return f"{self.cap(side)} {leads} {what} {score}"
 
     # -- who is out, and the news ----------------------------------------------------
 
@@ -103916,14 +103992,15 @@ def sx_season_words(league, name, week=None, today=None):
         return "the season so far" if in_season(league, today) else "the last season"
     if week:
         return f"{name} season, Week {week}"
-    return f"{name} season so far" if in_season(league, today) else f"{name} season"
+    began = season_began(league, today)     # 8.65.1: spring training is no part of last season
+    over = years and began and int(name[:4]) < began
+    return f"{name} season so far" if in_season(league, today) and not over else f"{name} season"
 
 
-def sx_college_spring(today=None):
+def sx_college_spring(today=None, league="cbase"):
     """The year of college baseball's and softball's numbers: NCAA.com's stay
     last season's until the next one starts, in February."""
-    today = today or Date.today()
-    return today.year if today.month > 2 or in_season("cbase", today) else today.year - 1
+    return season_start_year(league, today)
 
 
 def sx_sized(url, width):
@@ -135103,15 +135180,16 @@ def gd_scorecard(page):
             r = who["rounds"].get(n)
             if not r:
                 break
-            steps = ([v - c for _, v, c in r["holes"]]
-                     if len(r["holes"]) == 18 or not r["over"] else [None] * 17 + [r["topar"]])
             at = run[-1]
-            for step in steps:              # a round without its holes is one straight step
-                at += step or 0
+            if len(r["holes"]) < 18 and r["over"]:      # without its holes: one straight line
+                run += [at + r["topar"] * hole / 18.0 for hole in range(1, 19)]
+                continue
+            for _, v, c in r["holes"]:
+                at += v - c
                 run.append(at)
     mine, other = lines[p["id"]], lines[rival["id"]] if rival else [0]
     holes = 18 * event["rounds"]
-    best, worst = min(mine + other), max(mine + other)
+    best, worst = int(min(mine + other)), int(max(mine + other))
     worst = max(worst, best + 4)
     unit, step = (low - top) / float(worst - best), (right - left) / float(holes)
 
@@ -135170,7 +135248,7 @@ def gd_scorecard(page):
                    ground="1B2636")
         both = min(len(mine), len(other))
         big = max(range(both), key=lambda n: abs(other[n] - mine[n]))
-        gap = other[big] - mine[big]
+        gap = int(round(other[big] - mine[big]))
         if abs(gap) > 2:
             page.mid(clamp(a[big][0] - 8, left, right - 16), int((a[big][1] + b[big][1]) / 2.0),
                      16, f"{scout_count(abs(gap))} {'up' if gap > 0 else 'down'}",
@@ -149931,10 +150009,10 @@ class MaScreen:
         is on its way, the day it is back where no game of it is known yet)."""
         app, first, back = self.app, today + timedelta(days=1), None
         if not in_season(league, today):
-            back, waits = self.begins(league, today)
+            back, since, waits = self.begins(league, today)
             if waits or not back:
                 return [], waits, None
-            first = max(first, back)
+            first = max(first, since)
         for step in range(1 if league == "ahl" else 3):
             month = add_months(first.replace(day=1), step).isoformat()[:7]
             group = app.cfb_group if league == "cfb" else LEAGUES[league].get("groups")
@@ -149957,21 +150035,26 @@ class MaScreen:
 
     def begins(self, league, today):
         """(the day a league between two seasons is back, off ESPN's calendar of the season or,
-        until that has it, sportst's own, whether that calendar is on its way)."""
+        until that has it, sportst's own; the day from which its games are looked for; whether
+        that calendar is on its way)."""
         starts = sorted(Date(year, *span[0]) for year in (today.year, today.year + 1)
                         for span in season_spans(league, year) if Date(year, *span[0]) > today)
         if not starts:
-            return None, False
+            return None, None, False
         meta, start = LEAGUES[league], starts[0]
         if league in ("ahl", "milb"):
-            return start, False
+            return start, start, False
         year = raf_season(league, start + timedelta(days=20))
         result = self.app.fetcher.get(
             ("pocal", league, year), f"https://sports.core.api.espn.com/v2/sports/{meta['sport']}/"
             f"leagues/{meta['path']}/seasons/{year}", ttl=86400, retry=3600, background=True)
         days = [begin.date() for kind, name, begin, _ in po_parts(result.data)
-                if kind != 1 and "pre" not in name.lower() and begin.date() > today]
-        return min(days, default=start), raf_coming(result)
+                if kind != 1 and "pre" not in name.lower()]
+        # 8.65.1: by ESPN's calendar some seasons begin on January 1, weeks before their first
+        # game. From then on the next day in it was the postseason's, and the league "back" then
+        since = min(days, default=start)
+        since = since if since > today else today + timedelta(days=1)
+        return max(since, start), since, raf_coming(result)
 
     def ahead(self, league, today, most, whole, vital=True):
         """(a league's games after today, the soonest first, until there are `most`: a day's
@@ -176675,19 +176758,19 @@ class TsScreen(WinScreen):
 # --------------------------------------------------------------------------
 #
 # P's page, as the players see it who come out onto the field: the picked league's ground at night,
-# dressed for the game it has on or next. The two teams' logos stand over it as metal signs with
-# the league's between them, the seats spell the teams' letters in their colours, three players of
-# each side stand along the top, the plates below have the ratings or the score; at the foot every
-# league is on a strip, those in season large with when they play next, the others grey with the
-# day they are back.
+# dressed for the game it has on or next. The two teams' logos stand over it with the league's
+# between them - flat, as their owners draw them (8.65.1; metal signs before) - and the seats spell
+# the teams' letters in their colours; the plates below have the records or the score; at the foot
+# every league is on a strip, those in season large with when they play next, the others grey with
+# the day they are back.
 #
 # The ground is a picture of its own: everything in it is placed in metres and brought onto the
 # page by one camera. What takes long is worked out once and kept, on disk too (TU_SHELF): the
 # stands, the same for every league but for their colours, are a sheet with one byte a pixel that
 # says what it is - a seat in so much light, a board, a window - and are dressed for a game by a
-# table of colours for each half (tu_dress); a metal sign is worked out in planes, a picture's
-# bytes of one kind as one large number, so that a step is a sum over the whole picture and not
-# over its pixels (tu_metal).
+# table of colours for each half (tu_dress); the light round a logo is worked out on a sheet held
+# as one large number, so that a step is a sum over the whole picture and not over its pixels
+# (TuPlanes, tu_soft).
 
 TU_REACH = 150.0                # metres to the far stand: what lies there is in the haze
 # what a pixel of the stands' sheet is: where its shades begin, and how many there are
@@ -177597,12 +177680,7 @@ def tu_beams(paint, some, color="DCE8FF", power=0.30, steps=5):
                     paint.span(both, int(middle - part), int(middle + part), rgb, level)
 
 
-# -- metal signs
-
-TU_CHROME = ((0.0, "0E131C"), (0.20, "2A3444"), (0.36, "66768C"), (0.48, "A4B2C4"),
-             (0.58, "EAF0F7"),
-             (0.67, "FFFFFF"), (0.75, "C6D2E0"), (0.84, "FFFFFF"), (1.0, "FFFFFF"))
-
+# -- the light round a logo
 
 class TuPlanes:
     """Sheets of w x h bytes, each held as one large number, so that a step of the work is done to
@@ -177612,7 +177690,6 @@ class TuPlanes:
         self.w, self.h, self.size = w, h, w * h
         self.full = self.of(b"\xff" * self.size)
         self.even = self.of(b"\xfe" * self.size)
-        self.ones = self.of(b"\x01" * self.size)
 
     @staticmethod
     def of(cells):
@@ -177636,243 +177713,14 @@ class TuPlanes:
             sheet = mean(mean(sheet, move(sheet, 0, 1)), mean(sheet, move(sheet, 0, -1)))
         return sheet
 
-    def lit(self, heights):
-        """How the slope at each pixel faces a light at the upper left: 127 is level ground."""
-        move, mean, full = self.move, self.mean, self.full
-        return mean(mean(move(heights, -1, -1), full ^ move(heights, 1, 1)),
-                    mean(move(heights, 0, -1), full ^ move(heights, 0, 1)))
 
-    def step(self, mask, n, grow):
-        """A mask (0 or 255) one pixel larger or smaller: every other time round the corners too."""
-        move = self.move
-        some = [(1, 0), (-1, 0), (0, 1), (0, -1)] + [(1, 1), (-1, -1), (1, -1), (-1, 1)] * (n & 1)
-        out = mask
-        for x, y in some:
-            out = out | move(mask, x, y) if grow else out & move(mask, x, y)
-        return out
-
-    def pick(self, mask, one, two):
-        return (one & mask) | (two & (self.full ^ mask))
-
-    def halved(self, sheet):
-        """Half the size each way, each pixel the mean of four."""
-        sheet = self.mean(sheet, self.move(sheet, -1, 0))
-        cells, w = self.cells(self.mean(sheet, self.move(sheet, 0, -1))), self.w
-        return b"".join([cells[y * w:(y + 1) * w:2] for y in range(0, self.h, 2)])
-
-
-def tu_table(some):
-    """A table of 256 values from a function."""
-    return bytes(int(clamp(some(n), 0, 255) + 0.5) for n in range(256))
-
-
-def tu_tidy(image):
-    """A logo without the small letters beside it (a trade mark's), cut to what shows."""
-    w, h, data = image
-    step = max(2, max(w, h) // 110)
-    alpha = data[3::4]
-    wide = (w + step - 1) // step
-    there = {(x, y) for y in range((h + step - 1) // step) for x in range(wide)
-             if max(alpha[min(h - 1, y * step + step // 2) * w + x * step:
-                          min(h - 1, y * step + step // 2) * w + min(w, x * step + step)]) > 96}
-    parts, left = [], set(there)
-    while left:
-        part, new = set(), [left.pop()]
-        while new:
-            x, y = new.pop()
-            part.add((x, y))
-            for near in ((x + a, y + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
-                if near in left:
-                    left.discard(near)
-                    new.append(near)
-        parts.append(part)
-    most = max(map(len, parts), default=0)
-    small = [part for part in parts if len(part) < 0.014 * most]
-    if not small:
-        return image
-    data = bytearray(data)
-    for x, y in set().union(*small):
-        for row in range(max(0, (y - 1) * step), min(h, (y + 2) * step)):
-            a, b = max(0, (x - 1) * step), min(w, (x + 2) * step)
-            if not any((cell, row // step) in there and not any((cell, row // step) in part
-                                                                for part in small)
-                       for cell in range(a // step, (b - 1) // step + 1)):
-                data[(row * w + a) * 4:(row * w + b) * 4] = bytes(4 * (b - a))
-    return gt_trim((w, h, bytes(data))) or image
-
-
-def tu_hues(planes, solid):
-    """Which of a logo's few colours each pixel is nearest to: a mask for each of them."""
-    from collections import Counter
-    red, green, blue = planes
-    seen = Counter(some for some in zip(red[::7], green[::7], blue[::7], solid[::7]) if some[3])
-    whole, seeds = sum(seen.values()), []
-    near = {}
-    for (r, g, b, _), many in seen.items():
-        tone = r >> 4, g >> 4, b >> 4
-        near[tone] = near.get(tone, 0) + many
-    for tone, many in sorted(near.items(), key=lambda one: -one[1])[:40]:
-        if many > whole * 0.008 and all(sum((a - b) ** 2 for a, b in zip(tone, seed)) > 10
-                                        for seed in seeds):
-            seeds.append(tone)
-        if len(seeds) == 6:
-            break
-    return seeds or [(0, 0, 0)]
-
-
-def tu_turned(w, h, data, turn):
-    """A picture turned a little about its upright middle: its right side goes back (`turn` 1) or
-    its left one (-1), and is smaller for it."""
-    from operator import itemgetter
-    pixels, out, ways = memoryview(data).cast("I"), array.array("I", bytes(4 * w * h)), {}
-    for x in range(w):
-        far = x / float(w - 1) if turn > 0 else 1 - x / float(w - 1)
-        tall = int(h * (1 - 0.09 * far))
-        if tall not in ways:
-            top = (h - tall) // 2
-            ways[tall] = itemgetter(*[min(h - 1, int((y - top + 0.5) * h / tall))
-                                      if top <= y < top + tall else h for y in range(h)])
-        out[x::w] = array.array("I", ways[tall](pixels[x::w].tolist() + [0]))
-    return out.tobytes()
-
-
-def tu_metal(image, w, h, depth, side, dim=0.0):
-    """A logo as a thick metal sign: as large as it goes into w x h pixels, its colours raised, a
-    chrome rail round it, its sides running back by `depth` (across, down) in the colour
-    `side`, turned towards where they go. (width, height, RGBA, where in it the logo's own box
-    begins and how large that is). It is worked out twice as large and halved, which smooths
-    its edges."""
-    image = tu_tidy(image)
-    scale = min(2.0 * w / image[0], 2.0 * h / image[1])
-    size = max(4, int(image[0] * scale)), max(4, int(image[1] * scale))
-    grown = (sb_grow if scale > 1.04 else gt_scale)(image, *size)[2]
-    if depth[0]:
-        grown = tu_turned(*size, grown, depth[0])
-    unit = min(w, h) / 330.0
-    rim, bevel = max(2, int(12 * unit + 0.5)), max(2, int(10 * unit + 0.5))
-    deep = [int(2 * part * unit) for part in depth]
-    room = rim + max(abs(part) for part in deep) + 6
-    wide, tall = (size[0] + 2 * room + 1) // 2 * 2, (size[1] + 2 * room + 1) // 2 * 2
-    sheet, planes = TuPlanes(wide, tall), []
-    for k in range(4):
-        cells, plane = bytearray(wide * tall), grown[k::4]
-        for y in range(size[1]):
-            at = (y + room) * wide + room
-            cells[at:at + size[0]] = plane[y * size[0]:(y + 1) * size[0]]
-        planes.append(bytes(cells))
-    solid = planes[3].translate(tu_table(lambda n: 255 if n > 127 else 0))
-    seeds, mask = tu_hues(planes[:3], solid), sheet.of(solid)
-    # which colour each pixel is nearest to, looked up by 3, 3 and 2 bits of red, green and blue
-    key = sheet.cells((sheet.of(planes[0]) & sheet.of(b"\xe0" * sheet.size)) |
-                      ((sheet.of(planes[1]) & sheet.of(b"\xe0" * sheet.size)) >> 3) |
-                      ((sheet.of(planes[2]) & sheet.of(b"\xc0" * sheet.size)) >> 6))
-    nearest = [min(range(len(seeds)), key=lambda n: sum((a - b) ** 2 for a, b in zip(
-        ((spot >> 5) * 2 + 0.5, (spot >> 2 & 7) * 2 + 0.5, (spot & 3) * 4 + 1.5), seeds[n])))
-        for spot in range(256)]
-    rise, heights = sheet.of(bytes((240 // bevel,)) * sheet.size), 0
-    for n in range(len(seeds)):
-        part = sheet.of(key.translate(bytes(255 if one == n else 0 for one in nearest))) & mask
-        for step in range(bevel):
-            part = sheet.step(part, step, False)
-            if not part:
-                break
-            heights += part & rise
-    face = sheet.cells(sheet.lit(sheet.soft(heights, 10))).translate(
-        tu_table(lambda n: 127 + (n - 127) * (2.9 if n > 127 else 3.3)))
-    # the rail: a round one, as high as the distance to its edges says
-    plate, seam = mask, 0
-    for step in range(rim):
-        plate = sheet.step(plate, step, True)
-        if step == 1:
-            seam = plate ^ mask
-    inside, part = 0, plate
-    for step in range(rim):
-        part = sheet.step(part, step, False)
-        inside += part & sheet.ones
-    tube = sheet.cells(inside).translate(bytes(
-        int(240 * math.sin(math.pi * min(1, (n + 0.5) / rim))) if n <= rim else 0
-        for n in range(256)))
-    rail = sheet.cells(sheet.lit(sheet.soft(sheet.of(tube), 5))).translate(
-        tu_table(lambda n: 112 + (n - 127) * 2.5))
-    # the sides: the plate again and again on the way back
-    many, back, count = max(abs(part) for part in deep), plate, 0
-    for step in range(1, many + 1):
-        back |= sheet.move(plate, int(round(deep[0] * step / many)),
-                           int(round(deep[1] * step / many)))
-        count += back & sheet.ones
-    early = sheet.cells(count)                      # `many` right behind the plate, 1 far back
-    chrome, tone = [bytearray() for _ in range(3)], hex_to_rgb("#" + side)
-    for n in range(256):
-        for table, part in zip(chrome, hex_to_rgb("#" + pg_stop(TU_CHROME, n / 255.0))):
-            table.append(int(part))
-    level = sheet.pick(mask, sheet.of(face), sheet.of(b"\x7f" * sheet.size))
-    light, half = sheet.halved(level), wide // 2
-    light = tu_sheen(light, half, tall // 2, room // 2, size[1] // 2)
-    out = []
-    for k in range(3):
-        wall = early.translate(bytes(int(clamp(tone[k] * (0.14 + 1.00 * min(1, n / many) ** 1.7) +
-                                               (64 if n >= many - 1 else 0), 0, 255))
-                                     for n in range(256)))
-        shown = sheet.pick(plate, sheet.of(rail.translate(bytes(chrome[k]))), sheet.of(wall))
-        shown = sheet.pick(seam, sheet.of(sheet.cells(shown).translate(
-            tu_table(lambda n: n * 0.42))), shown)
-        out.append(sheet.halved(sheet.pick(mask, sheet.of(planes[k]), shown)))
-    lifts = tu_lifts()
-    out = [bytes([lifts[a][b] for a, b in zip(plane, light)]) for plane in out]
-    if dim:                                         # the lights are off
-        small = TuPlanes(half, tall // 2)
-        red, green, blue = (small.of(plane) for plane in out)
-        grey = small.mean(small.mean(red, green), small.mean(green, blue))
-        out = [small.cells(small.mean(grey, small.mean(grey, plane))).translate(
-            tu_table(lambda n: n * (1 - dim))) for plane in (red, green, blue)]
-    data = bytearray(half * (tall // 2) * 4)
-    for k, plane in enumerate(out + [sheet.halved(back)]):
-        data[k::4] = plane
-    return half, tall // 2, bytes(data), (room // 2, room // 2, size[0] // 2, size[1] // 2)
-
-
-_TU_LIFTS = []
-
-
-def tu_lifts():
-    """What a colour's part turns into in so much light: a table for each part (127: as it is)."""
-    if not _TU_LIFTS:
-        for part in range(256):
-            _TU_LIFTS.append(tu_table(lambda n: part * (1 + (n - 127) / 127.0 * 0.95) if n < 128
-                                      else part + (255 - part) *
-                                      ((n - 127) / 128.0) ** 1.15 * 0.95))
-    return _TU_LIFTS
-
-
-def tu_sheen(light, w, h, top, tall):
-    """A sign's light with a band of shine across it, its head in more of it than its foot."""
-    out, tables = [], {}
-
-    def more(by):
-        if by not in tables:
-            tables[by] = tu_table(lambda n: n + by)
-        return tables[by]
-    for y in range(h):
-        row, v = light[y * w:(y + 1) * w], (y - top) / max(1.0, tall)
-        fall = int(18 - 44 * clamp(v, 0, 1))
-        row = bytearray(row.translate(more(fall)))
-        for spot, wide, power in ((0.34, 0.15, 46), (0.60, 0.04, 26), (1.42, 0.16, 22)):
-            for step in range(power // 4):          # 0.55 x + y = spot is its middle
-                half = wide * (1 - step * 4.0 / power)
-                a, b = (int(clamp((spot + side * half - v) / 0.55, 0, 1) * w) for side in (-1, 1))
-                if b > a:
-                    row[a:b] = row[a:b].translate(more(4))
-        out.append(bytes(row))
-    return b"".join(out)
-
-
-_TU_SOFTS = {}                  # the soft shapes of the signs painted last
+_TU_SOFTS = {}                  # the soft shapes of the logos painted last
 
 
 def tu_soft(patch, room, times):
-    """The soft shape of a sign, for its shadow and the light round it: (width, height, cells). It
-    is worked out at a quarter of its size, with `room` cells more on each side, and smoothed
-    once it is as large as the sign."""
+    """The soft shape of a logo, for the light round it: (width, height, cells). It is worked out at
+    a quarter of its size, with `room` cells more on each side, and smoothed once it is as large
+    as the logo."""
     key = id(patch[2]), room, times
     held = _TU_SOFTS.get(key)
     if held and held[0] is patch[2]:
@@ -177900,7 +177748,7 @@ def tu_soft(patch, room, times):
 # -- a ground whole, and what is kept of all this
 
 TU_SHELF = os.path.join(CACHE_DIR, "tunnel")
-TU_DISK = 24 << 20              # bytes of stands and signs kept on disk, those last used
+TU_DISK = 24 << 20              # bytes of stands kept on disk, those last used
 TU_SKIES = {                    # [(how far down, the colour)], [(thin clouds, how many)], the haze
     "dusk": (((0, "03051A"), (0.36, "17269A"), (0.60, "1D2FA0"), (0.76, "A43FB4"),
               (0.88, "FFA36B"), (1, "FFA36B")), (("FFB0B8", 20), ("A070FF", 14)), "5A4A9A"),
@@ -178070,55 +177918,6 @@ def tu_doubled(whole, w, h):
     return b"".join(out[:h])
 
 
-_TU_SIGNS = {}                  # the metal signs used last: {what each is of: tu_metal's answer}
-
-
-def tu_sign_key(name, w, h, way, side, dim):
-    """What a sign of a held picture is kept under: another picture of the same name has another
-    one."""
-    import hashlib
-    png = GT_PICTURES.get(name) or b""
-    look = f"{w}x{h}.{way}.{side}.{dim:g}"
-    return f"sign-{hashlib.md5(png).hexdigest()[:16]}-{look}.v1"
-
-
-def tu_signed(name, w, h, way, side, dim, phosphor=None):
-    """A logo as a metal sign (tu_metal) that goes back to the right (`way` -1), to the left (1) or
-    downwards (0): from memory, from the disk, or made; None without the logo."""
-    key = tu_sign_key(name, w, h, way, side, dim)
-    held = _TU_SIGNS.get((key, phosphor))
-    if held is None:
-        raw = tu_kept(key)
-        if raw and len(raw) > 24:
-            head = array.array("i", raw[:24])
-            held = head[0], head[1], raw[24:], tuple(head[2:6])
-        if not held or len(held[2]) != held[0] * held[1] * 4:
-            image = gt_decode(GT_PICTURES.get(name) or b"")
-            image = gt_trim(image) if image else None
-            if not image:
-                return None
-            held = tu_metal(image, w, h, ((-17 * way, 9) if way else (0, 20)), side, dim)
-            tu_keep(key, array.array("i", (*held[:2], *held[3])).tobytes() + held[2])
-        if sb_one_colour(phosphor):
-            held = held[0], held[1], bytes(crt_rgba(bytearray(held[2]), phosphor)), held[3]
-        _TU_SIGNS[(key, phosphor)] = held
-        while len(_TU_SIGNS) > 12:
-            _TU_SIGNS.pop(next(iter(_TU_SIGNS)), None)
-    return held
-
-
-def tu_sign_there(shelf, name, *look):
-    """Whether a sign (`look`: the rest of what tu_signed asks for) can be painted at once; one that
-    is new is made behind the screen, and the page has the plain logo until then."""
-    if not name or not shelf.dresser:
-        return True
-    key = tu_sign_key(name, *look[:5])
-    if any(held[0] == key for held in list(_TU_SIGNS)) or \
-            os.path.exists(os.path.join(TU_SHELF, key)):
-        return True
-    return bool(shelf.dresser.get(("tusign", key), lambda: bool(tu_signed(name, *look)) or 1))
-
-
 # -- what the page is of
 
 def tu_seats(hue):
@@ -178136,11 +177935,11 @@ def tu_seats(hue):
 class TuSide:
     """One of the two the ground is dressed for: a team, a driver, a player or a nation. `word`:
     its letters in the seats, `label`: what stands on its plate's edge, `number`: its score once
-    the game is on, `town` and `record` over its `name`; `logo`, `flat` while the one for its
-    sign is on its way, or `photo` for one who is a person."""
+    the game is on, `town` and `record` over its `name`; `logo`, or `photo` for one who is a
+    person."""
 
     label = town = record = number = logo = photo = ""
-    won = lost = flat = False
+    won = lost = False
     asks = None
 
     def __init__(self, name, hue, word, **more):
@@ -178238,7 +178037,7 @@ def tu_drawn(league):
 
 
 class TuPainter(TbPaint):
-    """The painter of The Tunnel's bands: TbPaint, the ground behind the page, a metal sign, words
+    """The painter of The Tunnel's bands: TbPaint, the ground behind the page, a large logo, words
     in a cut they share, words that read up the page."""
 
     def tunnel(self, tall, ground):
@@ -178276,32 +178075,26 @@ class TuPainter(TbPaint):
         for n, spot in enumerate(spots):
             buf[spot:spot + size * 4] = out[n * size * 4:(n + 1) * size * 4]
 
-    def metal(self, patch, cx, cy, halo, shadow=0.75, power=0.62):
-        """A metal sign (tu_metal) with the middle of its logo at a pixel, its shadow on the ground
-        behind it and a light round it."""
-        left, top = (int(cx - patch[3][0] - patch[3][2] / 2.0),
-                     int(cy - patch[3][1] - patch[3][3] / 2.0))
-        unit = max(patch[3][2:]) / 440.0
-        room = max(4, int(15 * unit)) * 4
-        soft = tu_soft(patch, room // 4, max(4, int(26 * unit * unit)))
-        self.melt(soft, left - room + int(6 * unit), top - room + int(14 * unit), "000000", shadow)
-        if halo:
-            self.melt(soft, left - room, top - room, halo, power)
-        w, h, data, _ = patch
-        runs = [ul_runs(data[y * w * 4 + 3:(y + 1) * w * 4:4]) for y in range(h)]
-        self.lay((w, h, data, runs), left, top)
-
-    def sign(self, x, y, w, h, name, way, side, halo, dim, flat):
-        """A logo as a metal sign with its middle at x, y, as large as goes into w x h cells."""
-        wide, tall = max(8, int(w * self.cw)), max(8, int(h * self.ch))
-        patch = None if flat else tu_signed(name, wide, tall, way, side, dim, self.phosphor)
-        if patch:
-            self.metal(patch, x * self.cw, y * self.ch, halo)
+    def crest(self, x, y, w, h, name, light, dim):
+        """A logo with its middle at x, y, as large as goes into w x h cells: flat, in its own
+        colours, a soft light round it and a thin light line where it would be lost in the night
+        (sb_patch); with the lights down (`dim`: how far) it is grey and dark, without a light."""
+        patch = sb_patch(name, max(8, int(w * self.cw)), max(8, int(h * self.ch)), "0A0E1C",
+                         self.phosphor, 0.6 if dim else 0.0)
+        if not patch:
             return
-        patch = sb_patch(name, wide, tall, "0A0E1C", self.phosphor, 0.6 if dim else 0.0)
-        if patch:
-            self.lay(patch, int(x * self.cw - patch[0] / 2.0), int(y * self.ch - patch[1] / 2.0),
-                     1.0 - dim)
+        left, top = int(x * self.cw - patch[0] / 2.0), int(y * self.ch - patch[1] / 2.0)
+        if dim:
+            data, dark = bytearray(patch[2]), self.wash(0, dim)
+            for k in range(3):
+                data[k::4] = data[k::4].translate(dark)
+            patch = *patch[:2], data, patch[3]
+        elif light:
+            unit = max(patch[:2]) / 440.0
+            room = max(4, int(15 * unit))
+            soft = tu_soft(patch, room, max(4, int(26 * unit * unit)))
+            self.melt(soft, left - room * 4, top - room * 4, light, 0.62)
+        self.lay(patch, left, top)
 
     def upright(self, x, y, w, h, text, ink, brush, turn):
         """A line that reads up the page (`turn` 1) or down it (-1) in the middle of a box."""
@@ -178338,10 +178131,10 @@ class TuArt(TbArt):
     def tunnel(self, ground):
         self.add(0, self.rows, "tunnel", self.rows, ground)
 
-    def metal(self, x, y, w, h, name, way, side, halo, dim=0.0, flat=False):
+    def crest(self, x, y, w, h, name, light, dim=0.0):
         if name in GT_PICTURES:
-            self.add(y - h / 2.0 - 5, y + h / 2.0 + 6, "sign", round(x, 3), round(y, 3),
-                     round(w, 3), round(h, 3), name, way, side, halo, dim, flat)
+            self.add(y - h / 2.0 - 5, y + h / 2.0 + 5, "crest", round(x, 3), round(y, 3),
+                     round(w, 3), round(h, 3), name, light, dim)
 
     def upright(self, x, y, w, h, text, ink, brush, turn):
         self.add(y, y + h, "upright", x, y, w, h, text, ink, brush, turn)
@@ -178394,14 +178187,6 @@ class TuPage(PgPage):
               alpha=1.0):
         self.pic.shared(x, y, w, h, cut, tb_words(pg_plain(words)), ink, align, brush,
                         shadow * self.u, alpha)
-
-    def metal(self, x, y, w, h, name, way, side, light, dim=0.0, flat=False):
-        """A logo as a metal sign with its middle at x, y: the plain one until that is made, or
-        while (`flat`) a better one is on its way."""
-        w, h = round(w, 3), round(h, 3)
-        look = max(8, int(w * self.cell[0])), max(8, int(h * self.cell[1])), way, side, dim
-        self.pic.metal(x, y, w, h, name, way, side, "" if dim else light, dim,
-                       flat or not tu_sign_there(self.shelf, name, *look, self.phosphor))
 
     def stand_up(self, x, y, w, h, side):
         """A person in place of a sign: the photo as large as it goes into a box with its middle
@@ -178641,8 +178426,7 @@ def tu_page(facts, tunnel, width, height, shelf, phosphor, now, cell=(11, 22)):
     for n, side in enumerate(tunnel.sides or ()):
         x, y = (c(235), page.at(219)) if not n else (W - c(235), page.at(216))
         if side.logo:
-            page.metal(x, y, c(352), r(262), side.logo, 1 if n else -1, sb_down(side.hue, 0.24),
-                       side.light, dim, side.flat)
+            pic.crest(x, y, c(376), r(280), side.logo, side.light, dim)
         elif side.photo:
             page.stand_up(x, page.at(432) - r(170), c(352), r(340), side)
         else:
@@ -178651,7 +178435,7 @@ def tu_page(facts, tunnel, width, height, shelf, phosphor, now, cell=(11, 22)):
             if side.asks:
                 page.lacks.append(side.asks)
     if tunnel.mark:
-        page.metal(W / 2.0, page.at(195), c(250), r(254), tunnel.mark, 0, "3C4A60", "AAC8FF")
+        pic.crest(W / 2.0, page.at(195), c(262), r(266), tunnel.mark, "AAC8FF")
     tu_notch(page, facts)
     if tunnel.sides:
         names = [side.name for side in tunnel.sides]
@@ -178675,7 +178459,7 @@ def tu_page(facts, tunnel, width, height, shelf, phosphor, now, cell=(11, 22)):
 
 TU_LETTERS = {"race": 3}        # how many of a person's letters the seats have, else 7
 TU_LONG = 17                    # a school's name of more letters goes by its short one
-TU_CREST = 500                  # how many pixels a side a team's logo has that is made a sign
+TU_CREST = 500                  # how many pixels a side a team's logo has over the ground
 TU_REST = 0.6                   # how long the pick rests on a league before it is asked who plays
 TU_FIRST = 1.0                  # how long its first page waits for its logos and photos
 TU_WAYS = {9: 1, curses.KEY_BTAB: -1, 353: -1, curses.KEY_NPAGE: 5, curses.KEY_PPAGE: -5,
@@ -178710,16 +178494,14 @@ def tu_says(one, now):
 
 
 def tu_crest(shelf, team):
-    """(a team's logo (SbTeam) as the painter holds it, whether it is the one for its sign): large
-    enough for that, and until it is here the one of its other pages."""
+    """A team's logo (SbTeam) as the painter holds it: large enough to stand over the ground, and
+    until that is here the one of its other pages; '' without one."""
     node, league = team.node, team.league
     small = team.logo or shelf.logo(league, node)
-    if not small:
-        return "", False
-    png = shelf.logos.get(league, node, raw=TU_CREST)
+    png = shelf.logos.get(league, node, raw=TU_CREST) if small else None
     if not png:
-        return small, shelf.logos.missing(league, node, raw=TU_CREST)
-    return gt_hold(f"tulogo-{league}-{node.get('id') or node.get('abbr') or ''}", png), True
+        return small or ""
+    return gt_hold(f"tulogo-{league}-{node.get('id') or node.get('abbr') or ''}", png)
 
 
 def tu_town(team):
@@ -178738,11 +178520,10 @@ def tu_team(game, team, shelf, hue):
     if len(words) > TU_LONG:
         words = tb_words(team.abbr) or words
     rank = f"NO. {team.rank}" if team.rank else ""
-    logo, whole = tu_crest(shelf, team)
     return TuSide(
         words, hue, tb_words(team.abbr)[:4], label="HOME" if team.side == "home" else "AWAY",
         town=pg_dots(rank, tu_town(team)), record=pg_tally(team.record),
-        number=str(team.points) if game.live or game.over else "", logo=logo, flat=not whole,
+        number=str(team.points) if game.live or game.over else "", logo=tu_crest(shelf, team),
         won=game.winner is team, lost=game.loser is team, asks=(team.league, team.node))
 
 
@@ -178819,7 +178600,7 @@ def tu_alone(tunnel, solo, shelf, now):
 
 
 def tu_nation(shelf, row, n, hue):
-    """A nation of the Games as a side of the ground, its flag for a sign, by its medals."""
+    """A nation of the Games as a side of the ground, its flag for a logo, by its medals."""
     _, letters, name, gold, *_, total = row
     code = RAF_FLAGS.get(letters, str(letters or "").lower())
     flag = shelf.pictures.want("flag500-" + code, RAF_FLAG.format(code)) if code and \
@@ -243806,10 +243587,11 @@ class App:
                    f"{meta['path']}/seasons/{year}/types/{season_type}")
             window = self.fetcher.get(("ptype", self.league, year, season_type), url,
                                       ttl=86400)
+            self.bracket_part(window)
             start = parse_iso(dig(window.data, "startDate", default="") or "")
             end = parse_iso(dig(window.data, "endDate", default="") or "")
-            if not start or not end:
-                continue
+            if not start or not end or start.date() > Date.today() + timedelta(days=7):
+                continue            # 8.65.1: no games to ask for yet
             day = start.date()
             while day <= end.date() and len(days) < 24:
                 days.append(day)
@@ -243833,8 +243615,8 @@ class App:
     def load_playoffs(self):
         """(rounds, loading, error). Each league keeps its bracket somewhere
         different, so each one is fetched its own way."""
-        year = self.season_year or Date.today().year
         league = self.league
+        year = self.season_year or playoff_years(league)[0]
         self._bracket_season, self._bracket_waits = "", False
         if league in ("nba", "cbb", "wnba", "wcbb"):
             for season in (year, year - 1):
@@ -243938,19 +243720,23 @@ class App:
                 self._bracket_season = str(milb_season())
             return rounds, result.loading, result.error
         if league == "mlb":
-            result = self.fetcher.get(
-                ("mlbpost", year),
-                f"{STATS_API}/schedule/postseason?season={year}&sportId=1", ttl=900)
             teams = self.load_teams()
             by_name = {}
             for team in (parse_teams(teams.data) if teams.data else []):
                 by_name[team["name"].lower()] = team
-            rounds = bracket_mlb(result.data, by_name) if result.data else []
-            if count_real_teams(rounds) < 2:
-                rounds = []
-            if rounds:
-                self._bracket_season = str(year)
-            return rounds, result.loading, result.error
+            for season in playoff_years(league):
+                if self.bracket_is_old(season):
+                    break
+                result = self.fetcher.get(
+                    ("mlbpost", season),
+                    f"{STATS_API}/schedule/postseason?season={season}&sportId=1", ttl=900)
+                rounds = bracket_mlb(result.data, by_name) if result.data else []
+                if count_real_teams(rounds) >= 2:
+                    self._bracket_season = str(season)
+                    return rounds, result.loading, result.error
+                if result.loading or result.error:
+                    return [], result.loading, result.error
+            return [], False, None
 
         events, loading, error = [], False, None
         if league in ("nfl", "cfb"):
@@ -243977,18 +243763,25 @@ class App:
                 rounds = []
             return rounds, loading, error
 
-        for day in self.postseason_days(year):
-            url, spare = self.api.scoreboard(league, day=day)
-            result = self.fetcher.get(("post", league, day.isoformat()), url, ttl=900,
-                                      fallbacks=spare)
-            loading = loading or result.loading
-            error = error or result.error
-            if result.data:
-                events.extend(parse_scoreboard(result.data))
-        rounds = bracket_from_events(events, league, CBASE_ROUNDS, namer=cbase_round)
-        if count_real_teams(rounds) < 2:
-            rounds = []
-        return rounds, loading, error
+        for season in playoff_years(league):
+            if self.bracket_is_old(season):
+                break
+            for day in self.postseason_days(season):
+                url, spare = self.api.scoreboard(league, day=day)
+                result = self.fetcher.get(("post", league, day.isoformat()), url, ttl=900,
+                                          fallbacks=spare)
+                loading = loading or result.loading
+                error = error or result.error
+                if result.data:
+                    events.extend(parse_scoreboard(result.data))
+            rounds = bracket_from_events(events, league, CBASE_ROUNDS, namer=cbase_round)
+            if count_real_teams(rounds) >= 2:
+                if season < Date.today().year:
+                    self._bracket_season = str(season)
+                return rounds, loading, error
+            if loading or error or self._bracket_waits:
+                return [], loading or self._bracket_waits, error
+        return [], False, None
 
     def core_line(self, event):
         """The pre-game line for a game already underway, from the core API."""
@@ -247820,8 +247613,9 @@ class App:
 
     def boxscore_panes(self, summary, width):
         players = dig(summary, "boxscore", "players", default=[]) or []
-        if not players:
-            return None
+        if not players or not box_has_players(summary) and \
+                (self.current_event() or {}).get("state") == "pre":
+            return None     # 8.65.1: a college game weeks ahead, two teams with nobody in them
         home_block, away_block = split_by_side(players, summary)
         away, home = summary_teams(summary)
         status = clean(dig(summary, "header", "competitions", 0, "status", "type",
@@ -250098,7 +249892,7 @@ class App:
         if is_olympic(league):
             return LEAGUES[league]["games"]
         if league in ("cbase", "csoft"):
-            name = str(sx_college_spring())
+            name = str(sx_college_spring(league=league))
         elif league == "milb":
             name = str(milb_season())
         else:
@@ -270257,6 +270051,46 @@ MILB_PLAYOFF_NOTE = (
     "the races.")
 
 
+def oneshot_season_bracket(api, league, season, timeout, config):
+    """One season's bracket of football, MLB, college baseball or softball for the command line,
+    as far as it is played."""
+    if league == "mlb":
+        data = http_json(
+            f"{STATS_API}/schedule/postseason?season={season}&sportId=1", timeout)
+        teams = fetch_first(api.teams(league), timeout)
+        by_name = {t["name"].lower(): t for t in parse_teams(teams)}
+        return bracket_mlb(data, by_name)
+    events = []
+    if league in ("nfl", "cfb"):
+        for week in ([1, 2, 3, 5] if league == "nfl" else [1]):
+            events.extend(parse_scoreboard(fetch_first(api.scoreboard(
+                league, week=week, seasontype=3, year=season,
+                groups=config.get("cfb_group") if league == "cfb" else None),
+                timeout)))
+        keep = None
+        if league == "cfb":
+            keep = lambda headline: "playoff" in headline.lower() or \
+                "national championship" in headline.lower()
+        return bracket_from_events(events, league,
+                                   NFL_ROUNDS if league == "nfl" else CFB_ROUNDS,
+                                   keep=keep)
+    meta = LEAGUES[league]
+    for season_type in (5, 6):
+        window = http_json(
+            f"https://sports.core.api.espn.com/v2/sports/{meta['sport']}/leagues/"
+            f"{meta['path']}/seasons/{season}/types/{season_type}", timeout)
+        start, end = parse_iso(window.get("startDate") or ""), \
+            parse_iso(window.get("endDate") or "")
+        if not start or not end or start.date() > Date.today() + timedelta(days=7):
+            continue                # no games to ask for yet
+        day = start.date()
+        while day <= end.date():
+            events.extend(parse_scoreboard(
+                fetch_first(api.scoreboard(league, day=day), timeout)))
+            day += timedelta(days=1)
+    return bracket_from_events(events, league, CBASE_ROUNDS, namer=cbase_round)
+
+
 def oneshot_playoffs(api, league, timeout, config):
     """The bracket, fetched the plain way for the command line. Last season's
     bracket gives way to the playoff picture once the new season has games."""
@@ -270327,7 +270161,7 @@ def oneshot_playoffs(api, league, timeout, config):
                         continue
                 if league in ("mls", "nwsl"):
                     try:
-                        seeds = mls_seeds(fetch_first(api.standings(league), timeout))
+                        seeds = mls_seeds(played_standings(api, league, timeout))
                     except Exception:  # noqa: BLE001 - a bracket without seeds
                         seeds = {}
                     rounds = (bracket_mls if league == "mls" else bracket_nwsl)(events, seeds)
@@ -270342,44 +270176,13 @@ def oneshot_playoffs(api, league, timeout, config):
             ONESHOT_LEVELS.update(levels)
             rounds = [entry for level in levels.values() for entry in level]
             return (rounds if count_real_teams(rounds) >= 2 else []), None
-        if league == "mlb":
-            data = http_json(
-                f"{STATS_API}/schedule/postseason?season={year}&sportId=1", timeout)
-            teams = fetch_first(api.teams(league), timeout)
-            by_name = {t["name"].lower(): t for t in parse_teams(teams)}
-            rounds = bracket_mlb(data, by_name)
-            return (rounds if count_real_teams(rounds) >= 2 else []), None
-        events = []
-        if league in ("nfl", "cfb"):
-            for week in ([1, 2, 3, 5] if league == "nfl" else [1]):
-                events.extend(parse_scoreboard(fetch_first(api.scoreboard(
-                    league, week=week, seasontype=3, year=year,
-                    groups=config.get("cfb_group") if league == "cfb" else None),
-                    timeout)))
-            keep = None
-            if league == "cfb":
-                keep = lambda headline: "playoff" in headline.lower() or \
-                    "national championship" in headline.lower()
-            rounds = bracket_from_events(events, league,
-                                         NFL_ROUNDS if league == "nfl" else CFB_ROUNDS,
-                                         keep=keep)
-            return (rounds if count_real_teams(rounds) >= 2 else []), None
-        meta = LEAGUES[league]
-        for season_type in (5, 6):
-            window = http_json(
-                f"https://sports.core.api.espn.com/v2/sports/{meta['sport']}/leagues/"
-                f"{meta['path']}/seasons/{year}/types/{season_type}", timeout)
-            start, end = parse_iso(window.get("startDate") or ""), \
-                parse_iso(window.get("endDate") or "")
-            if not start or not end:
-                continue
-            day = start.date()
-            while day <= end.date():
-                events.extend(parse_scoreboard(
-                    fetch_first(api.scoreboard(league, day=day), timeout)))
-                day += timedelta(days=1)
-        rounds = bracket_from_events(events, league, CBASE_ROUNDS, namer=cbase_round)
-        return (rounds if count_real_teams(rounds) >= 2 else []), None
+        for season in playoff_years(league):
+            if old(season):
+                break
+            rounds = oneshot_season_bracket(api, league, season, timeout, config)
+            if count_real_teams(rounds) >= 2:
+                return rounds, None
+        return [], None
     except Exception as exc:  # noqa: BLE001 - the command line should not traceback
         return [], f"Could not fetch the bracket: {exc}"
 
@@ -270752,13 +270555,7 @@ def run_oneshot(config, args):
             return 0
 
         if args.standings:
-            data = fetch_first(api.standings(league), timeout)
-            year = standings_unplayed(data) if league in BETTING_LEAGUES else None
-            if year:
-                try:
-                    data = fetch_first(api.standings(league, season=year - 1), timeout)
-                except Exception:  # noqa: BLE001 - keep the empty table then
-                    pass
+            data = played_standings(api, league, timeout)
             if args.json:
                 json.dump(data, sys.stdout, indent=2)
                 return 0
