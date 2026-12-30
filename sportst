@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.65.1"
+VERSION = "8.65.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -53329,7 +53329,8 @@ HELP_TEXT = [
           "is shown as the cursor comes to it, enter keeps it, esc puts it back (a click on "
           "the style's name too)"),
     ("j / k, J / K", "in a style: the next / previous game (↑ ↓ too: on Square Off a row of "
-                     "cards) · the next / previous page of games"),
+                     "cards) · the next / previous page of games. In college football's Bowl "
+                     "Season the results run from the newest back to the oldest"),
     ("PgDn, PgUp", "in a style: on to Top Billing, then to the list, with every line and record "
                    "and the picked game in full; PgUp from its top, or esc, goes back"),
     ("Top Billing", "one PgDn behind a style (8.58.0): the week's or the day's games in the order "
@@ -143171,10 +143172,11 @@ def sb_start(event):
     return when.astimezone() if when else None
 
 
-def sb_order(events, league):
+def sb_order(events, league, bowls=False):
     """The games as one turns to them, each group as the board has it (your teams
     first, then by the start): those on, those to come, those that are over and
-    those called off. Of a tournament that is over, the last game first."""
+    those called off. Of a tournament that is over, the last game first; in college
+    football's Bowl Season (`bowls`) the newest result first (8.65.2)."""
     def group(event):
         return 3 if sb_void(event) else {"in": 0, "pre": 1}.get(event.get("state"), 2)
     if is_olympic(league) and events and all(group(event) > 1 for event in events):
@@ -143182,7 +143184,11 @@ def sb_order(events, league):
         if None not in starts:
             events = [event for _, _, event in sorted(
                 zip(starts, range(len(events)), events), key=lambda one: -one[0].timestamp())]
-    return sorted(events, key=group)
+
+    def newest(event):
+        start = sb_start(event) if group(event) == 2 else None
+        return group(event), -start.timestamp() if start else 0.0
+    return sorted(events, key=newest if bowls else group)
 
 
 # -- the players on a page: {"id", "side", "name", "short", "jersey", "head", "number", "label",
@@ -146813,7 +146819,8 @@ def info_sb(league, style):
         marks.append(("a gold number", "the team's rank"))
     return [(title, rows + marks + [("★", "one of your teams")]), ("In every style", [
         _p("The games being played come first, then those to come, then the finals; your teams "
-           "first in each."),
+           "first in each." + (" In the Bowl Season the results run from the newest back to the "
+                               "oldest." if league == "cfb" else "")),
         ("j / k", "the next / previous game; a click picks one, a second opens it"),
         ("J / K", "the next / previous page, where there is more than one"),
         ("enter, Z", "the scouting report or the box score; the Game Center"),
@@ -241968,6 +241975,10 @@ class App:
         return bool(self.week_mode and LEAGUES[self.league]["week_based"]) or \
             self.week_span()
 
+    def bowl_season(self):
+        """Whether the board has college football's bowls, six weeks of games in one list."""
+        return self.league == "cfb" and self.seasontype == 3 and self.week_view()
+
     def step_name(self):
         """What h / l step by on the game tabs: a week or a day."""
         return "week" if self.week_view() else "day"
@@ -246739,6 +246750,8 @@ class App:
             return
         if self.sb_more == self.league and self.fronts["bill"].draw(top, height, width):
             return                                                          # 8.58.0
+        if self.bowl_season():                      # 8.65.2: the list as the styles have it
+            self.events = sb_order(self.events, self.league, True)
         self.sync_selection()
 
         caption = self.period_caption()
@@ -248196,7 +248209,7 @@ class App:
             self.draw_lines_box(top, height, width, self.period_caption(),
                                 [Line().add("Loading…", "dim")])
             return True
-        listed, self.events = self.events, sb_order(self.events, league)
+        listed, self.events = self.events, sb_order(self.events, league, self.bowl_season())
         self.sync_selection()
         self.palette.logo_begin(("sb", style, league))
         try:
