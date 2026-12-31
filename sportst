@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.66.1"
+VERSION = "8.66.2"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -2268,7 +2268,7 @@ LEAGUES = {
         "regulation": 4,
         "week_based": True,
         "weeks": {1: 4, 2: 18, 3: 5},
-        "seasontype_names": {1: "Pre", 2: "Week", 3: "Post", 4: "Pro Bowl"},
+        "seasontype_names": {1: "Pre", 2: "Week", 3: "Post", 4: "Off-season"},
         "groups": None,
         "limit": 100,
     },
@@ -2281,7 +2281,7 @@ LEAGUES = {
         "regulation": 4,
         "week_based": True,
         "weeks": {1: 1, 2: 16, 3: 1},
-        "seasontype_names": {1: "Pre", 2: "Week", 3: "Bowls"},
+        "seasontype_names": {1: "Pre", 2: "Week", 3: "Bowls", 4: "Off-season"},
         "groups": "80",
         "limit": 400,
     },
@@ -5042,8 +5042,7 @@ class HockeyTech:
 # -- the Olympics, through Wikipedia ------------------------------------------
 
 WIKI_BASE = "https://en.wikipedia.org/wiki/"
-WIKI_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) sportst/" + VERSION +
-              " (terminal scoreboard; personal use)")
+WIKI_AGENT = SPORTST_AGENT      # 8.66.2: its rules are against a program that says it is a browser
 WIKI_DIR = os.path.join(CACHE_DIR, "wiki")
 OLYMPIC_LINK = re.compile(
     r"^(.+?) at the (\d{4}) (Summer|Winter) (?:Olympics|Olympic Games)(?: – (.+))?$")
@@ -5777,6 +5776,7 @@ def milb_roster(team_id, timeout=15):
                                             or person.get("birthCountry") or "")) if x)
         groups.setdefault(kind, []).append({
             "id": str(person.get("id") or ""), "fullName": name, "displayName": name,
+            "lastName": clean(person.get("useLastName") or person.get("lastName") or ""),
             "shortName": short_name(name), "jersey": clean(row.get("jerseyNumber") or ""),
             "position": {"abbreviation": clean(dig(row, "position", "abbreviation",
                                                    default="") or ""),
@@ -7983,6 +7983,17 @@ def event_when(event, with_zone=False):
             pass
     here = when.astimezone()
     return strf(here, "%a %b %-d, %-I:%M %p") + (f" {zone_name(here)}" if with_zone else "")
+
+
+def status_words(comp):
+    """What stands beside a game in a plain page's title: ESPN's own word, and for a game to come
+    when it starts here (8.66.2), as everywhere else; ESPN's word has it in Eastern time."""
+    kind = dig(comp, "status", "type", default={}) or {}
+    said = clean(kind.get("shortDetail") or "")
+    if (kind.get("state") or "pre") != "pre" or not re.search(r"\d:\d\d", said):
+        return said
+    return event_when({"date": comp.get("date"),
+                       "time_tba": comp.get("timeValid") is False}) or said
 
 
 def status_text(event):
@@ -15092,6 +15103,10 @@ SYNC_BEGIN, SYNC_END = b"\x1b[?2026h", b"\x1b[?2026l"   # synchronized output (7
 # frame go itself, between two commands, before what it writes past curses (a heavy
 # page's pictures) would fill that buffer: the words are whole by then, and the
 # pictures follow them as that Kitty showed them anyway.
+# 8.66.2: the same reader loses the ESC of a frame's first command where one of its
+# reads ends right behind it, and prints the rest of that command ("7", "12;40H").
+# It does so only while nothing of the frame is kept yet: so there a frame begins
+# with a filler, a zero byte, which no terminal shows.
 KITTY_HOLDS_ALL = (0, 33)       # the first Kitty to hold a frame of any weight
 HELD_MOST = 1024 * 1024         # what an older one holds, in bytes
 HELD_SPARE = 64 * 1024          # of them kept free
@@ -21358,7 +21373,7 @@ def summary_header_lines(summary, league, width):
     away, home = summary_teams(summary)
     if not away or not home:
         return [Line().add("No header data.", "dim")]
-    status = dig(comp, "status", "type", "shortDetail", default="") or ""
+    status = status_words(comp)
     state = dig(comp, "status", "type", "state", default="pre")
     style = {"in": "live", "post": "final"}.get(state, "dim")
 
@@ -26443,6 +26458,35 @@ def chances_in_order(summary):
         summary["winprobability"] = [rows[index] for _, index in sorted(order)]
 
 
+# a play that can't turn a football game by itself, in ESPN's words for it
+FOOTBALL_ROUTINE = re.compile(r"(?i)^(?:rush|pass reception|pass incompletion|punt|kickoff)$")
+
+
+def football_chances_right(summary):
+    """8.66.2: a run of two yards or a punt can have a chance to win of its own in ESPN's list,
+    twenty points off or none at all, with the next play's back where it was: the charts had a
+    spike, and the plays that swung a game most were these two. It is left out."""
+    rows = [row for row in summary.get("winprobability") or [] if isinstance(row, dict)]
+    plays = {str(play.get("id")): play for play in game_plays(summary)}
+
+    def routine(row):
+        play = plays.get(str(row.get("playId"))) or {}
+        kind = clean(dig(play, "type", "text", default="") or "")
+        if not FOOTBALL_ROUTINE.search(kind) or play.get("scoringPlay") or play.get("isTurnover"):
+            return False
+        return kind.lower() in ("punt", "kickoff") or (
+            dig(play, "start", "down") in (1, 2) and abs(_num(play.get("statYardage")) or 0) < 10)
+    out = set()
+    for index in range(1, len(rows) - 1):
+        was, here, then = [row.get("homeWinPercentage") for row in rows[index - 1:index + 2]]
+        if all(isinstance(one, (int, float)) for one in (was, here, then)) and \
+                min(abs(here - was), abs(here - then)) > 0.12 and abs(then - was) < 0.06 and \
+                index - 1 not in out and routine(rows[index]):
+            out.add(index)
+    if out:
+        summary["winprobability"] = [row for index, row in enumerate(rows) if index not in out]
+
+
 def prepare_summary(summary, league):
     """Fill in what a sport's summary leaves out or has wrong, once: soccer has
     rosters with per-player stats but no box score."""
@@ -26498,6 +26542,7 @@ def prepare_summary(summary, league):
             football_points_after(summary)
             football_ball_time(summary)
             football_drive_now(summary)
+            football_chances_right(summary)
         elif is_baseball(league):
             baseball_left_on(summary)
         elif sport_of(league) == "basketball":
@@ -26559,7 +26604,7 @@ def game_strip(summary, league, width):
     if not away or not home:
         return [Line().add("No header data.", "dim")]
     state = dig(comp, "status", "type", "state", default="pre")
-    status = clean(dig(comp, "status", "type", "shortDetail", default="") or "")
+    status = status_words(comp)
     wide = width >= 90
     unplayed = state == "post" and not any(_int(team["score"]) for team in (away, home)) and \
         not dig(comp, "status", "type", "completed", default=True)
@@ -31732,6 +31777,11 @@ def cbase_round(headline):
     if "super regional" in low:
         return "Super Regionals"
     return "Regionals"
+
+
+def no_pro_bowl(headline):
+    """Whether a game of the NFL's playoff weeks is one of the bracket's (8.66.2)."""
+    return "pro bowl" not in headline.lower()
 
 
 def bracket_from_events(events, league, rounds, seeds=None, keep=None, namer=None,
@@ -38919,6 +38969,39 @@ def _an_bet_info(outcome):
     return (tickets or 0.0, money or 0.0)
 
 
+# 8.66.2: {ESPN's name of a football league: (the season, {its part: {week: what it is called}})},
+# off the calendar in every scoreboard's answer: the weeks are not the same each year. The NFL's
+# playoffs were five up to the 2025 season, the Pro Bowl's among them, and are four in 2026;
+# college football's regular season has 15 or 16
+SEASON_WEEKS = {}
+# the weeks the NFL's playoffs are asked for: the Super Bowl's is one of the last two, and the other
+# has the Pro Bowl or nothing
+NFL_POST_WEEKS = 1, 2, 3, 4, 5
+
+
+def learn_weeks(data):
+    """Keeps the weeks of the season a football scoreboard's answer is from (SEASON_WEEKS)."""
+    node, weeks = dig(data, "leagues", 0, default={}) or {}, {}
+    for part in node.get("calendar") or []:
+        for week in (part.get("entries") or []) if isinstance(part, dict) else ():
+            kind, number = _int(part.get("value")), _int(dig(week, "value"))
+            if kind and 0 < number < 100:       # (the Playoff is a "week 999" of the bowls)
+                weeks.setdefault(kind, {})[number] = clean(dig(week, "label", default="") or "")
+    name, year = node.get("slug") or "", _int(dig(node, "season", "year"))
+    if weeks and name and year >= SEASON_WEEKS.get(name, (0, {}))[0]:
+        SEASON_WEEKS[name] = year, weeks
+
+
+def season_weeks(league, kind):
+    """{week: what it is called}, of a part of a football season; {} while that is not known."""
+    return SEASON_WEEKS.get(LEAGUES[league]["path"], (0, {}))[1].get(kind) or {}
+
+
+def last_week(league, kind):
+    """The number of the last week a part of a football season has."""
+    return max(season_weeks(league, kind), default=LEAGUES[league]["weeks"].get(kind, 1))
+
+
 def scoreboard_week(data):
     """(season year, week, season type) of a football week's scoreboard
     (8.21.1), each None where it does not say. The week and its season type
@@ -38934,6 +39017,7 @@ def scoreboard_week(data):
 
     if not isinstance(data, dict):
         return None, None, None
+    learn_weeks(data)
     year = whole(dig(data, "leagues", 0, "season", "year")) or \
         whole(dig(data, "season", "year"))
     week = whole(dig(data, "week", "number"))
@@ -43673,6 +43757,16 @@ def kim_bubble(text_lines, width, height=None, scroll=0, reveal=None, tail_row=N
     return out
 
 
+def week_told(league, week, kind):
+    """What a football week is called: 'Week 17', 'Bowl Season', 'Wild Card' (8.66.2: the
+    postseason counts from 1 again, and its games stood under 'Week 1')."""
+    if not week:
+        return "This week"
+    if kind == 1:                               # (the NFL's first has the Hall of Fame Game)
+        return season_weeks(league, 1).get(week) or f"Preseason Week {week}"
+    return sb_title(league, None, (), None, True, (kind, week))[0].title()
+
+
 def kim_gather_sync(league, config, timeout, days=KIM_DAYS):
     """Everything Ask Kim reads, fetched now (for sportst --kim)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -43685,7 +43779,7 @@ def kim_gather_sync(league, config, timeout, days=KIM_DAYS):
     if meta["week_based"]:
         data = fetch_first(api.scoreboard(league, groups=groups), timeout)
         season, week, stype = scoreboard_week(data)       # 8.21.1
-        label = f"Week {week}" if week else "this week"
+        label = week_told(league, week, stype)
         board = None
         if sources and league in AN_LEAGUES:
             try:
@@ -54613,7 +54707,8 @@ def nickname(team):
         # ('Inter Miami CF'), go by the short one ('Miami')
         return clean(team["short"])
     if location and name.lower().startswith(location.lower() + " "):
-        return name[len(location) + 1:]
+        nick = name[len(location) + 1:]
+        return location if nick.lower() == "all-stars" else nick    # 8.66.2: 'American'
     return name.split()[-1] if name.split() else team.get("abbr", "")
 
 
@@ -55922,6 +56017,11 @@ def espn_game_days(league, month_iso, groups=None, timeout=15):
     params = {"dates": f"{year}{month:02d}" if football else f"{year}{month:02d}15"}
     if not football:
         params["limit"] = "1"
+    else:
+        # 8.66.2: a month of football is whole with a part of the season named, any of them. Without
+        # it ESPN looked in the part that is on: from the first bowl on every month of college
+        # football's autumn was answered with the bowls, and the calendar said "no games" there
+        params.update(seasontype="2", limit="400")
     if groups:
         params["groups"] = str(groups)
     tail = f"{meta['sport']}/{meta['path']}/scoreboard?" + urllib.parse.urlencode(params)
@@ -55941,10 +56041,11 @@ def espn_game_days(league, month_iso, groups=None, timeout=15):
         days.update(entries)
     else:
         start = str(league_node.get("calendarStartDate") or "")[:10]
-        end = str(league_node.get("calendarEndDate") or "")[:10]
+        end = str(league_node.get("calendarEndDate") or "")
         try:
             day = Date.fromisoformat(start)
-            last = Date.fromisoformat(end)
+            # 8.66.2: the end is midnight in Los Angeles, 07:59 or 06:59 of the day after here
+            last = Date.fromisoformat(end[:10]) - timedelta(days="00" <= end[11:13] < "12")
         except ValueError:
             return {"days": []}
         skip = set(entries)
@@ -65167,6 +65268,13 @@ def team_rosters(league):
     return league not in ("cbase", "csoft") and not is_olympic(league)
 
 
+def roster_last(item):
+    """A player's last name as the feed itself has it: 'Eriksson Ek'; '' of one who goes by a
+    single name ('João Pedro'), None where it says nothing (8.66.2)."""
+    last, first = (clean(item.get(key) or "") for key in ("lastName", "firstName"))
+    return last or ("" if first and first == clean(item.get("displayName") or "") else None)
+
+
 def roster_player(item):
     """One player of an ESPN roster: who he is and the bio the roster carries."""
     position = item.get("position") or {}
@@ -65182,6 +65290,7 @@ def roster_player(item):
             break
     return {"id": str(item.get("id")),
             "name": clean(item.get("displayName") or item.get("fullName") or ""),
+            "last": roster_last(item),
             "jersey": clean(str(item.get("jersey") or "")),
             "pos": clean(position.get("abbreviation") or ""),
             "position": clean(position.get("displayName") or position.get("name") or ""),
@@ -78764,6 +78873,8 @@ SCOUT_EVEN = 0.10               # a gap (of the league) smaller than this: neith
 SCOUT_LEAD = 0.20               # one this big: a key to the game
 SCOUT_APART = 24000             # two teams' colours nearer than this look alike
 SCOUT_OLD_NEWS = 14             # days after which a headline is not news
+# scout_status of a player who can't play
+SCOUT_SITS = ("OUT", "INJURED LIST", "INJURED RESERVE", "SUSPENDED")
 SCOUT_WARN = "#FF9E3D"          # in doubt, and what to watch
 SCOUT_DOUBT = ("DOUBTFUL", "QUESTIONABLE", "DAY TO DAY", "PROBABLE")
 # what the styles say of a game besides its score and clock, from the event
@@ -78911,9 +79022,9 @@ class ScoutFacts:
         self.keys = self.find_keys()
         self.folk = {side: scout_people(self, side) for side in self.team}
         self.starters = {side: self.starter(side) for side in self.team}
-        self.best = {side: scout_best(self, side) for side in self.team}
         self.hurt = {side: self.injured(side) for side in self.team}
-        self.news = {side: self.headlines(side) for side in self.team}
+        self.best = {side: scout_best(self, side) for side in self.team}
+        self.news = self.told_once({side: self.headlines(side) for side in self.team})
         # both sides' headlines in one list, as n / N go through them
         self.stories = [item["article"] for side in ("away", "home") for item in self.news[side]]
         self.picked = None          # the one they are on
@@ -79197,7 +79308,7 @@ class ScoutFacts:
                 str(game.get("id")) != ident and str(game.get("date") or "") < before]
             games = games or self.tournament(side, before)
             five = not games and self.listed(side, before)
-            games = games or five
+            games = (games or five) if not self.outside(side) else []
             have = {game["id"] for game in games}
             extra = [game for game in self.playoff(side, before) if game["id"] not in have]
             games = sorted(games + extra, key=lambda game: str(game["date"]))
@@ -79220,6 +79331,14 @@ class ScoutFacts:
             begun = re.search("[1-9]", said) if said else self.olympic or games and not older
             self.said[side] = self.standing(side, clean(data.get("standing") or "")) \
                 if begun else ""
+
+    def outside(self, side):
+        """Whether a side is a school from outside the division (8.66.2): it has no record while the
+        other has played for weeks. ESPN has only its games with schools of the division, so it
+        came in as "lost the last", 390 days ago."""
+        other = str(self.team[OTHER_SIDE[side]].get("record") or "")
+        return self.league in COLLEGE_LEAGUES and not self.team[side].get("record") and \
+            sum(map(int, re.findall(r"\d+", other))) > 4
 
     def past(self, ident, date, opp, us, them, letter, home, neutral=False, detail="",
              rank=None):
@@ -79606,12 +79725,25 @@ class ScoutFacts:
         for ident, name, short, pos, status in found:
             if name not in out:
                 share, note = scout_worth(self, side, ident, name)
-                out[name] = {"name": name, "short": short, "pos": pos, "share": share,
+                out[name] = {"id": ident, "name": name, "short": short, "pos": pos, "share": share,
                              "tag": scout_status(status), "note": note}
         order = {"OUT": 0, "INJURED LIST": 1, "INJURED RESERVE": 1, "SUSPENDED": 1, "DOUBTFUL": 1,
                  "QUESTIONABLE": 2, "DAY TO DAY": 2, "PROBABLE": 3}
         return sorted(out.values(), key=lambda one: (-round(one["share"], 2),
                                                      order.get(one["tag"], 4), one["name"]))
+
+    def can_play(self, side):
+        """A side's players without those listed as out of a game to come (8.66.2: a star who sits
+        stood among the ones to watch), but for the pitcher or goalie listed to start; all of them
+        where nobody would be left."""
+        folk = self.folk[side]
+        if self.state != "pre":
+            return folk
+        gone = {who for one in self.hurt[side] if one["tag"] in SCOUT_SITS
+                for who in (one["id"], one["name"]) if who}
+        listed = (self.starters[side] or {}).get("person")
+        return [person for person in folk if person is listed or
+                not gone & {person["id"], person["name"]}] or folk
 
     def lists_injuries(self):
         """Whether the league's injuries are published at all (ESPN lists none
@@ -79629,7 +79761,27 @@ class ScoutFacts:
             if when and (datetime.now(timezone.utc) - when).days <= SCOUT_OLD_NEWS:
                 out.append({"head": clean(article.get("headline") or ""), "age": _age(stamp),
                             "article": dict(article, team_abbr=self.abbr[side])})
-        return out[:max(0, int(self.sources.get("headlines") or 0))]
+        return out
+
+    def told_once(self, news):
+        """{side: its headlines, as many as `sources` has}. A story about both sides stands under
+        the one it names first, else under the visitors (8.66.2: the day's preview led both lists,
+        and each side's last word was the other's)."""
+        heads = {side: {item["head"] for item in items} for side, items in news.items()}
+        both, most = heads["away"] & heads["home"], int(self.sources.get("headlines") or 0)
+        words = {side: set(re.findall(r"\w{4,}", clean(team.get("name") or team.get("full") or "")))
+                 for side, team in self.team.items()}
+
+        def named(side, head):
+            names = words[side] - words[OTHER_SIDE[side]] | {
+                self.main[side], self.sub[side], clean(self.team[side].get("short") or ""),
+                "Los Angeles" if self.sub[side] == "LA" else ""}
+            return min([head.find(name) for name in names if name and name in head] or [len(head)])
+
+        def whose(head):
+            return "home" if named("home", head) < named("away", head) else "away"
+        return {side: [item for item in items if item["head"] not in both or
+                       whose(item["head"]) == side][:max(0, most)] for side, items in news.items()}
 
     # -- who is favoured ------------------------------------------------------------
 
@@ -80020,7 +80172,7 @@ def scout_best(facts, side):
     """A side's leaders by category, the ones the sport talks about first
     ([scout_leader]): the pitcher listed to start before them, the goalie
     listed to start for the busiest one."""
-    folk, out, starter = facts.folk[side], [], facts.starters[side]
+    folk, out, starter = facts.can_play(side), [], facts.starters[side]
     most = {name: max([scout_level(person, stat) for person in folk] + [0]) for name, stat in (
         ("often", "gamesPlayed"), ("goalie", "saves"), ("bat", "batting.atBats"),
         ("arm", "pitching.innings"))}
@@ -80055,7 +80207,7 @@ def scout_best(facts, side):
 
 def scout_watch(facts, side, count=3):
     """The players to watch: a side's leaders, each once, and where it leans on
-    fewer of them the next best in the first category."""
+    fewer of them the next best in the first category; nobody who is out."""
     out, seen = [], set()
     for item in facts.best[side]:
         if item["person"]["id"] not in seen and len(out) < count:
@@ -80066,7 +80218,7 @@ def scout_watch(facts, side, count=3):
     if sheet and len(out) < count and first in ("PASSING", "POINTS", "AVERAGE", "GOALS"):
         cat, names, unit, one, _, low, wanted = sheet
         rank = ("batting.OPS",) if first == "AVERAGE" else names
-        pool = [person for person in facts.folk[side]
+        pool = [person for person in facts.can_play(side)
                 if person["id"] not in seen and scout_stat(person, *names)
                 and scout_level(person, *rank) > 0]
         pool.sort(key=lambda person: -scout_level(person, *rank))
@@ -87116,6 +87268,8 @@ def cut_order(league, teams):
         return sorted(teams, key=lambda t: (-t["inside"], -t["pct"]))
     if league in ("nfl", "ahl", "cfb", "chky") and all(t["seed"] for t in teams):
         return sorted(teams, key=lambda t: (t["seed"], -t["pct"]))
+    if league == "milb":                        # those level stay as baseball's own table has them
+        return sorted(teams, key=lambda t: -t["pct"])
     return sorted(teams, key=lambda t: (-t["pct"], t["seed"] or 99, -t["w"]))
 
 
@@ -90656,7 +90810,8 @@ def pl_drive_end(facts, drive):
     if drive["live"] or not scores:
         low, kick = drive["result"].lower(), next(
             (play.kind for play in plays if play.spot["base"] == "blocked"), "")
-        if low == "end of half" and plays and plays[-1].number > 3:     # ESPN has no other word
+        if low in ("end of half", "end of quarter") and plays and plays[-1].number > 3:
+            # ESPN has no other word (8.66.2: or, of some games, the second one)
             low = "end of game" if facts.state == "post" and drive is facts.groups[-1] else \
                 "end of 4th"
         if not low and any(_int(dig(play.raw, "start", "down")) == 0 and "two point" in
@@ -134868,7 +135023,9 @@ def gt_court_name(court, room=99):
         court = re.sub(
             r"(?i)^(?:court|estadio|cancha|pista|stade|centre court|center court)\s+(?=\D)", "",
             court)
-    return court if len(court) <= room else court.split(" ")[-1]
+    last = court.split(" ")[-1]
+    return (court if len(court) <= room else
+            f"{court[0]}. {last}" if last.lower() == "court" else last)      # 8.66.2: "M. Court"
 
 
 def gt_stage(stage, event=None):
@@ -144128,7 +144285,8 @@ SB_CHANNELS = {
 
 
 # the NFL's playoffs, by ESPN's week
-SB_ROUNDS = {1: "WILD CARD", 2: "DIVISIONAL ROUND", 3: "CONFERENCE FINALS", 5: "SUPER BOWL"}
+SB_ROUNDS = {1: "WILD CARD", 2: "DIVISIONAL ROUND", 3: "CONFERENCE FINALS", 4: "SUPER BOWL",
+             5: "SUPER BOWL"}                   # (the fourth was the Pro Bowl's up to 2025)
 SB_REST = 0.35              # how long the pick rests on a game before its summary is asked for
 SB_FIRST = 0.6              # how long the first page of a board waits for its logos
 SB_AHEAD = 60.0             # how long after a move the page the next one makes is kept ready
@@ -144929,6 +145087,8 @@ def sb_note(game):
                 words.replace(" U23", "")
         return re.sub(r"^(\D+ )?\d{4} (Olympic )?((?:Men|Women)'s \w+)", r"\3",
                       re.sub(r"\s+[-–]\s+", " · ", words))
+    if not words and game.sport == "soccer":    # 8.66.2: 'MLS, Eastern Conference - Final'
+        words = clean(game.board.get("altGameNote") or "").partition(", ")[2]
     words = re.sub(r"\s+(Rescheduled|Presented) .*$", "", re.sub(r"\s+", " ", words)).strip()
     found = re.match(r"College Football Playoff (First Round|Quarterfinal|Semifinal|"
                      r"National Championship)", words)
@@ -144993,9 +145153,10 @@ def sb_title(league, now, starts, day, span, week, live=False):
     if span and LEAGUES[league]["week_based"]:
         kind, number = week
         if kind == 3:
-            return "BOWL SEASON" if league == "cfb" else SB_ROUNDS.get(number, "THE PLAYOFFS"), \
-                whole
-        return ("PRESEASON" if kind == 1 else "PRO BOWL" if kind == 4 else
+            return "BOWL SEASON" if league == "cfb" else "PRO BOWL" if "pro bowl" in season_weeks(
+                league, kind).get(number, "").lower() else SB_ROUNDS.get(
+                    number, "THE PLAYOFFS"), whole
+        return ("PRESEASON" if kind == 1 else "OFF-SEASON" if kind == 4 else
                 f"WEEK {number}" if number else "THIS WEEK"), whole
     if span:
         first = week_of(day)
@@ -145434,10 +145595,21 @@ def sb_outlined(patch, ground, always, reach, phosphor=None):
         tones = {}
         for found in re.finditer(b"\1", b"".join([row.to_bytes(w, "little") for row in edges])):
             i = found.start() * 4
-            tone = data[i] >> 3 << 3, data[i + 1] >> 3 << 3, data[i + 2] >> 3 << 3
+            tone = data[i], data[i + 1], data[i + 2]
             tones[tone] = tones.get(tone, 0) + 1
-        lost = sum(many for tone, many in tones.items() if sb_apart(sb_hex(tone), ground) < 1.9)
-        if lost <= sum(tones.values()) * 0.27:
+
+        def lost(less):
+            """How much of the edge the ground swallows, its colours taken in steps of eight."""
+            steps = {}
+            for tone, many in tones.items():
+                step = tuple([max(0, level - less) >> 3 << 3 for level in tone])
+                steps[step] = steps.get(step, 0) + many
+            return sum(many for step, many in steps.items()
+                       if sb_apart(sb_hex(step), ground) < 1.9)
+        # 8.66.2: a shade darker as well: where the edge's colour lies on the border of a step,
+        # a rounding decided whether the logo has its line
+        many = sum(tones.values())
+        if lost(0) <= many * 0.27 and lost(1) <= many * 0.6:
             return patch
     wide, tall, spots = w + 2 * reach, h + 2 * reach, {}
     for a in range(-reach, reach + 1):
@@ -147908,12 +148080,37 @@ OV_NATION = {"NOR": "BA0C2F", "ITA": "1D7A46", "USA": "24407F", "NED": "E0661B",
              "AUS": "1C6B45", "GBR": "273C7D", "AUT": "C8102E", "SUI": "C8202E", "KOR": "2B4FA0"}
 OV_DAYS = {(12, 25): "CHRISTMAS DAY", (12, 24): "CHRISTMAS EVE", (1, 1): "NEW YEAR'S DAY",
            (12, 31): "NEW YEAR'S EVE", (7, 4): "THE FOURTH OF JULY"}
-OV_TITLES = re.compile(     # what a game for the title is called, and one on the way there
-    r"national championship|super bowl|world series|stanley cup final|nba finals|wnba finals|"
-    r"gold medal|mls cup|title game|championship game")
-OV_ROUNDS = re.compile(
-    r"cfp|playoff|semifinal|quarterfinal|wild card|divisional|conference (?:final|semi)|round|"
-    r"elimination|super regional|world series|final four|sweet|elite|calder|series|group|qualif")
+# what a game is played for, by the words of its note (sb_note) and the points it has for that over
+# a game of the season's: the first that fits counts. 8.66.2: a step to a title is worth more than
+# the one before it, in every league; until then a conference's final had fewer than its semifinal,
+# the pros' conference finals and baseball's October next to none, and a tournament of November
+# with "Series" in its name as many as a playoff game.
+OV_ASIDE = r"\b(?:nba cup|commissioner's cup|nit|wbit|crown|fcs|triple-a)\b"
+OV_LAST = r"\b(?:championship(?: game| series)?|finals?)$"
+OV_STAGES = tuple((points, re.compile(words)) for points, words in (
+    (12, r"all-star|pro bowl"),
+    # a cup within a season, the spring's other tournaments, the second divisions'
+    (16, OV_ASIDE + ".*" + OV_LAST), (10, OV_ASIDE + r".*\b(?:semi|quarter)final"), (3, OV_ASIDE),
+    # the title, and the steps to it
+    (32, r"cfp semifinal|\b(?:final|frozen) four|semifinals? · national championship"),
+    (40, r"national championship|super bowl|^world series|college world series championship|"
+         r"stanley cup final|nba finals|gold medal|mls cup|calder cup final"),
+    (32, r"\b[an]fc championship|\b[an]lcs\b|\bleague championship series|college world series|"
+         r"\b(?:east|west|(?:eastern |western )?conference)(?: ·)? finals?\b"),
+    (28, r"cfp quarterfinal|divisional|\b[an]lds\b|division series|\belite|super regional|"
+         r"\b(?:east|west|(?:eastern |western )?conference)(?: ·)? semi|"
+         r"^(?:east|west) (?:2nd|second) round"),
+    (24, r"cfp|wild card|\b[an]lwc\b|\bsweet|^(?:east|west) (?:1st|first) round|bronze medal|"
+         r"calder|nba play-in|\bregion(?:al)?\b.*(?:round|elimination)"),
+    (20, r"\bregional\b|first four"),
+    # a show game of a season's: outdoors, in a cornfield
+    (9, r"winter classic|heritage classic|stadium series|field of dreams"),
+))
+# and of a tournament that is not named there: its final, its semifinals, a quarterfinal, the
+# rounds before them. A league's own playoffs, a college conference's, one within the season
+OV_STEPS = ((40, OV_LAST), (32, "semifinal"), (28, "quarterfinal"),
+            (24, r"\bround\b|playoff|play-in|elimination|group|qualif|\bseries (?:tied )?\d"))
+OV_WORTH = {"own": (40, 32, 28, 24), "conference": (16, 12, 10, 8), "season": (9, 6, 5, 3)}
 OV_FINALS = re.compile(r"\b(?:championship(?: game)?|finals?)$", re.I)
 # how close a game is close, by sport, and what that is called
 OV_CLOSE = {"football": (8, "ONE SCORE"), "basketball": (5, ""), "hockey": (1, "ONE GOAL"),
@@ -148080,20 +148277,32 @@ def ov_others(data, known, on):
             ov_big(raw) or on and dig(raw, "status", "type", "state") == "in")]})
 
 
+def ov_host(game):
+    """Whose tournament it is that a game's note does not say: the league's "own" (soccer's, the
+    WNBA's, the Games'), a college "conference"'s, or one of the "season"'s first weeks."""
+    if game.league not in COLLEGE_LEAGUES:
+        return "own"
+    month = game.start.month if game.start else 3
+    return "season" if game.league != "cfb" and month in (10, 11, 12, 1) else "conference"
+
+
 def ov_stage(game):
     """What a game is played for: (how much more it matters for it, the words)."""
     note = game.note or ""
     low, words = note.lower(), note.replace(" · ", ", ").replace('"', "'").upper()
-    if "all-star" in low:
-        return 12, words
-    if OV_TITLES.search(low) and "semifinal" not in low:
-        return 40, words
-    if OV_ROUNDS.search(low):
-        return 24, words
-    if OV_FINALS.search(note):                  # a conference's, a cup's
-        return 16, words
-    if "bowl" in low:
-        return 9, words
+    low = re.sub(r" · game \d.*$", "", low)             # (of a series)
+    points = next((points for points, some in OV_STAGES if some.search(low)), None)
+    if points is None:
+        host = ov_host(game)
+        # ("Baha Mar Championship" is a tournament, and one of its games no final)
+        said = low.rpartition(" · ")[2] if host == "season" and " · " in low else \
+            "" if host == "season" else low
+        step = next((n for n, (_, some) in enumerate(OV_STEPS) if re.search(some, said)), None)
+        points = 9 if step is None and "bowl" in low and game.league == "cfb" else \
+            OV_WORTH[host][step] if step is not None else 0
+    points = min(points, 9) if game.league == "milb" else points
+    if points > 3:
+        return points, words
     return (3, "") if words and len(words) < 34 else (0, "")
 
 
@@ -148184,7 +148393,9 @@ def ov_weigh_game(one, heat):
     """ov_weigh for a game: its heat, and the reasons, the best first."""
     game, (points, stage) = one.game, ov_stage(one.game)
     ranks = [team.rank for team in (game.away, game.home) if team.rank and team.rank <= 25]
-    heat += points + 12 * (len(ranks) == 2) + sum(max(0.0, 7 - rank * 0.28) for rank in ranks)
+    # (in a national tournament the numbers are seeds, and nearly every game has two)
+    high = sum(max(0.0, 7 - rank * 0.28) for rank in ranks)
+    heat += points + (high / 2 if points >= 20 else high + 12 * (len(ranks) == 2))
     word = "VS" if game.event.get("neutral") else "AT"          # 8.63.3: a bowl is at nobody's
     both = f"NO. {game.away.rank} {word} NO. {game.home.rank}" if len(ranks) == 2 else ""
     if game.live:
@@ -148356,10 +148567,19 @@ class OvDay:
         return total
 
     def rests(self, league):
-        """Whether a league of teams is between two seasons."""
+        """Whether a league of teams is between two seasons: since 8.66.2 from its final on,
+        though the rail has it in season for some days more."""
         first = (self.coming(league) or [None])[0]
         return not is_solo(league) and not is_olympic(league) and not self.by.get(league) and \
-            not in_season(league, self.now.date()) and (not first or first.days() > 14)
+            (not in_season(league, self.now.date()) or self.won(league)) and \
+            (not first or first.days() > 14)
+
+    def won(self, league):
+        """Whether a league's last champions were crowned in these weeks (one that sportst does
+        not know itself has no day: it is off this season's own bracket)."""
+        last = (self.champs.get(league) or [None])[0]
+        return bool(last) and (not last["until"] or (
+            self.now.date() - Date.fromisoformat(last["until"])).days < MA_CROWNED)
 
     def today(self, row):
         """What a favourite (a row of `yours`) is in today, None for nothing."""
@@ -148588,6 +148808,7 @@ def ov_champs(league, today):
                 "abbr": letters, "color": color, "beat": beat,
                 "wins": tuple(map(int, wins.split("-"))) if wins else (),
                 "crown": OV_CROWNS.get(lg, "NATIONAL CHAMPIONS"),
+                "years": f"{season}-{until[2:4]}" if lg == "epl" else season,   # 8.66.2
                 "logo": HT_LOGO.format(ident) if lg == "ahl" else ""})
     return [row for row in _OV_CHAMPS.get(league) or [] if row["until"] <= today.isoformat()]
 
@@ -148600,7 +148821,7 @@ def ov_crowned(facts):
     return {"season": facts.year, "until": "", "id": team["id"], "main": team["main"],
             "sub": team["sub"], "abbr": team["abbr"], "color": team["color"],
             "beat": lost["main"] if lost else "", "wins": () if None in wins else wins,
-            "crown": OV_CROWNS.get(facts.league, "NATIONAL CHAMPIONS"),
+            "crown": OV_CROWNS.get(facts.league, "NATIONAL CHAMPIONS"), "years": str(facts.year),
             "logo": team["team"].get("logo") if facts.league == "ahl" else ""}
 
 
@@ -149818,7 +150039,7 @@ def ov_champions(day, league, room, deep):
         beat, wide = ov_beat(champ), room >= 26
         if len(rows) + 1 + bool(beat) > deep:
             break
-        at, year = (6, str(champ["season"])) if wide else (4, f"'{str(champ['season'])[-2:]}")
+        at, year = (6, champ["years"][-5:]) if wide else (4, f"'{champ['years'][-2:]}")
         town = f"{champ['sub']} " if wide and champ["sub"] and league not in COLLEGE_LEAGUES else ""
         rows.append([(0, year, SB_LAMP), (at, ov_trim(town + champ["main"], room - at), SB_WHITE)])
         if beat:
@@ -150106,6 +150327,9 @@ def ma_league(page, day, league, first, order, after):
     rest = [one for one in order if one is not first]
     after = [one for one in after if one is not first]
     rows, name = len(page.tops), "COMING UP" if page.main else "OPENING DAY"
+    one = (day.coming(league, 1) or [None])[0]
+    if not page.main and one and after and after[0].days() > one.days():
+        name = "THE DAYS AFTER"                 # 8.66.2: the only game of that day is above
     if not rest:
         ma_row(page, after, name, 0, rows=rows)
         return
@@ -150676,7 +150900,7 @@ def ma_between(page, day, league, x, y, w, h):
             f"{champ['main']} {champ['sub']}" if league in COLLEGE_LEAGUES else \
             f"{champ['sub']} {champ['main']}"
         for words, up, size, over, ink, brush, shadow in (
-                (f"{champ['season']} {champ['crown']}", 8.6, 1.35, 0.5, SB_GOLD, 19, 3),
+                (f"{champ['years']} {champ['crown']}", 8.6, 1.35, 0.5, SB_GOLD, 19, 3),
                 (name, 6.7, 3.3, 0.72, SB_WHITE, 21, 5),
                 (ov_beat(champ), 2.6, 1.1, 1.0, SB_SOFT, 18, 3)):
             page.paint(x + 3, foot - up, mid - lean * over - x - 4, size, words, ink, 0.0, brush,
@@ -150784,6 +151008,7 @@ MA_PACE = 4.5               # seconds between two pages made anew; fewer while a
 MA_HOLD = 2.5               # how long after a key the tiles keep their places
 MA_AHEAD = 60.0             # and how long the posters beside the pick are painted ahead
 MA_KEPT = 300               # how much of what was made of the answers is kept
+MA_CROWNED = 45             # how many days a season is over with its final, whatever the rail has
 MA_QUIET = 22               # with fewer games and events than this on a day the next ones count
 MA_DAYS = 6                 # how many of a league's next days are looked at
 MA_MAKE = {"f1": ov_f1, "nascar": ov_nascar, "pga": ov_golf, "tennis": ov_tennis}
@@ -150819,15 +151044,15 @@ class MaScreen:
     off the main thread, keeps what is picked and draws it. `drawn`: the page on the screen this
     frame, None with the lists up; `ready`: whether those lists have a page in front of them;
     `more`: whether they were asked for, as the tab's second page; `alone`: whether the league
-    on the rail has the page to itself; `loads`: whether the first page is still on its way;
-    `tells`: whether the i pop-up tells of the page. `most`: how much of what was made of the
-    answers is kept (once)."""
+    on the rail has the page to itself; `bare`: whether it has nothing to show there, and the
+    lists stand in; `loads`: whether the first page is still on its way; `tells`: whether the i
+    pop-up tells of the page. `most`: how much of what was made of the answers is kept (once)."""
 
     most = MA_KEPT
 
     def __init__(self, app):
         self.app, self.drawn, self.ready = app, None, False
-        self.more = self.alone = self.failed = self.tells = self.loads = False
+        self.more = self.alone = self.failed = self.tells = self.loads = self.bare = False
         self.league, self.since = "", 0.0       # whose page it is (None: every sport's)
         self.pick, self.way = None, (1, 0)      # the picked tile, and where the pick went last
         self.rest = None, 0.0                   # what was picked, and when
@@ -150842,7 +151067,7 @@ class MaScreen:
 
     def begin(self):
         """A new frame."""
-        self.drawn, self.ready, self.loads = None, False, False
+        self.drawn, self.ready, self.loads, self.bare = None, False, False, False
         self.stood, self.stands = self.stands, None
         self.more = self.more and self.app.tab_name == "Overview"   # it opens on the page
 
@@ -151116,7 +151341,8 @@ class MaScreen:
         """(the days after today a league plays on, as far as its calendar is known, whether that
         is on its way, the day it is back where no game of it is known yet)."""
         app, first, back, found = self.app, today + timedelta(days=1), None, []
-        if not in_season(league, today):
+        told = in_season(league, today)
+        if not told:
             back, since, waits = self.begins(league, today)
             if waits or not back:
                 return [], waits, None
@@ -151133,7 +151359,7 @@ class MaScreen:
                                      background=True, retry=600)
             if raf_coming(result):
                 return found, True, None
-            data = result.data or {}
+            data, told = result.data or {}, told and result.data is not None
             known = {game["day"] for game in data.get("games") or []} if league == "ahl" else \
                 set(data.get("days") or [])
             found += [day for day in map(Date.fromisoformat, sorted(
@@ -151141,6 +151367,10 @@ class MaScreen:
             # 8.65.3: football's calendar has one month, and at its end the next week was left out
             if found and (len(found) >= MA_DAYS or sport_of(league) != "football"):
                 break
+        if told and not found:
+            # 8.66.2: its last game is played, though the rail has it for some days more
+            back, _, waits = self.begins(league, today)
+            return [], waits, back
         return found, False, back if not found else None
 
     def begins(self, league, today):
@@ -151171,13 +151401,14 @@ class MaScreen:
         scoreboard after the other's; the day it is back where none is known). `whole`: all of a
         college day's, not only those worth a look; `vital`: the page waits for them."""
         days, waits, back = self.days(league, today)
-        out = []
+        out, now = [], datetime.now().astimezone()
         for day in days[:MA_DAYS]:
             some, coming = self.board(league, day)
             waits = waits or coming
-            out += [event for event in some if event["big"] or (
+            out += sorted((event for event in some if event["big"] or (
                 whole or slate_keep(event, league, self.app.favorites)) and
-                    (real_team(event["away"]) or real_team(event["home"]))]     # not TBD at TBD
+                (real_team(event["away"]) or real_team(event["home"]))),        # not TBD at TBD
+                key=lambda one: (sb_start(one) or now).timestamp())     # 8.66.2: a TBA at noon
             if coming or len(out) >= most:
                 break
         self.waits = self.waits or waits and vital
@@ -151220,7 +151451,13 @@ class MaScreen:
                     ahead[lg], _ = self.ahead(lg, today, 1, False, not many)
         champs = self.once("champs", (today.isoformat(),), lambda: {
             lg: ov_champs(lg, today) for lg in OV_TAG}, {})
-        if league in SLATE_LEAGUES and not in_season(league, today):
+
+        def soon(event):
+            when = sb_start(event)
+            return when and (when.date() - today).days < 15
+        # 8.66.2: or it is over, with the next season's games months off or not out yet
+        if league in SLATE_LEAGUES and (not in_season(league, today) or not (
+                self.waits or boards.get(league) or any(map(soon, ahead[league])))):
             champs = dict(champs, **{league: self.newest(league, today)})
         return {"boards": boards, "solos": solos, "ahead": ahead, "back": back, "yours": yours,
                 "champs": champs}
@@ -151519,6 +151756,7 @@ class MaScreen:
                     Line().add("Loading the day…", "dim")])
                 return True
             if not found:
+                self.bare = self.alone          # 8.66.2: t and esc lead back to every sport
                 return False
             self.drawn, page, lines, ready = found
         except Exception as error:  # noqa: BLE001 - never crash the TUI: the lists
@@ -151604,6 +151842,9 @@ class MaScreen:
         when it was one of those."""
         app, page = self.app, self.drawn
         if not page and not self.loads:
+            if self.bare and key in (ord("t"), 27, curses.KEY_BACKSPACE, 127, 8):
+                self.alone, self.pick, app.dirty = False, None, True
+                return True
             if self.ready and self.more and (key in (27, curses.KEY_BACKSPACE, 127, 8) or
                                              key == curses.KEY_PPAGE and self.at_top()):
                 self.more, app.dirty = False, True
@@ -151922,17 +152163,28 @@ def ul_cut(png):
              sum(abs(spot[k] - middle[k]) for k in range(3)) < 48]
     if len(plain) <= len(spots) * 0.80:
         return ul_soft(png)
+    walls, whole = ul_walls(data, w, h, middle), bytes(data)
     seen, waiting = bytearray(w * h), [y * w + x for x, y in edge]
     while waiting:                              # from the edges inward, over what looks like it
         at = waiting.pop()
         if seen[at]:
             continue
-        spot = at * 4
-        off = sum(abs(data[spot + k] - middle[k]) for k in range(3))
+        spot, (y, x) = at * 4, divmod(at, w)
+        (wr, wg, wb), (dr, dg, db) = walls[y]
+        wr, wg, wb = wr + dr * x, wg + dg * x, wb + db * x
+        r, g, b = data[spot:spot + 3]
+        off = abs(r - wr) + abs(g - wg) + abs(b - wb)
+        if off > 10:                            # a face in the shade is as dark, but no grey
+            lit = (r + g + b) / (wr + wg + wb + 0.1)
+            off = max(off, 2.5 * (abs(r - wr * lit) + abs(g - wg * lit) + abs(b - wb * lit)))
+            if y > h * 0.6 and wr + wg + wb > 480:
+                off *= 2.0                      # a white shirt before a white wall
         if off > 66:
             continue
         seen[at], data[spot + 3] = 1, 0 if off < 30 else int((off - 30) * 5.0)
         waiting += ul_beside(at, w, h)
+    ul_peak(data, whole, w, h)
+    ul_shirt(data, whole, w, h)
     rim, gone = [at for at in range(w * h) if not data[at * 4 + 3]], bytearray(w * h)
     for at in rim:
         gone[at] = 1
@@ -151946,6 +152198,53 @@ def ul_cut(png):
             for at in (y * w + x, y * w + w - 1 - x):
                 data[at * 4 + 3] = data[at * 4 + 3] * x // side
     return gt_png(w, h, bytes(data))
+
+
+def ul_walls(data, w, h, middle):
+    """The wall's colour row by row, at the photo's left side and how it changes from there to
+    the right: a wall is lighter on one side than on the other. Where a side is the wall no more
+    (hair, a shoulder) its last colour stays. `middle`: the colour of most of its edge."""
+    sides = []
+    for x in (0, w - 4):
+        rows, last = [], [float(level) for level in middle]
+        for y in range(h):
+            at = (y * w + x) * 4
+            spot = [sum(data[at + k:at + 16:4]) / 4.0 for k in range(3)]
+            step = sum([abs(a - b) for a, b in zip(spot, last)])
+            if y < h * 0.8 and (step < 15 or y < h * 0.4 and
+                                sum([abs(a - b) for a, b in zip(spot, middle)]) < 48):
+                part = 0.5 if y < 6 else 0.12
+                last = [a + (b - a) * part for a, b in zip(last, spot)]
+            rows.append(last)
+        sides.append(rows)
+    return [(left, [(b - a) / w for a, b in zip(left, right)]) for left, right in zip(*sides)]
+
+
+def ul_peak(data, whole, w, h):
+    """Puts back the shade under the peak of a cap where the wall's grey took it: in the middle
+    of a photo there is no wall to see between a cap and the face under it."""
+    solid, under = re.compile(b"[\x80-\xff]{%d,}" % max(1, int(h * 0.05))), {}
+    for x in range(w):
+        spans = [one.span() for one in solid.finditer(data[x * 4 + 3:int(h * 0.55) * w * 4:w * 4])]
+        if len(spans) > 1 and spans[1][0] - spans[0][1] < h * 0.12:
+            under[x] = spans[0][1] - 2, spans[1][0] + 2
+    if sum([w * 0.35 < x < w * 0.65 for x in under]) > w * 0.2:
+        for x, (top, foot) in under.items():
+            column = slice((top * w + x) * 4 + 3, (foot * w + x) * 4 + 3, w * 4)
+            data[column] = whole[column]
+
+
+def ul_shirt(data, whole, w, h):
+    """Puts back what a white wall took of a white shirt: it goes down to the photo's foot, and
+    from either side its shoulder only rises to the neck."""
+    solid, top = re.compile(b"[\x80-\xff]*"), int(h * 0.6)
+    for way in (range(w // 2), range(w - 1, w // 2, -1)):
+        line = h
+        for x in way:
+            tall = solid.match(data[(top * w + x) * 4 + 3::w * 4][::-1]).end()
+            line = min(line, h - tall) if tall > h * 0.08 else line
+            column = slice((line * w + x) * 4 + 3, None, w * 4)
+            data[column] = whole[column]
 
 
 def ul_beside(at, w, h):
@@ -154899,7 +155198,7 @@ TB_GROUND_PIXELS = 1_000_000        # the most a ground's photo is kept with (ES
 TB_GROUNDS_KEPT = 4                 # how many of those are held for the painter
 _TB_GROUNDS = []
 # where the shoulders begin at the sides of a league's studio photos (tb_wall)
-TB_SHOULDERS = {"ahl": 0.82, "chky": 0.90, "milb": 0.97}
+TB_SHOULDERS = {"ahl": 0.82, "chky": 0.90}
 # the numbers a season is told by, the first ones first
 TB_RANKS = {
     "football": ("pts", "pa", "pass", "rush", "yds", "ya", "sacks", "third", "take", "ints",
@@ -155486,8 +155785,9 @@ def tb_face(shelf, league, url, name):
 
 def tb_face_name(name):
     """The name a photo of a league's own source is kept under; the AHL's are cut out another way
-    since 8.56.0."""
-    return ("tc-" if name.startswith("ahl") else "tb-") + re.sub(r"[^\w-]+", "-", name)
+    since 8.56.0, the farm teams' and the NWSL's since 8.66.2."""
+    return ("tc-" if name.startswith(("ahl", "milb", "nwsl")) else "tb-") + re.sub(
+        r"[^\w-]+", "-", name)
 
 
 def tb_face_ready(league, blob):
@@ -160993,10 +161293,11 @@ class NxScreen(PgScreen):
 
     def lends(self, result):
         """The answer whose games a tab of one game shows where the board has none (App's
-        load_scoreboard): the day's that is next, or that of the game picked here."""
+        load_scoreboard): the day's that is next, or that of the game picked here. 8.66.2: also
+        in football, whose board is empty from the last game to August: enter led nowhere."""
         app = self.app
         if app.tab_name not in NX_TABS or not result.data or dig(result.data, "events") or \
-                not self.fits() or app.week_mode and LEAGUES[app.league]["week_based"]:
+                not self.fits():
             return result
         found, _ = self.look()
         if not found:
@@ -163994,7 +164295,7 @@ def fs_out(page, outs, x, y, w):
     """Who does not play."""
     size, words = 0.90, []
     for side in ("away", "home"):
-        names = [tb_words(family_name(name)) for name in outs.get(side) or ()][:3]
+        names = [tb_words(ro_family(name)) for name in outs.get(side) or ()][:3]
         words.append(", ".join(names))
     page.sign(x, y + 0.36, w, size, "OUT: " + pg_dots(*words), "FFB3A8", 0.0, 19, 2)
 
@@ -166427,7 +166728,7 @@ def dc_officials(summary):
         job = clean(dig(one, "position", "displayName", default="") or "").lower()
         if name:
             out.append((not (job in ("referee", "center referee") or "home plate" in job),
-                        family_name(name)))
+                        ro_family(name)))
     return [tb_words(name) for _, name in sorted(out, key=lambda one: one[0])][:8]
 
 
@@ -166440,8 +166741,8 @@ def dc_poster(page, row, play, x, y, w, h):
         side = pl_went(play) or play.side
         person = next((who for who, _ in play.people if who["side"] == side),
                       play.people[0][0] if play.people else None)
-        swing = play.swing(side) if side else None
-        figures = [(f"{sb_percent(abs(swing))}%", "CHANCE TO WIN")] if swing else []
+        swing = play.swing(person["side"] if person else side) if side else None
+        figures = [(dc_gain(swing), "CHANCE TO WIN")] if swing else []
         figures.append((f"{play.score[0]}-{play.score[1]}", "THE SCORE"))
     else:
         title, words, when, person, figures = (row.title, row.words, chart.when(row), row.star,
@@ -166571,6 +166872,12 @@ def dc_whole(page, x, y, w, h):
                   "C9D1D9", 0.5, 18)
 
 
+def dc_gain(swing):
+    """What a play did to a side's chance, painted: '+20%', '-26%' (8.66.2: an incompletion on
+    fourth down stood with a plus beside the passer)."""
+    return f"{'+' if swing > 0 else '-'}{sb_percent(abs(swing))}%"
+
+
 def dc_swings(page, plays, x, y, w, each):
     """The three plays that moved the game the most, with who made them."""
     pic, one, facts = page.pic, page.one, page.one.chart.facts
@@ -166587,11 +166894,10 @@ def dc_swings(page, plays, x, y, w, each):
         page.chip(one.star(person, 352), x, top, wide, each - 0.12, hue,
                   one.game.sides[side].alt, one.game.sides[side])
         gain = play.swing(side)
-        number = f"+{sb_percent(abs(gain))}%" if known and gain else \
-            f"{play.score[0]}-{play.score[1]}"
+        number = dc_gain(gain) if known and gain else f"{play.score[0]}-{play.score[1]}"
         room = 8.6
         page.sign(x + w - room - 0.7, top + each * 0.12, room, each * 0.44, number,
-                  "57D88B" if known else SB_LAMP, 1.0, 21, 3)
+                  SB_LAMP if not known else "FF6B6B" if gain and gain < 0 else "57D88B", 1.0, 21, 3)
         clock = play.clock.replace("'", "") if facts.sport == "soccer" else play.clock
         when = f"MINUTE {clock}" if facts.sport == "soccer" else tb_words(
             f"{play.period} {clock}".strip())
@@ -167886,7 +168192,8 @@ def pb_sheet(league, data, roster=None):
                           "jersey": one.get("jersey") or shirts.get(ident, ""),
                           "head": one.get("headshot") or ""}, one.get("pos") or "", group,
                          pb_whole(numbers),
-                         tuple(name for name, some in lists.items() if ident in some)))
+                         tuple(name for name, some in lists.items() if ident in some),
+                         ro_told(one.get("name"))))
     return out
 
 
@@ -167899,7 +168206,8 @@ def pb_squad(league, squad, data):
             row = rows.get(gt_plain(man.name).lower())
             if row:
                 out.append(PbMan(man.one, man.pos, man.group, pb_renamed(
-                    row, PB_CAMPUS_GOALIES if man.group == "GOALIES" else PB_CAMPUS)))
+                    row, PB_CAMPUS_GOALIES if man.group == "GOALIES" else PB_CAMPUS),
+                    last=man.last))
         return out
     people = data.get("athletes") or {}
     names = {gt_plain(one.get("full") or one.get("name") or "").lower(): one
@@ -167917,7 +168225,7 @@ def pb_squad(league, squad, data):
             value = pb_number(text) if name else None
             if value is not None:
                 numbers[name] = value
-        out.append(PbMan(man.one, man.pos, man.group, numbers))
+        out.append(PbMan(man.one, man.pos, man.group, numbers, last=man.last))
     return out
 
 
@@ -167970,12 +168278,13 @@ def pb_level_of(team_id, timeout=15):
 
 class PbMan:
     """A player: `one` (sb_player's {id, name, jersey, head}), `pos`, `group`: the roster's,
-    `numbers`, `lists`: the units of ESPN's own that name the player."""
+    `numbers`, `lists`: the units of ESPN's own that name the player, `last`: the last name as the
+    feed has it."""
 
-    def __init__(self, one, pos="", group="", numbers=None, lists=()):
+    def __init__(self, one, pos="", group="", numbers=None, lists=(), last=None):
         self.one, self.id, self.pos, self.group = one, str(one["id"]), pos, group
         self.numbers, self.lists = numbers or {}, lists
-        self.name = tb_words(family_name(one["name"]) or one["name"])
+        self.name = tb_words(ro_family(one["name"], last) or one["name"])
         self.star = None
 
 
@@ -168560,7 +168869,8 @@ class PbScreen(PgScreen):
             mine = sides.get(ident) or ("home" if game.get("home") else "away")
             men = [PbMan({"id": one["id"], "name": one["name"], "jersey": one["jersey"],
                           "head": one.get("headshot") or ""}, one["pos"], pb_group(
-                              night.sport, one), pb_night(one, night.sport))
+                              night.sport, one), pb_night(one, night.sport),
+                         last=ro_told(one.get("short")))
                    for one in night.people]
             theirs = {one["id"]: one["side"] for one in night.people}
             units = dict.fromkeys(spec[1] for band in PB_BLOCKS[night.sport] for spec in band)
@@ -181619,13 +181929,13 @@ def lw_slate(page, month, day, slate, y):
 
 
 def lw_told(month):
-    """What the calendar says it shows: 'the Bruins' games, the others counted'."""
+    """What the calendar says it shows: 'the Bruins' games, the others counted', 'Duke's ...'."""
     mine = month.teams
     if month.bare:
         return "no games this month"
     if len(mine) == 1:
-        nick = str(mine[0].nick)
-        return f"the {nick}{chr(39) if nick.upper().endswith('S') else chr(39) + 's'} games, " \
+        whose = mine[0].the()                   # 'the Bruins', 'Alabama'
+        return f"{whose}{chr(39) if whose.upper().endswith('S') else chr(39) + 's'} games, " \
             "the others counted"
     if mine:
         return "your teams' games, the others counted"
@@ -182149,7 +182459,12 @@ class LwScreen(WinScreen):
         own, teams = self.own()
         viewing = tuple(sorted(app.calendar.get("viewing") or ()))
         back = None
-        if not loading and not any(day > pick for day in days):     # nothing more: back when?
+        over = first < today.replace(day=1)     # 8.66.2: a month that is over goes on in the next
+        if not loading and not any(day > pick for day in days) and over:
+            later, more = self.safe(lambda: app.calendar_days(add_months(first, 1)), ((), False))
+            self.waits = self.waits or bool(more)
+            back = Date.fromisoformat(min(later)) if later else None
+        elif not loading and not any(day > pick for day in days):   # nothing more: back when?
             later, _, back = self.safe(lambda: app.ma.days(league, today), ([], True, None))
             back = later[0] if later else back
         month = self.once(("lwmonth", league, first.isoformat()), (
@@ -191544,9 +191859,7 @@ def windows_root(host, since):
         if since - hosts.get(host, 0) > WINDOWS_ROOTS_AGAIN:
             try:
                 WINDOWS_ROOTS["found"].add(windows_greets(host))
-                import ssl
-                context = ssl.create_default_context()              # what Windows has by now
-                context.set_alpn_protocols(["http/1.1"])            # as urllib's own
+                context = net_own_context()             # what Windows has by now
                 if any(WINDOWS_ROOTS["found"]):
                     context.load_verify_locations(cadata=b"".join(WINDOWS_ROOTS["found"]))
                 WINDOWS_ROOTS["context"] = context
@@ -191575,6 +191888,20 @@ def net_open(request, timeout):
                                       method=request.get_method()))
 
 
+def net_own_context():
+    """A context as urllib makes one for each request, to the letter: a server can tell programs
+    apart by how they say hello, and Wikipedia refused 8.66.1's (HTTP 403), which left one thing
+    out that urllib's own says."""
+    import http.client
+    context = getattr(http.client.HTTPSConnection("localhost"), "_context", None)   # (no request)
+    if context is None:
+        import ssl
+        context = ssl.create_default_context()
+        context.set_alpn_protocols(["http/1.1"])
+        context.post_handshake_auth = True
+    return context
+
+
 def net_context():
     """What the certificates are checked against, read once for all the requests (8.66.1): the
     computer's 140 authorities were read again for each. None where there is no ssl, and on
@@ -191583,10 +191910,7 @@ def net_context():
         with NET_CONTEXT["lock"]:
             if NET_CONTEXT["context"] is None and not NET_CONTEXT["none"]:
                 try:
-                    import ssl
-                    context = ssl.create_default_context()
-                    context.set_alpn_protocols(["http/1.1"])        # as urllib's own
-                    NET_CONTEXT["context"] = context
+                    NET_CONTEXT["context"] = net_own_context()
                 except Exception:  # noqa: BLE001 - urllib says what is wrong, then
                     NET_CONTEXT["none"] = True
     return NET_CONTEXT["context"]
@@ -236999,11 +237323,12 @@ def po_asks(api, league, year, calendar, today):
                 if slim else urls
             out.append((key, urls[0], urls[1:], first, last))
     if league == "nfl":
-        for week in (1, 2, 3, 5):
+        for week in NFL_POST_WEEKS:
             url, spares = api.scoreboard(league, week=week, seasontype=3, year=year)
             first = Date(year + 1, 1, 7) + timedelta(days=7 * (week - 1))
+            # 8.66.2: a week longer: the Super Bowl of February 14 is week 4's
             out.append((("post", league, year, week), url, spares, first,
-                        first + timedelta(days=9)))
+                        first + timedelta(days=16)))
     elif league in ("nba", "wnba", "cbb", "wcbb"):
         for m, urls in basketball_postseason_urls(api, league, year):
             first = Date(year, m or 3, 1)
@@ -238279,18 +238604,39 @@ def ro_group(sport, pos):
     return where.get(pos) or where.get(pos[-1:]) or (walls[-1][0], walls[-1][1][-1][0])
 
 
-def ro_names(name):
+def ro_names(name, last=None):
     """('Patrick', 'Mahomes'), ('', 'Micael'), ('Edwin', 'van der Sar'), ('Odell', 'Beckham
-    Jr.')."""
+    Jr.'). `last`: the last name as the feed has it, for one of two words that have no 'van' or
+    'de' between them: ('Joel', 'Eriksson Ek') (8.66.2)."""
     words, tail = name.split(), ""
     if len(words) > 2 and words[-1].lower().strip(".") in ("jr", "sr", "ii", "iii", "iv", "v"):
         tail = " " + words.pop()
-    if len(words) < 2:
+    if len(words) < 2 or last in ("", name):        # 'João Pedro' is one name
         return "", name
     at = next((n for n, word in enumerate(words[1:-1], 1) if word.lower() in (
         "van", "de", "der", "den", "di", "da", "del", "von", "st.", "le", "la", "el", "mac")),
         len(words) - 1)
+    told = RO_JUNIOR.sub("", last or "").split()
+    if at > len(words) - len(told) > 0 and \
+            fold_name(" ".join(words[-len(told):])) == fold_name(" ".join(told)):
+        at = len(words) - len(told)
     return " ".join(words[:at]), " ".join(words[at:]) + tail
+
+
+RO_JUNIOR = re.compile(r" (?:jr|sr|ii|iii|iv|v)\.?$", re.I)
+
+
+def ro_family(name, last=None):
+    """The last name alone, whole and without a 'Jr.': 'St. Brown', 'De La Cruz', 'Eriksson Ek'
+    (8.66.2: family_name, made for drivers and golfers, has the last word of these)."""
+    return RO_JUNIOR.sub("", ro_names(clean(name or ""), last)[1])
+
+
+def ro_told(short):
+    """The last name in the feed's own short form of a name: 'Eriksson Ek' of 'J. Eriksson Ek',
+    None where it has none."""
+    found = re.fullmatch(r"[^\W\d_]{1,2}\.\s?(?:[^\W\d_]\.\s?)*(\S.*)", short or "")
+    return found.group(1) if found else None
 
 
 def ro_float(text, default=0.0):
@@ -238313,7 +238659,7 @@ class RoMan:
         self.name = raw["name"]
         self.jersey = re.sub(r"\D", "", str(raw.get("jersey") or ""))
         self.pos, self.position = raw.get("pos") or "", raw.get("position") or ""
-        self.first, self.last = ro_names(self.name)
+        self.first, self.last = ro_names(self.name, raw.get("last"))
         self.start, self.back, self.keys, self.places = False, 9, [], []
         self.filled, self.spot, self.played, self.starts = False, "", 0, 0
         self.out = self.squad = ""
@@ -240758,12 +241104,15 @@ class RoDepth(RoPage):
     def staff(self, places):
         """Baseball's pitchers, in the near corners: the rotation and the bullpen."""
         H, W = self.H, self.split
-        for x, title, men in ((1, "ROTATION", places.get("p") or []), (
-                W - 21, "BULLPEN", (places.get("cl") or []) + (places.get("rp") or []))):
+        for title, men in (("ROTATION", places.get("p") or []), (
+                "BULLPEN", (places.get("cl") or []) + (places.get("rp") or []))):
             men = men[:7 if H >= 42 else 5]
             if len(men) < 2:
                 continue
-            y, w = H - len(men) - 1, 20
+            names = [ro_short(man).split(". ", 1)[-1] for man in men]
+            long = clamp(max(map(len, names)), 10, 16 if W >= 104 else 10)
+            y, w = H - len(men) - 1, 10 + long
+            x = 1 if title == "ROTATION" else W - w - 1
             era = any(label == "ERA" for man in men for _, label in man.keys)
             self.pic.rect(x - 0.1, y - 0.1, w + 0.2, len(men) + 1.2, "0A0D12", 0.90, 4)
             self.header(x, y, w, title, "ERA" if era else "", self.hue_bar)
@@ -240771,7 +241120,7 @@ class RoDepth(RoPage):
                 mine = man is self.man
                 tone = SB_LAMP if mine else RO_ILL if man.out else SB_SOFT
                 self.right(x + 3, y + n, man.jersey or "-", SB_LAMP if mine else SB_DIM)
-                self.put(x + 4, y + n, ro_short(man).split(". ", 1)[-1][:10], tone, mine)
+                self.put(x + 4, y + n, names[n - 1][:long], tone, mine)
                 self.right(x + w - 1, y + n, next(
                     (value for value, label in man.keys if label == "ERA"), ""),
                     tone if mine else SB_WHITE)
@@ -249850,8 +250199,7 @@ class App:
 
         events, loading, error = [], False, None
         if league in ("nfl", "cfb"):
-            weeks = [1, 2, 3, 5] if league == "nfl" else [1]
-            for week in weeks:
+            for week in NFL_POST_WEEKS if league == "nfl" else (1,):
                 url, spare = self.api.scoreboard(
                     league, week=week, seasontype=3, year=year,
                     groups=self.cfb_group if league == "cfb" else None)
@@ -249862,7 +250210,7 @@ class App:
                 error = error or result.error
                 if result.data:
                     events.extend(parse_scoreboard(result.data))
-            keep = None
+            keep = no_pro_bowl
             if league == "cfb":
                 keep = lambda headline: "playoff" in headline.lower() or \
                     "national championship" in headline.lower()
@@ -250081,11 +250429,13 @@ class App:
             label = names.get(self.seasontype, "Week")
             if self.seasontype == 3 and self.league == "cfb":
                 return "Bowls"
+            if self.seasontype == 4:            # 8.66.2: from the last game to August
+                return "Off-season"
             if not self.week:
                 return "This week"
             suffix = "" if self.week_pinned else " (current)"
-            if label in ("Pre", "Post"):
-                return f"{label} Wk {self.week}{suffix}"
+            if label in ("Pre", "Post"):        # 8.66.2: 'Super Bowl', it was 'Post Wk 5'
+                return week_told(self.league, self.week, self.seasontype) + suffix
             return f"Week {self.week}{suffix}"
         if self.week_span():
             return week_caption(self.day)               # 8.25.0
@@ -250346,7 +250696,8 @@ class App:
                 # nothing in it, so it is told of one with the first thing new
                 HELD["begin"] = SYNC_BEGIN
             else:
-                write_terminal(SYNC_BEGIN)
+                filled = held_room(TERMINAL.get("kind"), TERMINAL.get("version"), 0, 0)
+                write_terminal(SYNC_BEGIN + (b"" if filled is None else b"\0"))    # 8.66.2
             self.synced = True
             term = getattr(self, "term", None)
             rows, cols = term.getmaxyx() if term is not None else (0, 0)
@@ -253707,8 +254058,7 @@ class App:
             return None     # 8.65.1: a college game weeks ahead, two teams with nobody in them
         home_block, away_block = split_by_side(players, summary)
         away, home = summary_teams(summary)
-        status = clean(dig(summary, "header", "competitions", 0, "status", "type",
-                           "shortDetail", default="") or "")
+        status = status_words(dig(summary, "header", "competitions", 0, default={}) or {})
         panes = []
         for block, team, side, extra in ((home_block, home, "home", ""),
                                          (away_block, away, "away", status)):
@@ -253773,7 +254123,7 @@ class App:
 
         away, home = summary_teams(summary)
         comp = dig(summary, "header", "competitions", 0, default={}) or {}
-        status = clean(dig(comp, "status", "type", "shortDetail", default="") or "")
+        status = status_words(comp)
         title = Line().add(" ", "border")
         for index, team in enumerate((away, home)):
             if not team:
@@ -257911,26 +258261,13 @@ class App:
 
     def shift_period(self, delta):
         if self.week_mode and LEAGUES[self.league]["week_based"]:
-            meta = LEAGUES[self.league]
-            week = (self.week or 1) + delta
-            seasontype = self.seasontype
-            top = meta["weeks"].get(seasontype, 18)
-            while week > top:
-                if seasontype >= 3:
-                    week = top
-                    break
-                seasontype += 1
-                week -= top
-                top = meta["weeks"].get(seasontype, 18)
-            while week < 1:
-                if seasontype <= 1:
-                    week = 1
-                    break
-                seasontype -= 1
-                week += meta["weeks"].get(seasontype, 18)
-                if week > meta["weeks"].get(seasontype, 18):
-                    week = meta["weeks"].get(seasontype, 18)
-            week = clamp(week, 1, meta["weeks"].get(seasontype, 18))
+            # 8.66.2: every week of the season in a row, as many as this one has: h in the Bowl
+            # Season of 2026 led to a week 16 that there is not
+            here = self.seasontype, self.week or 1
+            weeks = [(kind, week) for kind in (1, 2, 3, 4)[:max(3, self.seasontype)]
+                     for week in range(1, last_week(self.league, kind) + 1)]
+            seasontype, week = weeks[clamp(
+                sum(one <= here for one in weeks) - 1 + delta, 0, len(weeks) - 1)]
             if self.week and (week, seasontype) == (self.week, self.seasontype):
                 # 8.56.2: past the season's last week (the bowls, the Super
                 # Bowl) or before its first there is no week to go to: the
@@ -258011,6 +258348,9 @@ class App:
         self.scroll = ScrollMap()
         self.solo_open = False
         self._solo_page = None
+        # 8.66.2: the table rows of the league before are nobody's here: enter and j went by them
+        # while the new league's page was still being painted, and opened a team of the old one
+        self._standings_spots, self._standings_order = [], []
         # stay on the same screen where the new league has one
         tabs = self.tabs
         self.tab = tabs.index(before) if before in tabs else 1
@@ -261506,7 +261846,7 @@ class App:
             self.status_message = "An Olympic sport shows its whole schedule at once; " \
                                   "h / l step through the Games."
             return
-        viewing = {self.day.isoformat()}
+        viewing, today = {self.day.isoformat()}, Date.today()
         cursor = self.day
         if self.week_mode and LEAGUES[self.league]["week_based"]:
             # a football week: its game days are the ones on screen
@@ -261514,7 +261854,9 @@ class App:
                            if m})
             if days:
                 viewing = {d.isoformat() for d in days}
-                cursor = days[0]
+                # 8.66.2: today, where the games on the screen go round it (the Bowl Season's
+                # six weeks of them)
+                cursor = today if days[0] <= today <= days[-1] else days[0]
         self.calendar = {"cursor": cursor, "viewing": viewing}
 
     def calendar_days(self, first):
@@ -262134,9 +262476,9 @@ class App:
         """One lap of the wire: the news, newest first, then every game on,
         then the night's finals and the games still to come."""
         events = (self.wire.get("parsed") or (None, []))[1]
-        now = time.time()
+        now, told = time.time(), self.wire.pop("told", ())
         lap = [(item["line"], item["id"]) for item in reversed(self.wire["news"])
-               if wire_fresh(item, now)]
+               if wire_fresh(item, now) and id(item) not in told]
         for event in events:
             if event["state"] == "in":
                 lap.append((wire_chip(league, event, self.wire["facts"].get(event["id"]),
@@ -262162,6 +262504,9 @@ class App:
                 at = index
                 break
             x += segment["width"]
+        if sum(segment["width"] for segment in tape[at:]) < (self.wire.get("width") or 80):
+            # 8.66.2: the next lap begins right behind it, and not with the same news once more
+            self.wire["told"] = [id(item) for item in items]
         for offset, item in enumerate(items):
             tape.insert(at + offset, self.wire_segment(item["line"], item["id"]))
 
@@ -266436,7 +266781,7 @@ class App:
             return ma_hints(self) + [("tab", "next tab"), ("0", "favorites"), ("p", "league"),
                                      ("O", "settings")] + tail
         if tab == "Overview":
-            back = [("PgUp", "main event")] * self.ma.ready
+            back = [("PgUp", "main event")] * self.ma.ready + [("t", "every sport")] * self.ma.bare
             one = "events" if is_wiki_sport(league) else \
                 SOLO_HOME[league].lower() if is_solo(league) else "scores"
             if self.overview_side == "today" and self._today_items:
@@ -267076,7 +267421,7 @@ class App:
                                          ttl=300)
                 waiting += 1 if board.loading and board.data is None else 0
             slates.append((data, board))
-            return slates, (f"Week {week}" if week else "this week"), waiting
+            return slates, week_told(league, week, stype), waiting
         today = Date.today()
         label = f"{today:%b {NOPAD}d} – {today + timedelta(days=KIM_DAYS - 1):%b {NOPAD}d}"
         for offset in range(KIM_DAYS):
@@ -276166,12 +276511,12 @@ def oneshot_season_bracket(api, league, season, timeout, config):
         return bracket_mlb(data, by_name)
     events = []
     if league in ("nfl", "cfb"):
-        for week in ([1, 2, 3, 5] if league == "nfl" else [1]):
+        for week in NFL_POST_WEEKS if league == "nfl" else (1,):
             events.extend(parse_scoreboard(fetch_first(api.scoreboard(
                 league, week=week, seasontype=3, year=season,
                 groups=config.get("cfb_group") if league == "cfb" else None),
                 timeout)))
-        keep = None
+        keep = no_pro_bowl
         if league == "cfb":
             keep = lambda headline: "playoff" in headline.lower() or \
                 "national championship" in headline.lower()
@@ -276696,8 +277041,9 @@ def run_oneshot(config, args):
                           timeout, favorites,
                           book if BETTING.enabled and league in BETTING_LEAGUES else None))
             return 0
-        week = dig(data, "week", "number")
-        when = (f"Week {week}" if (week and not args.date and LEAGUES[league]["week_based"])
+        _, week, kind = scoreboard_week(data)
+        when = (week_told(league, week, kind)
+                if (week and not args.date and LEAGUES[league]["week_based"])
                 else dig(data, "day", "date", default="") or
                 (args.date or Date.today()).isoformat())
         if is_olympic(league):
