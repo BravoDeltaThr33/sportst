@@ -139,6 +139,18 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![Tennis's Matches tab in The Contenders style, the US Open: a match in full with both players large, the sets between them, their seasons and whom each beat on the way, over the rest of the day's matches](screenshots/tennis-match.png) | ![Tennis's Draw tab in The Old Club style: Wimbledon's whole draw on the sheet on the clubhouse wall, everybody's way through it in pencil](screenshots/tennis-draw.png) | ![Tennis's Draw tab in The Grounds style: Wimbledon's last 32 at the two ends of a grass court, every winner a step nearer the net, and the final across it](screenshots/tennis-court.png) |
 
+| NHL: Home Ice (Overview) | NHL: Morning Skate (Scouting) | NHL: Three Stars (Boxscore) |
+| --- | --- | --- |
+| ![The NHL's Overview as Home Ice: the day's best game large, each team's top scorer cut out on the ice with the live score between them, the other games as plates in both teams' colours, and the league's leaders with their ratings along the foot](screenshots/hockey-home-ice.png) | ![The NHL's Scouting tab as Morning Skate: each team's attack against the goalie and the defense it will face, with the places in the league as bars between them, the last five games, who is out, and sportst's call in the middle](screenshots/hockey-morning-skate.png) | ![The NHL's Boxscore as Three Stars: the three best of the game in the spotlights, the first one in front, over both teams' lines with what each player did and a rating of that one game](screenshots/hockey-three-stars.png) |
+
+| NHL: Light the Lamp (Plays) | AHL: Intermission (Game Stats) | NHL: Rinkside (Game Center) |
+| --- | --- | --- |
+| ![The NHL's Plays tab as Light the Lamp: an overtime winner under the red lamp, where the shot came from, who set it up, and every goal of the game as a card along the foot](screenshots/hockey-light-the-lamp.png) | ![The AHL's Game Stats tab as Intermission: every shot of the game where it was taken, on a rink seen from the seats, the goals lit with their scorers' numbers, the score by periods on the board over the ice and eight comparisons below it](screenshots/hockey-intermission.png) | ![The NHL's Game Center as Rinkside: a live game's shots and last three plays on the ice, the last goal as the headline with its scorer in front, who is pressing minute by minute, and both teams' best](screenshots/hockey-rinkside.png) |
+
+| NHL: The Blue Line (Standings) | NHL: The Puck Line (Betting) | NHL: Line Change (Roster) |
+| --- | --- | --- |
+| ![The NHL's Standings as The Blue Line: who would be in the playoffs today in the teams' colours above each conference's blue line, everybody else dimmed below it, and the red line between the conferences](screenshots/hockey-blue-line.png) | ![The NHL's Betting tab as The Puck Line: the day's card, both goalies on either side of sportst's chance, the moneyline, the puck line and the total in large numbers, the verdict, and which signals agree](screenshots/hockey-puck-line.png) | ![An NHL team's Roster as Line Change: the four lines and the defense pairs with everybody's rating out of 99, the goalies, and the picked player large with six ratings and the season in numbers](screenshots/hockey-line-change.png) |
+
 | WWE: the Match Card | AEW: Face to Face | WWE: a Match Report |
 | --- | --- | --- |
 | ![WWE's Match Card: the shows of the last weeks and the next down the side, Friday's SmackDown picked, its main event large with both wrestlers, the belt between them and sportst's call, and the rest of the card in tiles](screenshots/wwe-match-card.png) | ![AEW's Face to Face, its World Title match: the champion and the challenger at either side, the belt over the tale of the tape between them, four bars out of 99 and sportst's call along the foot](screenshots/aew-face-to-face.png) | ![WWE's Match Report: the tag team that kept its title under falling confetti, how it ended and what sportst had said, how long each team before them held the belts, and the rest of the night](screenshots/wwe-match-report.png) |
@@ -167,9 +179,9 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![NASCAR's track pop-up, the Schedule tab grey behind it: the picked race's track from above as large as the screen allows, its turns numbered, its start line and the way they go, and the lap, the race, its stages, the banking, the surface and the year it opened under it](screenshots/nascar-track-map.png) | ![F1's circuit pop-up: the picked round's circuit, Yas Marina, its map from Wikipedia as large as the screen allows on a light plate, the lap, the race, the lap record and when it opened under it, and the map's file on Wikimedia Commons](screenshots/f1-circuit-map.png) | ![Golf's course pop-up: a tournament's course drawn from OpenStreetMap as large as the screen allows, every hole numbered in a badge ringed in its par's colour, greens flagged, bunkers, water, trees and cart paths, a compass and a scale](screenshots/golf-course-map.png) |
 
-| College hockey: the shot map | College hockey: every table (PgDn twice) | College hockey: the playoffs |
+| College hockey: the shot map | College hockey: every table (PgDn) | College hockey: the playoffs |
 | --- | --- | --- |
-| ![College hockey's Plays tab: the scoring summary over the shot map in a box of its own as wide as the left pane, beside the shots by period and the penalties](screenshots/college-hockey-plays.png) | ![College hockey's Standings, the tables behind the Cut Line and The Whole League: every conference on one screen, two to a row](screenshots/college-hockey-standings.png) | ![College hockey's Playoffs tab as Center Stage in December: the sixteen the NPI would pick, in four regionals, each team's chance, who is likeliest to win it and the first ones out](screenshots/college-hockey-playoffs.png) |
+| ![College hockey's Plays tab: the scoring summary over the shot map in a box of its own as wide as the left pane, beside the shots by period and the penalties](screenshots/college-hockey-plays.png) | ![College hockey's Standings, the plain tables behind the styles: every conference on one screen, two to a row](screenshots/college-hockey-standings.png) | ![College hockey's Playoffs tab as Center Stage in December: the sixteen the NPI would pick, in four regionals, each team's chance, who is likeliest to win it and the first ones out](screenshots/college-hockey-playoffs.png) |
 
 | Roster (M): The Locker Room, football | Roster: The Depth Chart, basketball | Roster: The Depth Chart, hockey |
 | --- | --- | --- |
@@ -269,6 +281,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a calendar of the month with every day's games, and the mouse.
 - **Racing, golf and tennis:** F1's and NASCAR's race weekends session by session (NASCAR's own live timing while a session runs) in three styles to pick from (Y: Victory Lane, Trackside with every car on the track and the race to play back, or The Lap Chart), the season's calendar in three (Y: The Neon Wall, The World Tour or The Race Program), every race's results in three (Y: Photo Finish, The Big Board or The Pylon), both championships with the points still to race for, the circuit or track of the weekend and who has won there (a circuit's or track's map large in a pop-up of its own), each race lap by lap (who led, the safety cars and cautions) and F1's tyre strategies, and every driver in full: photo, car (large in a pop-up of its own), season charts and career; golf's leaderboard with the cut line, every player's scorecard hole by hole, the schedule with each tournament in full (its course drawn from the map, its card, its champions), the FedExCup and the season's numbers, with each golfer's photo, season and rank in every part of his game; tennis's matches, each tournament's draw as a bracket, the year's calendar with each tournament in full (its venue's photo, the final, how the seeds did, its champions), and the rankings with each player's photo and career. Golf and tennis come in three styles to pick from (Y): The Contenders, The Old Club and The Grounds. Kalshi's markets on each, and your drivers and players starred everywhere (section 6).
 - **Pro wrestling:** WWE and AEW in the manner of a wrestling video game: fifteen screens with the wrestlers' own portraits and the real belts, from a show's card to the ring it is fought in, the champions and every reign of a title, the rankings, sportst's call for every match, the road to the next big night and a page for everybody on the roster. No result shows before its show has been on (section 6).
+- **Hockey like a hockey video game:** the NHL, the AHL and men's college hockey have nine screens of their own, with the players cut out of their photos on the ice, plates in the teams' colours and ratings out of 99: the game of the day, each attack against the goalie it will face, the three stars, every shot on the rink, the goals one by one, who would be in the playoffs, the betting line, the live game and the four lines. The styles of every other sport are one key away, Y (section 6).
 - **The Olympics:** the team tournaments look like the pro leagues; every other sport is Medal Night, from Wikipedia: a tile for every medal event with its three medalists, the podium over the final as it was run, jumped or scored, the medalists' faces, and the medal table in flags.
 - **The look:** the Clubhouse layout, a rail of screens, leagues and scores down the left, compact or expanded, each panel under a label instead of in a box, cream and mint on near-black with hairline meters; or the Classic layout's boxes. Every team in its colours, team badges like a 1980s TV score bug, the Clubhouse's own colours, four retro broadcast colour schemes or twenty-nine team themes in a team's own colours (the Phoenix Suns' with a sunset gradient), meters like an old stereo's LED level meter if you like, and CRT mode. In Kitty, Ghostty or WezTerm, real logos, photos and pictures of the courts, rinks and charts (section 14).
 - **Settings** in one place: the Control Room, a desk with every option on it, changed while the app runs, under two monitors that show what you have and what the next press gives you, and a lamp for how every data source is doing. Every screen also prints as plain text for scripts (section 18), the keys for the screen in front of you are always on the bottom line, and ? draws them on a keyboard that says what each one does.
@@ -365,7 +378,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.67.0
+sportst --version               # sportst 8.71.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -418,7 +431,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.67.0
+py sportst --version            # sportst 8.71.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -433,7 +446,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.66.2 to 8.67.0)
+### Upgrading from an earlier version (for example 8.67.0 to 8.71.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -457,10 +470,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.67.0
+sportst --version               # sportst 8.71.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.67.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.71.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -479,7 +492,7 @@ rm -rf ~/.cache/sportst          # cached logos, pages, lines
 | `~/.config/sportst/config.json` | settings and favorite teams |
 | `~/.cache/sportst/lines.json` | betting-line history |
 | `~/.cache/sportst/places.json` | where each football venue's town is, from Open-Meteo's geocoder, for the weather at a game's start; looked up once each |
-| `~/.cache/sportst/logos/` | team logos, fetched once each and kept ready to be shown (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; golfers' and tennis players', with their flags, and the wrestlers' portraits and belts in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
+| `~/.cache/sportst/logos/` | team logos, fetched once each and kept ready to be shown (and a bigger copy for a terminal that shows pictures), players' photos (photo-*.png; the players of hockey's own look, golfers' and tennis players', with their flags, and the wrestlers' portraits and belts in players/, as are the photos of the teams' grounds, about 2 MB each, and the copies it keeps of your own), and the pictures in a college game's corner on the Scoreboard: conference and bowl logos, and trophies cut from your own photos (corner-*.png) |
 | `~/.cache/sportst/wiki/` | Olympic results pages |
 | `~/.cache/sportst/logos/story-*.png` | the photos of the news stories read as The Headline: the newest 24 MB of them, none older than three days |
 | `~/.cache/sportst/ncaa-baseball-stats.json` and `ncaa-softball-stats.json` | college baseball's and softball's team stats from NCAA.com, kept for 12 hours |
@@ -638,6 +651,10 @@ A league is in season from its preseason to a few days after its final (the NFL 
 
 Narrower than 120 columns, or shorter than 24 rows, the rail folds into **a strip** of keys along the top, and the BottomLine and the wire go back along the foot. Settings → Display → Layout → Classic gives the boxed layout of 7.x instead: the tab bar in a box across the top, every panel outlined, the BottomLine and the wire along the foot. It changes at once, and I on any screen explains the layout in front of you.
 
+### A sport's own look
+
+Where a sport has a look of its own, its tabs open in it, in that sport's leagues alone. Y on a tab goes on to the styles that every sport has (a click on a name over the tab too), and what you pick there is kept for that sport; the other sports keep theirs. PgDn goes on to the plain page, PgUp comes back. Settings → Game day → The sports' own looks puts a whole sport on its look, or on the other sports' styles, at once. Without pictures, or in a window too small for it, the plain page is there.
+
 ### Overview (H - where sportst opens)
 
 **The Main Event** answers one question: what should I watch? Out of every league it picks the game, race, tournament or match that matters most right now and puts it on a poster across the tab, the visitors on the left and the home team on the right in their colours. On it are each side's best player with the photo and the numbers so far, the logos, the records and ranks, the score in big figures with the clock, or the day and hour it starts, the channel, and along its foot the chance to win. The gold ribbon says why it is up there: ONE SCORE IN THE 4TH, OVERTIME, a bowl's name, YOUR TEAM IS ON, 3 LAPS TO GO, FIFTH-SET TIEBREAK. Under the poster are the last plays, or before a game each side's last five, who is out and the line.
@@ -653,7 +670,7 @@ Under the poster are two rows of tiles:
 
 The arrow keys, j / k, the wheel or a click pick a tile: the gold frame moves to it, and the poster shows it. Enter, or a click on the picked tile or the poster, opens it: a live game in the Game Center, one to come in Scouting, a final in Game Stats, a race or a tournament on its own tab. Z opens any game's Game Center, B the last result of the picked team of yours. Esc goes back to the main event.
 
-**T** gives the league on the rail the page to itself: its main event, everything else it has on today and its next days. The main event there is the league's best-ranked game that is not over, from the morning on: two ranked teams go before one, then the higher ranks, and a game of one of your teams before all. Where nobody is ranked it is the game with the two best records, and another one while it is close late. Between two seasons that is its last champion, the ones before, and how many days it is until it is back. WWE and AEW have Showtime there (below).
+**T** gives the league on the rail the page to itself: its main event, everything else it has on today and its next days. The main event there is the league's best-ranked game that is not over, from the morning on: two ranked teams go before one, then the higher ranks, and a game of one of your teams before all. Where nobody is ranked it is the game with the two best records, and another one while it is close late. Between two seasons that is its last champion, the ones before, and how many days it is until it is back. WWE and AEW have Showtime there, the NHL, the AHL and college hockey Home Ice (both below).
 
 The page is drawn with pictures: it needs Kitty, Ghostty or WezTerm and a window of about 149x33 (153x35 with CRT mode on). Anywhere else the tab is its lists, which are also the last page behind this one (PgDn twice; PgUp from their top, or esc, comes back).
 
@@ -1069,6 +1086,26 @@ Wrestling goes by shows: Raw, SmackDown, NXT and the big nights in WWE, Dynamite
 **sportst's own numbers.** There is no official rating of wrestlers, so sportst works one out of every match of the last twelve months, one after the other: a win lifts a wrestler more over somebody better, and more where a title was at stake. The place in that order is the number out of 99, and the ratings of the two sides give each one's chance, with some more for a champion, as most of them keep the title. The stars go by who was in a match, how even it was, what was at stake and how long it went. The Call keeps count of how often it was right. No sportsbook in sportst's sources has lines on wrestling; where Kalshi lists a match, its price stands beside sportst's.
 
 The pages are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 149x36 (153x38 with CRT mode on). Anywhere else each tab is a list with the same on it in words, which is also one PgDn behind every page.
+
+### Hockey's own look: The Rink (NHL, AHL, college hockey)
+
+Nine screens in the manner of a modern hockey video game: a rink at night, the players cut out of their photos, slanted plates in the teams' colours and big letters that lean. The NHL, the AHL and men's college hockey have the same nine, each with what its league gives out.
+
+| Screen | What is on it |
+| --- | --- |
+| Overview (T, the league alone) | **Home Ice:** the game of the day on the ice with each side's leader in points, and on the scoreboard over them the score or the start, the channel, the line and the total; beside it the day's other games and the next days, along the foot the league's leaders. The picked game goes on the ice |
+| 2 Scouting | **Morning Skate:** each attack against the goalie it will face: the team's top scorer, the goalie, what the attack does a game against what the defense lets in, with the places in the league; both teams' last five games, who is out (the top scorers in the AHL and college hockey, where nobody lists the injured) and sportst's call |
+| 3 Boxscore | **Three Stars:** the game's three stars in their spotlights, the league's own or, where it names none, those with the best game; under them both teams' lines. The NHL's are the ones that played together, by its shift charts. Every player is rated for this one game: 50 is an average game in that league, 99 the best |
+| 4 Game Stats | **Intermission:** every shot on goal where it was taken, the goals lit up with the scorer's number on a pin (a click shows that goal on Plays), the goals by period on the board over center ice, and under it what both teams did set against each other |
+| 5 Plays | **Light the Lamp:** the goals one by one: who scored and from where, who set it up, what it made of the score and of the game, and its clip (▶); along the foot the game's clock with every goal and penalty. A shootout has all its tries |
+| 6 Standings | **The Blue Line:** whoever would play on if the season ended today stands over the line, the next ones under it: the divisions and the wild cards in the NHL, the divisions in the AHL, the sixteen of the NCAA tournament in college hockey |
+| 9 Betting | **The Puck Line:** the picked game with its two goalies, each side's chance, the moneyline, the puck line and the total with their prices, sportst's verdict, and what speaks for that bet and against it; the day's other games beside it. No book prices the AHL or college hockey, so sportst's chances and the score it expects stand there. The results are Three for Three |
+| Game Center (Z) | **Rinkside:** every shot on the ice, the latest goal as the headline with the one who scored it, the last plays, who is pressing, and both teams' best; a power play with its time left and an empty net under the clock. Before the game both top scorers, how sportst has it ending and each side's last ten; once it is over the first star |
+| Roster (M on a team's page) | **Line Change:** the four lines, the pairs and the goalies as they come over the boards, each with photo, rating, points and games, the others under them; the picked one large beside them with what the rating is made of and the season. The NHL's come from the depth chart; nobody lists the AHL's and the colleges', so there the lines go by points |
+
+**The ratings** are sportst's own, out of 99: on Line Change, Home Ice and beside the players on Rinkside the season's beside everybody in the league, as on the player card; on Three Stars one game's, as on Out of 99 (Game Stats, above).
+
+Y goes on to the styles that every sport has, PgDn to the plain page. The pages are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of about 145x36 (148x39 with CRT mode and the live wire on).
 
 ### Settings (O, the last tab)
 
@@ -1914,6 +1951,7 @@ Where two panes stand side by side (Scouting, Boxscore, Game Stats, Plays, Playo
 | `1` ... `9` | the tabs after Overview in tab-bar order (1 Scoreboard, 2 Scouting, 3 Boxscore ... 9 Betting; they depend on the league) |
 | `0` | Favorites, in every league |
 | `#` | Rankings, in the college sports, WWE and AEW |
+| `Y` | on a tab with styles: the next one or a list of them; where the sport has a look of its own that one comes first, and what you pick is kept for that sport alone |
 | `O` | Settings |
 | `\` | the rail compact or expanded (Clubhouse layout) |
 | tab, shift-tab | next / previous screen, from any tab (on two panes with more to show, the other pane first) |
@@ -2423,6 +2461,23 @@ In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, 
 | `/` | find a school |
 | PgDn, PgUp | on to the lists; back to Five by Five |
 
+### Hockey: The Rink (NHL, AHL, college hockey)
+
+| Key | Does |
+| --- | --- |
+| `T` on the Overview | Home Ice, the league alone; again, or esc: every league |
+| `h` `j` `k` `l`, ← ↓ ↑ → | the game, player or team beside, under or over the picked one (Home Ice, Three Stars, The Blue Line, Line Change; on The Puck Line `j` `k` the next / previous game); a click picks it too, a second click opens it |
+| enter | Home Ice, space too: the game (one being played in the Game Center, one to come on Scouting, a final on Game Stats); Three Stars: the player's card; Light the Lamp: the goal's clip; The Blue Line: the team's page; The Puck Line: every number of the game in the Betting style; Rinkside: the box score (the scouting report before the start); Line Change: the player card |
+| `h` `l`, `j` `k` | Light the Lamp: the goal before / after; `n` `N` the next / previous one with a clip, `m` the game's highlights, `x` stops a clip, esc goes back to the goal that counted most (in a live game the newest) |
+| click | Intermission: on a goal, how it was scored (Plays) |
+| `h` `l`, ← → | Morning Skate, Intermission, The Puck Line: the day before / after |
+| `s` `m` `v` | The Puck Line: the best bets first, the bets alone, the results |
+| tab, shift-tab | Line Change: the next / previous line, pair or group |
+| `W` | Three Stars, Line Change: the player's page in the browser |
+| `Z` | Rinkside, and back; in it `j` `k`, `h` `l` go to the day's other games |
+| PgDn, PgUp | the plain page behind a screen, and back |
+| `Y` | the styles that every sport has |
+
 ### F1, NASCAR, golf and tennis
 
 | Key | Does |
@@ -2788,6 +2843,7 @@ With pictures the calendar is a window of The League Wall, with the same keys; a
 | `center_style` | `lights` | the Game Center's style in every sport and league: lights, broadcast or cards; Y sets it in the app |
 | `team_style` | `house` | the style of a team's page in every league: `house` (Full House) or `deck` (On Deck); Y on a team's page sets it in the app |
 | `roster_style` | `locker` | how a team's Roster is drawn, in every league (section 6): `locker` (The Locker Room) or `depth` (The Depth Chart); Y on it sets it |
+| `own_looks` | `{}` | the styles picked with Y in place of a sport's own look (section 6), by sport and tab, as in `{"football": {"plays_style": "film"}}`; a tab that is not in it opens in the look |
 | `score_flash` | `true` | flash a banner in the team's colours over the BottomLine for three seconds when one of your teams scores (basketball: a three) |
 | `mouse` | `true` | clicks and the wheel; false leaves the mouse to the terminal |
 
@@ -3008,6 +3064,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The racing Results styles** share one set of facts: F1RaceFacts and NascarRaceFacts turn each sport's sources into the same cars, laps, stops, moments and awards, so a style is written once for both. A style is a page (ResultPage, listed in RACE_PAGES): its text goes on a canvas in cells and its shapes into parts that RacePaint draws off the main thread, one picture a part under the text. TAB_STYLES lists the styles for Y and for Settings.
 - **Golf's and tennis's styles** (Y) share GtFacts, which works out from the lists' own answers what there is to say (who leads and by how much, each golfer's holes against the field, a player's road through a draw, everybody's season) and keeps each part until an answer behind it changes. A page is one function a style and tab, marked with @gt_page: it takes a GtPage, writes words into its cells and lays shapes under them (GtArt), which GtPaint, ScoutPaint with more brushes, draws in bands off the main thread. Painted words are the outlines of the typeface (above), pencil letters strokes (GT_LETTERS), the courses the maps of the course pop-up. A page says what can be picked where (page.pick, page.picks), and the keys, the clicks and the wheel go by that. App.draw_gt puts one on the screen, or gives way to the lists.
 - **WWE and AEW** are a stretch of the program of their own, at its end. WwWire reads the sources and keeps what it has read in one file, so that a start asks only for what is new; WwBook makes a league out of it (the shows, the matches, everybody's rating match by match, the titles, the stars) and is the one place that decides what may be told yet: a show's results are not in it before the show has been on. Each page is a class (WwPage and the ones after it) that draws from the book, WwScreen puts the page of the tab on the screen and takes its keys and clicks, and ww_list makes the same tab in words. Another league of wrestlers is an entry in LEAGUES, its shows in WW_WEEKLY, its belts and a reader of its own site.
+- **Hockey's own look** is a class a page (HgHome, HgScout, HgBox, HgTape, HgLamp, HgLine and HgField, HgBets, HgRink and HgAhead, HgChange), each but the Roster's with a screen that takes its keys and clicks, in one stretch under "hockey's own look"; LOOKS["hockey"] says which tab gets which. They draw from the facts the other styles work out (ScoutFacts, BxNight, PlFacts, the betting slate, the Cut Line's), so a number is the same in both. HgPage has what they share: the slanted plates, the letters that lean, the boards and the glass, and a player cut out of a photo (hg_cut, hg_face), which is kept on disk.
 - **The Rafters** (Favorites) turns every favorite into one kind of record, whatever its sport: raf_team, raf_driver, raf_racer, raf_player and raf_nation each read the answers the other tabs ask for too, so a new league of teams needs nothing here but its name in the order a season is counted in (RAF_ENDS, RAF_BEGINS) and its rounds' names in RAF_ROUNDS. raf_wall lays your teams out and raf_choose the teams to add (raf_teams and its like make its pages), on golf's and tennis's GtPage and painter. RafHeld keeps the records from one frame to the next, each until an answer behind it changes; an answer that cannot be read costs its team its numbers, not the page.
 - **The Control Room** (Settings) has every row of SETTING_GROUPS on its desk. A new setting is its row there, with `say`, the sentence on the prompter, and its key in RM_PANELS and on that panel of RmDesk (until then it comes after the rest, under MORE SETTINGS); a tab's new style is a name on its row of RM_SWITCHER. rm_idle() says where a setting does nothing, from the tables the rest of the app goes by. RmFacts reads how everything stands, RmDesk lays the desk out, RmWall and RmScene the two monitors, RmSide the prompter and the rack, all painted off the main thread as the pages above are. RM_SHOT_BUNDLE holds the small pictures of sportst's own pages, a set a sport.
 - **Olympic sports** are generated from OLYMPIC_GAMES: each sport of each Games becomes a LEAGUES entry like owg2026.hockey-m, so a new Games is one entry there. ESPN tournaments carry their ESPN path; the rest are read from Wikipedia by title ("Luge at the 2030 Winter Olympics"), with WIKI_SPORT_PAGES for sports that share a page.
@@ -3125,6 +3182,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | game-center-football.png | the ball beside the score | a photo of a Wilson football (The footballs, above); the headshots and logos © ESPN |
 | wwe-match-card.png, wwe-match-report.png, wwe-the-road.png, wwe-ringside.png, wwe-pick-your-corner.png | the wrestlers' portraits, the shows' logos and the belts | © World Wrestling Entertainment, LLC; the belts' pictures from the [Pro Wrestling Wiki](https://prowrestling.fandom.com) |
 | aew-face-to-face.png, aew-champions.png, aew-spotlight.png, aew-showtime.png | the wrestlers' portraits, the shows' logos and the belts | © All Elite Wrestling, LLC; the belts' and the logos' pictures from the Pro Wrestling Wiki |
+| hockey-intermission.png | the two AHL teams' logos | from LeagueStat, © American Hockey League; the logos are their teams' trademarks |
 | the others | team logos, and the headshots of players, golfers and tennis players | © ESPN; the logos are their teams', leagues' and conferences' trademarks |
 
 The rest of every screenshot - the courts, rinks, diamonds and charts, Kim and the wordmark - sportst draws itself.
