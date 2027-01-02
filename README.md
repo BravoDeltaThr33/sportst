@@ -433,7 +433,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.75.2
+sportst --version               # sportst 8.75.3
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -486,7 +486,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.75.2
+py sportst --version            # sportst 8.75.3
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -501,7 +501,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.75.0 to 8.75.2)
+### Upgrading from an earlier version (for example 8.75.2 to 8.75.3)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -525,10 +525,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.75.2
+sportst --version               # sportst 8.75.3
 ```
 
-4. Optional: clear the cache. Nothing in 8.75.2 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.75.3 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -1304,6 +1304,8 @@ In Kitty, Ghostty and WezTerm the calendar is a wall of **The League Wall** (sec
 ### The bottom line
 
 Beside the name and version, the bottom line always lists the keys that matter on the screen in front of you, taking turns when they do not all fit (›2/3). Messages take its right-hand end.
+
+An error does not close the app. Where a key, a click or a page runs into one, the bottom line says so until the next key (`⚠ The key S failed in …`): that one thing did not work and everything else goes on. Whatever state it leaves, esc and `q` close what is open, `q` the app, and a tab's number leads to its tab.
 
 ### Help (?, on any screen)
 
@@ -3163,6 +3165,7 @@ An `-E` name or a `--games` year that is not on file stops with a list of the on
 - **The footer says DNS lookup failed.** Your computer briefly could not look up an ESPN host. Each request retries once and the warning clears when one succeeds; if it persists, check `resolvectl query site.api.espn.com`.
 - **Team colours look approximate.** The terminal does not allow palette redefinition, so colours map onto the 256-colour cube; check that `echo $TERM` ends in -256color. Nothing breaks either way.
 - **Colours look washed out or too bright.** Lower `color_floor` toward 0.45.
+- **The bottom line says that a key or this page failed, with a line number.** That is a mistake in sportst itself, not in your terminal or network. Go on with another key or tab, or press R on a page that did not come out whole. Once you have quit, the same words stand in the terminal with the version in front: copy them into a report.
 - **The terminal's colours look odd after a crash.** `printf '\033]104\007'` resets the palette; a normal quit handles it.
 - **Boxes are drawn with qqqq.** The terminal is not in UTF-8: check `echo $LANG`, or set `"rounded_borders": false`.
 - **Nothing loads and the footer shows an HTTP error.** ESPN rate-limits now and then: press R. A server's passing trouble (HTTP 502, 503 or 504) is asked again once on its own before the footer shows it, so a warning that stays means the source is down for now. If one host is blocked on your network, set `api_host` to site.web.api.espn.com (Settings → General → ESPN host tried first).
@@ -3275,6 +3278,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **The Tunnel** (P) is tu_tunnel, which turns the picked league's game, race or tournament into a Tunnel (two TuSides, the clock, the words), and tu_page, which lays it out. Its ground is one picture behind the page's bands: everything in it is placed in metres and brought onto the page by one camera (TuCam), with a floor a sport (TU_FLOORS). What takes long is worked out once and kept on disk (TU_SHELF): the stands are a sheet of one byte a pixel that says what is there and in how much light, which a table of colours dresses for each game. The logos over it are flat (TuPainter.crest); the soft light round one is worked out on a whole plane of bytes held as one large number (tu_soft), so that a step is one sum over the picture and not one a pixel. A new league needs its floor, its mark and its name there.
 - **The painted letters** are one typeface's outlines, six cuts of it (the narrowest, the plain and the widest, each in the heaviest and the thinnest weight) packed in the file; gt_glyph blends any cut between them, gt_cast says which one a page's words take at their size (GT_CASTS has the ones with a name), and gt_width and gt_type_fit measure with the same outlines that are painted.
 - **A game under way** is told by two of ESPN's answers that do not move together: the scoreboard has the score, the clock and the ball, the game's summary has everything else. What either has wrong while a game is played is put right once, as it is read, so that every screen has it right: live_status_right (points by period that add up to the score, 0:00 once a period is over); football_spots_right, football_drives_right, football_points_after, football_drive_now and football_ball_time, all in prepare_summary (a ball behind a goal line, where a drive began, a touchdown's extra point, how long the drive under way has lasted, the time of possession); football_sixes, in the same place (a touchdown that the live answer counts as its kick alone); football_timeouts; football_between, football_red_zone, football_try_words and football_review (the down between two quarters, the red zone by where the ball is, an extra point in words, the play as it stands after a review); nhl_double_minor and penalties_on in App.hockey_live and ahl_power_play (which penalty a goal ends, by the rule book). event_by_plays gives the event with the score, the clock and the period of the plays where they are ahead of it: ESPN's scoreboard can stand still for minutes, and HockeyTech's clock moves at stoppages alone. App.summary_good says how long a summary is good for: a game's last answer from before its end is asked for again until it has the end in it too. chky_summary does the same for NCAA.com's pages, ahl_scoreboard and ahl_summary for HockeyTech's. A betting line is the one from before the start: a book's prices for a game being played are left out as they are read (in_play_line for ESPN's, _an_side_line for Action Network's).
+- **An error in the app** is taken in by its loop (App.run) and by nobody else: press has a net round a key, _draw_frame and frame_failed round a page, turn_failed and safely round what the loop does in between. App.fault puts it on the bottom line with the function and the line it came from, and main prints it again once the app has ended. A test or a tool that calls handle_key or draw itself gets the error as it is (App.netted).
 - **What stays in memory.** Fetcher notes when each answer was last asked for and lets go of it half an hour later (KEPT_FOR; KEPT_BEHIND for what is asked for behind the screen). What a Loader puts together stays for its whole ttl, since some sources are to be asked every few hours at most, and what a page asks for while it is drawn stays as long as that page is on the screen (Fetcher.place): some answers are only asked for when it is laid out. App.forget looks once a minute, and lets go of what the pages made of such an answer too: a page that keeps something made of an answer keeps it as (the answer, what was made ..) in one of the stores App.forgotten goes through, never under the answer's id() alone. Python's look for objects that refer to each other stops the whole app and goes through everything there is, so gc_ease puts aside what has been looked at (gc.freeze). What is put aside is still freed the moment nothing refers to it, but two objects that refer to each other stay until gc_thaw looks through everything again, once a day at most and only when nobody has pressed a key for 40 minutes, since that look does stop the app: a page should not hold itself.
 - **Baseball pitch locations** arrive in ESPN's pixel grid, seen from behind the plate. x = 117 - 38.118 * pX and y = 238.78 - 27 * pZ convert MLB's feet-from-the-plate coordinates into it, and px_to_feet goes the other way, which puts ESPN's locations and MLB's measured zones on one picture.
 - **Brackets** are one small model (rounds of series, each with two sides, a seed, a score and a winner) fed by a builder per league. bracket_rows() lays any of them out as a tree from the final back, matching each series to the ones whose winners it holds, so a builder may list its series in any order; a series nothing fed takes the next free slot, and a game between losers (a bronze medal game) goes under the final.
