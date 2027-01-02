@@ -408,7 +408,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.74.0
+sportst --version               # sportst 8.74.1
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -461,7 +461,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.74.0
+py sportst --version            # sportst 8.74.1
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -476,7 +476,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.72.0 to 8.74.0)
+### Upgrading from an earlier version (for example 8.74.0 to 8.74.1)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -500,10 +500,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.74.0
+sportst --version               # sportst 8.74.1
 ```
 
-4. Optional: clear the cache. Nothing in 8.74.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.74.1 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -695,7 +695,7 @@ How much a thing matters goes by the league, what it is played for (a title, the
 
 Under the poster are two rows of tiles:
 
-- **YOUR TEAMS**: the game each of your favorites is in today, or how its last one went and when the next one is, where that is within three weeks; the others are named in the row's heading. Your drivers, golfers and players are there with their places. When more of them have something near than fit across, the row turns to the next ones every 8 seconds (Settings → Game day → Cycle your teams), but not while you pick.
+- **YOUR TEAMS**: the game each of your favorites is in today, or how its last one went and when the next one is, where that is within three weeks; the others are named in the row's heading. Your drivers, golfers and players are there with their places, and a wrestler with the next match: ON NOW while the show it is on runs, RESULTS SOON until they are in. When more of them have something near than fit across, the row turns to the next ones every 8 seconds (Settings → Game day → Cycle your teams), but not while you pick.
 - **NEXT BEST**: what matters most after the main event. On a day with little left on, the best of the days to come stand here too.
 
 The arrow keys, j / k, the wheel or a click pick a tile: the gold frame moves to it, and the poster shows it. Enter, or a click on the picked tile or the poster, opens it: a live game in the Game Center, one to come in Scouting, a final in Game Stats, a race or a tournament on its own tab. Z opens any game's Game Center, B the last result of the picked team of yours. Esc goes back to the main event.
@@ -1134,7 +1134,7 @@ Wrestling goes by shows: Raw, SmackDown, NXT and the big nights in WWE, Dynamite
 | Pick Your Corner (M) | the whole roster: put any two in the corners and read what would come of it |
 | Spotlight (enter on a wrestler) | one wrestler in full: a year in numbers, seven attributes out of 99, the finishers, the titles won, whom they met most, the next match and the last ones |
 
-**No result before its time.** Some shows are recorded days before they are on, and how they ended is on the internet long before that. sportst keeps it to itself: a show's results come up once it has been on, half an hour after it was to end, on the pages, in the lists, in your favorites and in the one-shot modes alike. Ringside goes by what the league itself gives out while the show is on, its clips and its report.
+**No result before its time.** Some shows are recorded days before they are on, and how they ended is on the internet long before that. sportst keeps it to itself: a show's results come up once it has been on, half an hour after it was to end at the earliest (mostly within two hours, now and then not before the next morning), on the pages, in the lists, in your favorites and in the one-shot modes alike. Who won comes first, how long the matches were about a day later; until then the Show Report says that the times are still to come. Ringside goes by what the league itself gives out from the start of the show until the results are in, its clips and its report; a match it has said nothing of yet has -:-- for its time.
 
 **sportst's own numbers.** There is no official rating of wrestlers, so sportst works one out of every match of the last twelve months, one after the other: a win lifts a wrestler more over somebody better, and more where a title was at stake. The place in that order is the number out of 99, and the ratings of the two sides give each one's chance, with some more for a champion, as most of them keep the title. The stars go by who was in a match, how even it was, what was at stake and how long it went. The Call keeps count of how often it was right. No sportsbook in sportst's sources has lines on wrestling; where Kalshi lists a match, its price stands beside sportst's.
 

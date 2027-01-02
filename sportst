@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.74.0"
+VERSION = "8.74.1"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -143128,6 +143128,7 @@ def raf_banner(page, x, y, w, h, one, facts, picked, seed):
         said, tone = {"W": ("WON", "5CE08A"), "T": (
             "DREW" if one["league"] in SOCCER_LEAGUES else "TIED", "FFD84A")}.get(
                 last["how"], ("LOST", "FF9A8A"))
+        said = "NO WINNER" if last["how"] == "T" and one["league"] in WW_LEAGUES else said
         score = f" {last['us']}-{last['them']}" if "them" in last else ""
         raf_tag(p, cx, y + h - 0.62, w + 1.2, said + score, tone)
 
@@ -143429,7 +143430,8 @@ def raf_board(page, x, y, w, h, facts, chosen):
         else:
             called = re.sub(rf"^The (?=\w+ \w)| {clock}$", "", game["name"])
             for who in (one["nick"], one["abbr"] if one["league"] == "f1" else "", ""):
-                lead = f"{who}: " if who else ""        # their picture is beside it
+                # (their picture is beside it)
+                lead = who + (" " if called.startswith("vs ") else ": ") if who else ""
                 name = lead + raf_event(called, max(4, fits - len(lead)))
                 if "…" not in name:
                     break
@@ -148933,7 +148935,8 @@ class OvDay:
         def rank(row):
             one, after = self.today(row), row.get("when")
             far = after.timestamp() if after else 9e18
-            return (0 if one.live else 1 if one.next else 2) if one else 3, \
+            on = (row.get("now") or [""])[0] == "ON NOW"
+            return (0 if one.live else 1 if one.next else 2) if one else 3 - 3 * on, \
                 one.start.timestamp() if one and one.start else far
         return sorted(self.yours, key=rank)
 
@@ -149948,7 +149951,8 @@ def ov_yours(page, row, x, y, w, h):
         ov_badge(page, row, team, who, hue, x0 + 0.4, y + 0.25, wide - 0.8, tall - 0.25)
         pic.rect(x0, foot - 1.0, wide, 1.0, "0B0F15", 0.86)
         page.paint(x0 + 0.3, foot - 0.82, wide - 0.6, 0.68, said or row["name"], SB_WHITE, 0.5, 18)
-        ov_ribbon(page, lg, x0, foot, wide, 1.02, ov_after_words(page.day, row, wide))
+        ov_ribbon(page, lg, x0, foot, wide, 1.02, ov_after_words(page.day, row, wide),
+                  *(row.get("now") or ())[1:])
     ov_edge(page, x0, y, wide, h, True)
     page.tile(key, x, y, w, h)
     return key
@@ -149982,7 +149986,8 @@ def ov_after_words(day, row, wide):
     if not when:
         return "" if row.get("waits") else "NEXT TBA"
     days = (when.date() - day.now.date()).days
-    label = "TODAY" if days <= 0 else strf(when, "%a" if days < 7 else "%b %-d").upper()
+    label = row["now"][0] if row.get("now") else "TODAY" if days <= 0 else \
+        strf(when, "%a" if days < 7 else "%b %-d").upper()
     at = (strf(when, "%-I:%M").replace(":00", "") + strf(when, "%p").lower()[:1]) \
         if days < 7 and row["timed"] else ""
     tag = OV_BRIEF[row["league"]]
@@ -150011,15 +150016,17 @@ def ov_yours_wide(page, row, team, who, hue, said, x, y, w, h):
                  OV_WON if won > 0 else OV_LOST if won < 0 else OV_DREW, 1.0, 2)
     page.paint(left, y + (4.35 if form else 3.3), room, 0.95, said, SB_WHITE, 1.0, 18, 2)
     foot, when = y + h - 1.18, row["when"]
-    pic.rect(x, foot, w, 1.10, "0B0F15", 0.88)
+    now, ink, ground = row.get("now") or ("", SB_LAMP, "0B0F15")
+    pic.rect(x, foot, w, 1.10, ground, 0.88)
     if when:
         days = (when.date() - page.day.now.date()).days
-        label = "TODAY" if days <= 0 else strf(when, "%a") if days < 7 else strf(when, "%b %-d")
+        label = now or ("TODAY" if days <= 0 else strf(when, "%a") if days < 7 else
+                        strf(when, "%b %-d"))
         at = strf(when, "%-I:%M %p") if days < 7 and row["timed"] else ""
         side = own_way(row).upper() if team and row["opp"] else ""
         words = re.sub(" +", " ", f"{label} {at} {side} {row['opp']}").strip()
         room = w - 1.2 - page.plate(row["league"], 0.94)
-        page.paint(x + 0.6, foot + 0.22, room, 0.72, words, SB_LAMP, 0.0, 18)
+        page.paint(x + 0.6, foot + 0.22, room, 0.72, words, ink, 0.0, 18)
     page.tag(x + w - 0.1, foot + 0.06, row["league"], 0.94, align=1.0)
 
 
@@ -151960,7 +151967,7 @@ class MaScreen:
         yours = []
         for row, next_one in got["yours"]:
             thing = next(iter(every(game, next_one[0], [next_one[1]])), None) if next_one else \
-                next((one for one in later.get(row["league"]) or []
+                next((one for one in today + (later.get(row["league"]) or [])
                       if one.key == row.get("one_key")), None)
             yours.append(dict(row, one=thing))
         form = {ident: held for (_, ident), (_, held) in self.forms.items() if held}
@@ -180488,6 +180495,8 @@ def tu_says(one, now):
         return "LIVE", True
     if game and (game.over or game.void):
         return "FINAL" if game.over else "OFF", False
+    if solo and solo.kind == "ring" and solo.over:
+        return "OVER" if solo.solo["rest"] else "FINAL", False
     start = game.start if game else solo.start if solo else None
     if not start:
         return one.plate[0] or "-", False
@@ -180598,9 +180607,12 @@ def tu_alone(tunnel, solo, shelf, now):
         tunnel.how = (solo.solo.get("surface") if solo.solo.get("surface") in TU_COURTS
                       else "hard"),
     large, small = solo.clock()
+    ring = solo.kind == "ring"                  # ('ON NOW SINCE 7:00 PM': where it is under it)
     if solo.live or solo.over:
+        small = "" if ring and solo.solo["rest"] else small     # ('RESULTS SOON')
         tunnel.big, tunnel.live = f"{large} {small}".strip() or "ON NOW", solo.live
-        tunnel.small = pg_dots("ON NOW" if solo.live else lw_day(solo.start.date(), now.date())
+        where = ring and tb_words((solo.place or "").split(",")[0]) or "ON NOW"
+        tunnel.small = pg_dots(where if solo.live else lw_day(solo.start.date(), now.date())
                                if solo.start else "", tb_words(solo.tv))
         return
     if solo.start:
@@ -268886,6 +268898,12 @@ WW_HOW = tuple((re.compile(rule, re.I), word) for rule, word in (
     (r"by (?:submission|tap)", "submission"),
     (r"by (?:referee|ref) stoppage|by (?:TKO|KO|technical)", "stoppage"),
     (r"by forfeit", "forfeit")))
+WW_DRAWN = tuple((re.compile(rule, re.I), word) for rule, word in (     # and how without a winner
+    (r"no[- ]contest", "no contest"), (r"double count", "double count-out"),
+    (r"double (?:DQ|disq)", "double DQ"),
+    (r"\bdraw\b|(?:went|goes|ended) .*time limit|\bended in\b|\bdouble pin", "")))
+WW_EVEN = re.compile(r"\s*ended in an? (?:an? )?(?:no[- ]contest|time limit draw|draw|double "
+                     r"(?:count[- ]?out|DQ|disqualification|pin(?:fall)?))", re.I)
 WW_KIND = re.compile(
     r"\bin (?:an?|the)?\s*(.+?(?:match|fight|royal|rumble|brawl|classic|gauntlet|chamber|WarGames|"
     r"gates|cell|war|final|semi final|quarter final|street|stampede|unsanctioned|iron man)[^,]*?)"
@@ -268943,6 +268961,8 @@ def ww_side(text):
         crew.extend((a, b or a) for a, b in WW_LINK.findall(found.group(0)))
         return ""
     text = re.sub(r"\s*\((?:w/|with)\s*(?:[^()]|\([^()]*\))*\)", away, text)
+    text = re.sub(r"\s*\((?:\[\[)?(?:special |guest )*(?:referee|enforcer)\b[^()]*\)", "", text,
+                  flags=re.I)                   # (who counted is in no corner)
     while at < len(text):
         found = WW_LINK.search(text, at)
         if not found:
@@ -269001,16 +269021,18 @@ def ww_match(line):
         {"men": [], "teams": [("the field", [])], "champ": False, "with": []}
         for part in ww_split(right, WW_AND)]
     said = ww_plain(tail)
-    if kind == "card" and re.search(r"no contest|draw|time limit", f"{said} {ww_plain(line)}",
-                                    re.I):
+    rest = f"{said} {WW_LINK.sub(' ', line)}"     # (nobody's name)
+    even = [word for rule, word in WW_DRAWN if rule.search(rest)]
+    if kind == "card" and even:
         kind = "draw"
-    how = next((word for rule, word in WW_HOW if rule.search(said)), "") if kind == "win" else ""
+    how = even[0] if kind == "draw" else next(
+        (word for rule, word in WW_HOW if rule.search(said)), "") if kind == "win" else ""
     belts = []
     if re.search(r"\b(?:retain|win|won|unify|for)\b", said):
         belts = [(a, b or a) for a, b in WW_LINK.findall(tail)
                  if re.search(r"champion", a + (b or ""), re.I) and
                  not re.search(r"tournament|contender|classic|match", b or a, re.I)]
-    found, stake = WW_KIND.search(said), ""
+    found, stake = WW_KIND.search(WW_EVEN.sub("", said) if kind == "draw" else said), ""
     if re.search(r"contender|for a (?:future )?(?:shot|opportunity)|title shot|qualif", said,
                  re.I) and not re.search(r"to (?:retain|win) (?:the |her |his |their )?[^#]*"
                                          r"champion", said, re.I):
@@ -269082,6 +269104,17 @@ def ww_show(page, text):
 def ww_has_results(show):
     """Whether a page says how any of its matches ended."""
     return bool(show) and any(match["kind"] != "card" for match in show["matches"])
+
+
+WW_READER = 2                   # one more whenever ww_match learns to read something it had not
+
+
+def ww_misread(show):
+    """Whether the reader before this one may have taken something on a show's page for what it is
+    not: a double count-out for a match to come, a referee for a wrestler."""
+    return ww_has_results(show) and any(
+        match["kind"] != "win" or any("referee" in name.lower() for side in match["sides"]
+                                      for name, _ in side["men"]) for match in show["matches"])
 
 
 # -- what the leagues' own sites and TVmaze say ----------------------------------------------
@@ -269918,8 +269951,9 @@ class WwWire:
             self.read_people(held, timeout)
             if whole:
                 shown = self.last_over(held, league) + 2700     # (soon after a show, once more)
-                jobs = [(f"news {league}", 3600, functools.partial(
-                    self.read_news, held, league, timeout))]
+                jobs = [(f"news {league}", self.since(
+                    held, f"news {league}", shown, 3600), functools.partial(
+                        self.read_news, held, league, timeout))]
                 if league == "wwe":
                     jobs.append(("front wwe", self.since(held, "front wwe", shown, 6 * 3600),
                                  functools.partial(self.read_front, held, timeout)))
@@ -270015,10 +270049,11 @@ class WwWire:
         new = [page for page in wanted if page not in shows]
         near, late = [], (today - timedelta(days=10)).isoformat()
         for page, one in shows.items():
-            over = one.get("early") or 0
-            if over and now >= over:
-                new.append(page)                # its show has been on now
-            elif not over and (not one.get("day") or one["day"] >= late):
+            if one.get("early"):
+                # (by what is known of its time now: when it was read that may have been nothing)
+                if now >= ww_over(one["show"], held["air"], held["starts"]):
+                    new.append(page)            # it has been on now
+            elif not one.get("day") or one["day"] >= late:
                 near.append(page)
         cups = [page for name, pages in held["lists"].items() for page in pages
                 if WW_CUP_PAGE.search(page) and page[-4:] >= str(today.year - 1)]
@@ -270031,6 +270066,9 @@ class WwWire:
                     if ww_rev(one) and have and ww_rev(one) != have["rev"]:
                         new.append(page)
         new += [page for page in cups if page not in held["cups"]]
+        if held["stamps"].get("reader", 1) < WW_READER:
+            new += [page for page, one in shows.items()
+                    if page not in new and ww_misread(one.get("show"))]
         failed = None
         for answer, error in ww_all([functools.partial(ww_pages, new[n:n + 50], timeout)
                                      for n in range(0, len(new), 50)], 3):
@@ -270044,7 +270082,7 @@ class WwWire:
         if failed and not any(one.get("show") for one in shows.values()):
             raise failed
         if not failed:
-            held["stamps"]["shows"] = now
+            held["stamps"].update(shows=now, reader=WW_READER)
 
     def take_show(self, held, page, one, timeout):
         """A show's page as it goes on disk: with its results once the show has been on, until
@@ -270054,7 +270092,7 @@ class WwWire:
             over = ww_over(show, held["air"], held["starts"])
             if self.clock() < over:
                 show, early = self.before(page, show, timeout), over
-        held["shows"][page] = {"rev": ww_rev(one), "early": early,
+        held["shows"][page] = {"rev": ww_rev(one), "early": early, "at": int(self.clock()),
                                "day": show["day"] if show else "", "show": show}
 
     def before(self, page, show, timeout):
@@ -270178,10 +270216,27 @@ def ww_names(name):
     return " ".join(words[:-1]), words[-1]
 
 
+# last names that any headline may have for a word ('World Champion', 'Blue League', 'Steel Cage'):
+# whoever has one is meant where the first name stands with it
+WW_PLAIN = frozenset("blue cage hall heights house legacy legend life luck price roll solo south "
+                     "steel wild world".split())
+
+
 def ww_and(names):
     """'Strickland, Kofi & Creed'."""
     return names[0] if len(names) == 1 else \
         f"{', '.join(names[:-1])} & {names[-1]}" if names else ""
+
+
+def ww_lasts(men):
+    """Several wrestlers by their last names, brothers as they are called: 'LA Knight, Jimmy & Jey
+    Uso'."""
+    out, some = [], [man.last for man in men]
+    for n, man in enumerate(men):
+        first = man.name[:-len(man.last)].strip() if man.name.endswith(man.last) else ""
+        out.append(man.last if some.count(man.last) < 2 or not first else
+                   first if some[n + 1:n + 2] == [man.last] else man.name)
+    return out
 
 
 def ww_team(name):
@@ -270296,7 +270351,7 @@ class WwSide:
 
     @property
     def short(self):
-        return self.team or ww_and([man.last for man in self.men]) or \
+        return self.team or ww_and(ww_lasts(self.men)) or \
             (self.teams[0] if self.teams else "")
 
     @property
@@ -270405,11 +270460,6 @@ class WwShow:
         """The one it ended with."""
         return self.matches[-1] if self.done else None
 
-    @property
-    def minutes(self):
-        """The time in the ring, in minutes."""
-        return sum(match.clock or 0 for match in self.matches) / 60.0
-
     def state(self, now):
         """'coming', 'on', 'over' (the results are on their way) or 'done'."""
         start = ww_stamp(self.start)
@@ -270438,6 +270488,8 @@ class WwTitle:
 class WwBook:
     """All a league's pages are laid out from. Made anew when something has changed."""
 
+    fresh = 0                           # when results came in last
+
     def __init__(self, league, held, clock):
         self.league, self.clock, self.made = league, clock, None
         self.today = ww_zone_day(datetime.fromtimestamp(clock, timezone.utc))
@@ -270459,6 +270511,8 @@ class WwBook:
         early = {page for page, one in held["shows"].items() if one.get("early")}
         rows = self.join(rows)
         self.shows = [self.take(row, held, row["page"] in early) for row in rows]
+        self.fresh = max((held["shows"][show.page].get("at") or 0 for show in self.shows
+                          if show.done), default=0)
         self.more(held)
         self.shows.sort(key=lambda show: (show.day, ww_stamp(show.start) or show.over,
                                           show.brand == "collision", show.page))
@@ -270517,7 +270571,7 @@ class WwBook:
                     if side.team and len(side.team) > 3:
                         words[re.sub(r"^the ", "", flat(side.team))] = side.team, side.men
         for man in sorted(self.men.values(), key=lambda man: man.n):
-            if man.n and len(man.last) > 3:
+            if man.n and len(man.last) > 3 and flat(man.last) not in WW_PLAIN:
                 words[flat(man.last)] = man.last, [man]
         for man in self.men.values():
             words[flat(man.name)] = man.name, [man]
@@ -270526,7 +270580,7 @@ class WwBook:
             while at >= 0:
                 end = at + len(word)
                 if not (line[at - 1:at].isalnum() or line[end:end + 1].isalnum()) and \
-                        end > some.get(at, (0,))[0]:
+                        end > some.get(at, (0,))[0] and not line.startswith(" of the ring", end):
                     some[at] = end, said, men
                 at = line.find(word, at + 1)
         out = []
@@ -270551,14 +270605,21 @@ class WwBook:
         return self.at("coming", now, lambda: [
             show for show in self.shows if show.state(now) in ("coming", "on")])
 
+    def due(self, now, hours=6):
+        """The shows that have been on in the last so many hours and whose results are on their
+        way: the wiki mostly has them within two hours, those of AEW's two shows in one evening
+        the next morning."""
+        return [show for show in self.shows if show.state(now) == "over" and
+                now - show.over < hours * 3600]
+
     def opens(self, now):
         """The show a page is of until another one is picked: the one that is on, one whose
         results are on their way, the next one with a card, the next one, the last."""
         return self.at("opens", now, lambda: self._opens(now))
 
     def _opens(self, now):
-        late = [show for show in self.shows if show.state(now) == "on" or
-                show.state(now) == "over" and now - show.over < 6 * 3600]
+        due = self.due(now)
+        late = [show for show in self.shows if show.state(now) == "on" or show in due]
         if late:
             return late[-1]
         some = self.coming(now)
@@ -270576,9 +270637,10 @@ class WwBook:
         return next((show for show in self.shows if ident in (show.ident, show.page)), None)
 
     def near(self, now=None):
-        """Whether a show is on, about to be or hardly over: then there is something new soon."""
+        """Whether a show is on, about to be or hardly over: then there is something new soon; as
+        in the half hour after results came in, in which they are put right."""
         now = self.clock if now is None else now
-        return self.at("near", now, lambda: any(
+        return self.at("near", now, lambda: 0 <= now - self.fresh < 1800 or any(
             ww_stamp(show.start) - 3600 <= now <= show.over + 3 * 3600
             for show in self.shows if show.start and not show.early or show.early))
 
@@ -271185,7 +271247,7 @@ class WwCrew:
 
     def __init__(self, side):
         self.men, self.key = list(side.men), " ".join(man.key for man in side.men)
-        names = ww_and([man.last for man in side.men])
+        names = ww_and(ww_lasts(side.men))
         self.name, self.ovr, self.div = side.name, side.ovr, side.men[0].div if side.men else ""
         self.first, self.last = (names, side.team) if side.team and names else \
             ("", names or side.short or "To be named")
@@ -271237,6 +271299,7 @@ WW_BRANDS = {"raw": "Raw", "smackdown": "SmackDown", "nxt": "NXT", "dynamite": "
              "collision": "Collision", "ppv": "Big nights"}
 WW_FINISH = {"pin": "pinfall", "submission": "submission", "DQ": "disqualification",
           "count-out": "count-out", "stoppage": "stoppage"}
+WW_TIMED = 4 * 86400            # so long the times of a show's matches may still come
 WW_TIMES = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}
 
 
@@ -271336,10 +271399,41 @@ def ww_measure(one, two, inch="”"):
     return rows
 
 
+def ww_even(match, a=""):
+    """How a match that nobody won ended: 'draw', 'no contest', 'double count-out'; `a`: with an
+    article where it takes one."""
+    return match.how if match.how == "no contest" else a + (match.how or "draw")
+
+
+def ww_verb(match):
+    """What the first side did with the others: 'beat', 'drew with', 'no contest with'."""
+    return "beat" if match.kind == "win" else "drew with" if ww_even(match) == "draw" else \
+        f"{ww_even(match)} with"
+
+
+def ww_ring(matches):
+    """How long matches were together, in seconds; None while too many of them have no time: the
+    wiki has who won first and the times a day later."""
+    known = [match.clock for match in matches if match.clock]
+    return sum(known) if known and len(known) > 0.74 * len(matches) else None
+
+
+def ww_untimed(show, now):
+    """What there is to say of a show whose times are missing: '3 of 7 times are in'; '' of one
+    that has them."""
+    done = [match for match in show.matches if match.done]
+    if not done or ww_ring(done) is not None:
+        return ""
+    known, late = sum(1 for match in done if match.clock), now - show.over > WW_TIMED
+    if known:
+        return f"{known} of {len(done)} times are " + ("known" if late else "in")
+    return "no times are known" if late else "the times are still to come"
+
+
 def ww_ends(match):
     """How a match ended and when: 'pinfall, 19:56'; where nobody says how, '11:25'."""
     how = "ladder match" if "ladder" in (match.match or "").lower() else \
-        "draw" if match.kind == "draw" else WW_FINISH.get(match.how, "")
+        ww_even(match) if match.kind == "draw" else WW_FINISH.get(match.how, "")
     return ", ".join(part for part in (how, ww_clock(match.clock, "")) if part)
 
 
@@ -271347,8 +271441,8 @@ def ww_ended(match, long=False):
     """How a match ended as a page says it: 'PINFALL  19:56'; where nobody says how, 'WON IN
     11:25'."""
     clock, words = ww_clock(match.clock, ""), (match.match or "").lower()
-    how = "LADDER MATCH" if "ladder" in words else "DRAW" if match.kind == "draw" else \
-        "DISQUALIFICATION" if long and match.how == "DQ" else \
+    how = "LADDER MATCH" if "ladder" in words else ww_even(match).upper() if match.kind == \
+        "draw" else "DISQUALIFICATION" if long and match.how == "DQ" else \
         {"pin": "PINFALL", "submission": "SUBMISSION", "DQ": "BY DQ", "count-out": "COUNT-OUT",
          "stoppage": "STOPPAGE"}.get(match.how, "WON IN" if clock else "WON")
     return f"{how}  {clock}".strip()
@@ -271363,7 +271457,7 @@ def ww_lean(match):
     """sportst's call in a few words: 'The champion, by a distance'; how it ended once it has."""
     if match.done or not match.p:
         return "" if not match.done else f"{match.sides[0].short} won" if match.kind == "win" \
-            else "A draw"
+            else ww_even(match, "A ").replace("no", "No", 1)
     at = max(range(len(match.p)), key=match.p.__getitem__)
     part, many = match.p[at] * len(match.p) / 2.0, len(match.sides[at].men) > 1
     who = f"The champion{'s' * many}" if match.sides[at].champ else match.sides[at].short
@@ -271373,8 +271467,10 @@ def ww_lean(match):
 
 
 def ww_bout(match):
-    """What a match is for: 'AEW World Championship', 'Continental Classic final', 'main event'."""
-    return match.title.name if match.title else match.stage or match.stake or re.sub(
+    """What a match is for: 'AEW World Championship', 'Title shot: NXT Championship', 'Continental
+    Classic final', 'main event'."""
+    shot = f"Title shot: {match.stake}" if match.stake else ""
+    return match.title.name if match.title else match.stage or shot or re.sub(
         r"(?i)(?<=match) ended .*$", "", match.match or "")
 
 
@@ -271409,7 +271505,7 @@ def ww_score(match, short=False):
     if match.kind == "win":
         return f"{names[0]} def. {ww_and(names[1:])}" if len(names) > 1 else f"{names[0]} won"
     return " vs ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "") + \
-        (" (draw)" if match.kind == "draw" else "")
+        ("" if match.kind != "draw" else " (no winner)" if match.how else " (draw)")
 
 
 def ww_means(match):
@@ -271481,16 +271577,18 @@ def ww_parts(match):
 
 
 def ww_reads(book, show):
-    """A show beside what its like have been: [(a word, this one, the usual, its form)]."""
+    """A show beside what its like have been: [(a word, this one, the usual, its form)]; None for
+    this one's where the times are missing."""
     done = [match for match in show.matches if match.done]
     usual = book.avg.get(show.brand)
     if not done or not usual:
         return []
     some = [match.stars for other in book.shows if other.brand == show.brand and other.done and
             other is not show for match in other.matches if match.done]
+    ring, timed = ww_ring(done), sum(1 for match in done if match.clock)
     out = [("matches", len(done), usual["matches"], "%.0f"),
-           ("ring minutes", show.minutes, usual["minutes"], "%.0f"),
-           ("minutes a match", show.minutes / len(done), usual["match"], "%.1f"),
+           ("ring minutes", ring and ring / 60.0, usual["minutes"], "%.0f"),
+           ("minutes a match", ring and ring / 60.0 / timed, usual["match"], "%.1f"),
            ("stars a match", sum(match.stars for match in done) / len(done),
             sum(some) / max(1, len(some)), "%.1f")]
     called = ww_right(done)
@@ -271571,9 +271669,23 @@ def ww_wrongs(book, most=8):
 WW_REPORTS = {"raw": "raw", "smackdown": "smackdown", "nxt": "wwenxt"}
 WW_CATCH = re.compile(r"\s*(?:Catch|Watch|Stream|See) (?:WWE|AEW)\b[^.!]*[.!]")
 WW_FOUGHT = re.compile(r"\bdef(?:\.|eat|eats|eated)?\b|\bvs?\.|\bversus\b|\bdraw\b|no contest|"
-                       r"\bretain|\bbeats?\b|\bwins?\b", re.I)
+                       r"\bretain|\bbeats?\b|\bwins?\b|\bwon\b(?!['’])", re.I)
+WW_ENDED = re.compile(r"\bdef\.|\bdefeats\b|\bdraw\b|\bno[- ]contest\b|\bfought to\b", re.I)
 WW_BLOWS = re.compile(r"attack|ambush|brawl|assault|clobber|batter|strik|struck|beat ?down|jump|"
                       r"laid out|lay out|melee|slam|spear|destroy|destruct|chaos", re.I)
+
+# what may stand in front of a name without being missed: 'AEW World Champion', 'The'
+WW_TITLED = frozenset(
+    "the as after when s aew roh wwe nxt cmll aaa njpw tna nwa stardom tbs tnt world women men "
+    "trios tag team champion champions championship united states north american mexican national "
+    "intercontinental international continental undisputed heavyweight cruiserweight pure speed "
+    "television unified new former reigning general manager captain usa raw smackdown dr mr ms "
+    "superstar superstars legend".split())
+
+
+def ww_line(fragment):
+    """The words of a piece of a page, without the blank that a tag leaves in front of a comma."""
+    return re.sub(r"\s+([,.;:!?])(?=\s|$)", r"\1", ww_text(fragment))
 
 
 def ww_sentences(text, most=6):
@@ -271581,7 +271693,7 @@ def ww_sentences(text, most=6):
     some = re.split(r"(?<=[.!?”])\s+(?=[A-Z“\"‘'])", WW_CATCH.sub("", text).strip())
     out = []
     for one in some:                                    # ('Jr.' and 'vs.' end no sentence)
-        if out and re.search(r"(?:\b(?:Jr|Sr|Dr|Mr|Ms|vs|No|St)|\b[A-Z])\.$", out[-1]):
+        if out and re.search(r"(?:\b(?:Jr|Sr|Dr|Mr|Ms|vs|No|St|Capt)|\b[A-Z])\.$", out[-1]):
             out[-1] += " " + one
         elif one:
             out.append(one)
@@ -271593,8 +271705,11 @@ def ww_wwe_report(page):
     at, out = (page or "").find("episode-feed-card--body"), []
     if at < 0:
         raise ValueError("no report yet")
-    text = re.split(r'class="episode-cards', page[at:])[0]
-    parts = re.split(r"<p[^>]*>\s*<strong>(.*?)</strong>\s*</p>", text, flags=re.S)
+    text = re.sub(r"\s+", " ", re.split(r'class="episode-cards', page[at:])[0])
+    text = re.sub(r"<br[^>]*>", "\n", re.sub(r"</?span[^>]*>|<[^>]*$", "", text))
+    text = re.sub(r"</strong>(\s*)<strong>", r"\1", text)      # (a head is a bold line by itself)
+    parts = re.split(r"(?:<p[^>]*>|\n)(?:\s|&nbsp;)*<strong>(.*?)</strong>(?:\s|&nbsp;)*"
+                     r"(?=</p>|\n)", text, flags=re.S)
     for head, body in zip(parts[1::2], parts[2::2]):
         clip, long, about = "", "", ""
         found = re.search(r'data-duration="([\d:]*)"[^>]*?data-video="([^"]*)"', body)
@@ -271605,10 +271720,10 @@ def ww_wwe_report(page):
                 one = {}
             clip, long = str(one.get("abs_path") or ""), found.group(1).lstrip("0")
             about = ww_text(str(one.get("description") or ""))
-        said = [re.sub(r"^\d+:\d\d\s*", "", ww_text(part))
-                for part in re.findall(r"<p[^>]*>(.*?)</p>", body, re.S)]
+        said = [re.sub(r"^\d+:\d\d\s*", "", ww_line(part))
+                for part in re.findall(r"<p[^>]*>(.*?)(?:</p>|$)", "<p>" + body, re.S)]
         text = " ".join(part for part in said if part and part[:60] != about[:60]) or about
-        head = ww_text(head)
+        head = ww_line(head)
         if head:
             out.append({"head": head, "clip": clip if clip.startswith("https://www.wwe.com/")
                         else "", "long": long, "said": ww_sentences(text)})
@@ -271622,30 +271737,38 @@ def ww_aew_report(page):
                   isinstance(one, dict) and one.get("contentBlocks")), None)
     if not story:
         raise ValueError("no results yet")
-    out = []
-    for block in story["contentBlocks"]:
-        if not isinstance(block, dict):
-            continue
-        if block.get("component") == "ContentBlockVideo":
-            one = data.get(f"video-block-{block.get('id')}") or {}
-            url = str(one.get("sourceUrl") or "")
-            if url.startswith("https://www.youtube.com/") and out and not out[-1]["clip"]:
-                out[-1]["clip"] = url
-            continue
-        text = str(dig(block, "data", "content") or "")
-        parts = re.split(r"<h[2-4][^>]*>(.*?)</h[2-4]>", text, flags=re.S)
-        for head, body in zip(parts[1::2], parts[2::2]):
-            head = ww_text(head)
-            if head and not re.match(r"quick results|results|match card|how to|next|"
-                                     r".*\bresults from\b", head, re.I):
-                said = " ".join(ww_text(part) for part in re.findall(r"<p[^>]*>(.*?)</p>", body,
-                                                                     re.S))
-                out.append({"head": head, "clip": "", "long": "", "said": ww_sentences(said)})
+
+    def said(text):                             # (without what only says where to watch)
+        some = (ww_line(part) for part in re.findall(r"<p[^>]*>(.*?)</p>", text, re.S))
+        return ww_sentences(" ".join(one for one in some if not WW_CATCH.match(one)))
+    for heads in (r"<h[2-4][^>]*>(.*?)</h[2-4]>",
+                  r"<p[^>]*>\s*(<strong>[^<](?:(?!</p>).){0,240})</p>"):
+        out = []                                # (some articles have bold lines for headings)
+        for block in story["contentBlocks"]:
+            if not isinstance(block, dict):
+                continue
+            if block.get("component") == "ContentBlockVideo":
+                one = data.get(f"video-block-{block.get('id')}") or {}
+                clip = re.match(r"https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)([\w-]+)",
+                                str(one.get("sourceUrl") or ""))
+                if clip and out and not out[-1]["clip"]:
+                    out[-1]["clip"] = "https://www.youtube.com/watch?v=" + clip.group(1)
+                continue
+            more, *parts = re.split(heads, str(dig(block, "data", "content") or ""), flags=re.S)
+            if out:                             # (it goes on below its clip)
+                out[-1]["said"] = (out[-1]["said"] + said(more))[:6]
+            for head, body in zip(parts[::2], parts[1::2]):
+                head = ww_line(head)
+                if head and not re.match(r"quick results|results|match card|how to|next|what.s "
+                                         r"next|.*\bresults(?: from\b|$)", head, re.I):
+                    out.append({"head": head, "clip": "", "long": "", "said": said(body)})
+        if out:
+            break
     return out
 
 
 def ww_slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’.]", "", fold_name(text))).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", fold_name(re.sub(r"['’.]", "", text))).strip("-")
 
 
 def ww_addresses(show, news=()):
@@ -271679,6 +271802,18 @@ def ww_report(league, addresses, timeout=15):
     raise failed or ValueError("no report yet")
 
 
+def ww_unread(book, show, report):
+    """What there is to say of a league's report (an answer) that is not there; '' where it is."""
+    name, site = WW_NAME[book.league], ww_site(book.league)
+    if report.data and report.data.get("rows"):
+        return ""
+    if report.loading:
+        return f"Reading {site}'s own report of it."
+    if ww_addresses(show, book.news) and time.time() - show.over < 86400:
+        return f"{name}'s own report of it is not out yet: the matches alone."
+    return f"{name} has no report of its own of this one: the matches alone."
+
+
 class WwPiece:
     """A part of a show: a match, or what somebody said or did between two."""
 
@@ -271692,7 +271827,7 @@ class WwPiece:
             self.men = [man for side in match.sides[:1] for man in side.men]
             self.name = match.sides[0].name
             rest = ww_and([side.name for side in match.sides[1:]])
-            self.how = (f"def. {rest}" if match.kind == "win" else f"and {rest} drew") + (
+            self.how = f"{'def.' if match.kind == 'win' else ww_verb(match)} {rest}" + (
                 ", new champions" if match.new and len(self.men) > 1 else
                 ", new champion" if match.new else
                 f", {WW_FINISH[match.how]}" if match.how in WW_FINISH else "")
@@ -271701,41 +271836,128 @@ class WwPiece:
             self.sash = "NEW CHAMPIONS" if match.new and len(self.men) > 1 else \
                 "NEW CHAMPION" if match.new else "MAIN EVENT" if show.closes is match else ""
             return
-        self.kind, self.men = "attack" if WW_BLOWS.search(head) else "talk", []
-        self.name, self.how = head, ""
-        some = book.named_in(head)
+        self.men, self.name, self.how = [], head, ""
+        bare = re.sub(r"\s*\([^()]*\)", "", head)
+        ended = WW_ENDED.search(bare)
+        self.kind = "match" if ended else ""
+        if ended and ended.group().lower().startswith("def"):       # (one the book does not have)
+            self.beaten(book, bare[:ended.start()], bare[ended.end():])
+            return
+        head = bare.rsplit(": ", 1)[-1] if ended else head
+        some, rest = book.named_in(head), head
+        for start, end, _, _ in some:           # (The Brawling Birds need not be at it)
+            rest = rest[:start] + " " * (end - start) + rest[end:]
+        self.kind = self.kind or ("attack" if WW_BLOWS.search(rest) else "talk")
+        while len(some) > 1 and re.match(r"['’]", head[some[0][1]:]) and self.titled(
+                re.sub(r"^['’]s?", "", head[some[0][1]:some[1][0]]), some[1]):
+            some.pop(0)                         # ("United Empire's Andrade El Idolo")
         first = 1                               # the ones it begins with are what it is called by
-        while first < len(some) and re.fullmatch(r"[\s,&]*(?:and|with)?\s*(?:the\s+)?",
-                                                 head[some[first - 1][1]:some[first][0]], re.I):
+        while first < min(4, len(some)):
+            joint = re.match(r"\s*(?:,|&|and\b|with\b)[\s&]*(?:and\b)?",
+                             head[some[first - 1][1]:some[first][0]], re.I)
+            if not joint or not self.titled(
+                    head[some[first - 1][1] + joint.end():some[first][0]], some[first]):
+                break
             first += 1
-        if some and some[0][0] <= 24:
-            start = some[0]
-            self.name = start[2] if first == 1 else ww_and([
-                men[0].last if len(men) == 1 else said for _, _, said, men in some[:first]])
+        if some and self.titled(head[:some[0][0]], some[0]) and not re.match(
+                r"['’]", head[some[first - 1][1]:]):
+            self.name = self.called(some[:first])
             self.how = head[some[first - 1][1]:].strip(" ,:")
+        elif len(head) > 30:                    # (a sentence: its beginning in large letters)
+            words = head[:31].rsplit(" ", 1)[0]
+            words = head[:next((start for start, end, _, _ in some
+                                if 8 < start < len(words) < end), len(words))]
+            words = re.sub(r"(?:\s+(?:a|an|and|as|at|by|for|from|his|her|in|is|of|on|or|the|their|"
+                           r"to|vs\.?|with|&))*\s*$", "", words, flags=re.I)
+            self.name, self.how = words, head[len(words):].strip()
         for n, (_, _, _, men) in enumerate(some):
             if n == first:
                 self.against = len(self.men)
             self.men += [man for man in men if man not in self.men]
 
+    @staticmethod
+    def titled(words, one):
+        """Whether what stands in front of a name only says who that is."""
+        words = re.sub(r"[\"“][^\"”]*[\"”]", " ", words.rsplit(":", 1)[-1])
+        words = re.sub(r"^\s*(?:the\s+)?[\w.-]+(?:\s[\w.-]+)?['’]s?\s", "", words, flags=re.I)
+        some = fold_name(words).split()         # (without "United Empire's")
+        if some and len(one[3]) == 1 and one[2] == one[3][0].last:
+            some.pop()                          # ('"Hangman" Adam' in front of 'Page')
+        return all(word in WW_TITLED for word in some)
+
+    @staticmethod
+    def called(some):
+        """The names of a line in one: 'Darby Allin', 'Allin & Borden', 'The Usos'."""
+        alone = ww_lasts([men[0] for _, _, _, men in some if len(men) == 1])
+        return ww_and([said if len(men) > 1 else men[0].name if len(some) == 1 else alone.pop(0)
+                       for _, _, said, men in some])
+
+    def beaten(self, book, won, lost):
+        """A match as its league's report has it: 'Trios Match: The Cut def. SkyFlight (w/ X)'."""
+        sides = []
+        for words in (won.rsplit(": ", 1)[-1].strip(), lost.strip()):
+            sides.append((words, [one for one in book.named_in(words) if not re.match(
+                r"['’]", words[one[1]:])]))
+        (words, some), (rest, others) = sides
+        self.name, self.how = self.called(some) or words, "def. " + rest
+        self.men = list(dict.fromkeys(man for one in some for man in one[3]))
+        self.against = len(self.men)
+        self.men += [man for one in others for man in one[3] if man not in self.men]
+
+
+def ww_heard(side, man=True):
+    """What a side is called by in a league's own words, folded: the names of those in it, their
+    last ones, their teams (AEW writes 'Death Riders' of The Death Riders)."""
+    some = [name for one in side.men for name in (one.name, one.last) if len(name) > 2]
+    return [f" {name} " for name in dict.fromkeys(
+        re.sub(r"^the ", "", fold_name(name)) for name in (*some, *side.teams)) if name]
+
+
+def ww_told(show, rows):
+    """Which lines of a league's report tell of which of a show's matches: {the line's number: the
+    match}. Those that say how one ended go first, then those that have the winners alone (the
+    others under a name that the book does not know, or a whole field)."""
+    left, out = [match for match in show.matches if match.done], {}
+    for told, alone in itertools.product((WW_ENDED, WW_FOUGHT), (False, True)):
+        for n, row in enumerate(rows):
+            head, best, match = f" {fold_name(row['head'])} ", 0, None
+            found = told.search(row["head"]) if n not in out else None
+            for one in left if found else ():
+                sides = [any(name in head for name in ww_heard(side))
+                         for side in one.sides if side.men]
+                if alone:
+                    won = f" {fold_name(row['head'][:found.start()])} "
+                    if one.kind == "win" and (told is WW_ENDED or len(one.sides) > 4) and all(
+                            f" {fold_name(man.last)} " in won for man in one.sides[0].men):
+                        match = match or one
+                elif sum(sides) > best and sum(sides) > len(sides) / 2:
+                    best, match = sum(sides), one
+            if match:
+                left.remove(match)
+                out[n] = match
+    return out
+
 
 def ww_pieces(book, show, report):
     """A show in its order: what its league's report has, each match with the one of the book it
     is; without a report the matches alone."""
-    left, out = [match for match in show.matches if match.done], []
-    for row in (report or {}).get("rows") or ():
-        head, best, match = fold_name(row["head"]), 0, None
-        if WW_FOUGHT.search(row["head"]):
-            for one in left:
-                sides = [any(fold_name(word) in head for man in side.men for word in (
-                    man.name, man.last) if len(word) > 2) or any(
-                        fold_name(team) in head for team in side.teams)
-                         for side in one.sides if side.men]
-                if sum(sides) > best and sum(sides) > len(sides) / 2:
-                    best, match = sum(sides), one
-        if match:
-            left.remove(match)
-        out.append(WwPiece(book, show, row, match))
+    rows, out = (report or {}).get("rows") or (), []
+    own = ww_told(show, rows)
+    others = {n for one in book.shows if one.day == show.day and one is not show
+              for n in ww_told(one, rows)} - set(own)
+    first, last = 0, len(rows)
+    if others:                                  # (one report of two shows, one after the other)
+        if not own:
+            last = 0
+        elif min(own) < min(others):
+            last = max(own) + 1
+        else:
+            first = max(others) + 1
+    for n in range(first, last):
+        if n not in others:
+            out.append(WwPiece(book, show, rows[n], own.get(n)))
+    left = [match for match in show.matches if match.done and not any(
+        piece.match is match for piece in out)]
     if not out:
         return [WwPiece(book, show, None, match) for match in left]
     for match in left:                          # one the report leaves out: where the list has it
@@ -271748,6 +271970,10 @@ def ww_pieces(book, show, report):
 # -- a show while it is on ---------------------------------------------------------------------
 
 WW_FEEDS = {"wwe": "UCJ5v_MCY6GNUBTO8-D3XoAg", "aew": "UCFN4JkGP_bVhAdBsoV9xftA"}
+# what a clip of two talking to one another is called: it is not that of their match
+WW_TALKED = re.compile(r"confront|challeng|face[- ]to[- ]face|face[- ]?off|ahead of|\bbefore\b|"
+                       r"contract|calls? out|respond|promis|\bwarn|\bwants?\b|question|interview|"
+                       r"preview", re.I)
 WW_DEFEATS = re.compile(r"\s(?:def\.?|defeats?|defeated|beats?)\s", re.I)
 
 
@@ -271757,37 +271983,45 @@ def ww_posted(show, feed):
     start, out = ww_stamp(show.start), []
     if not start:
         return out
-    name = fold_name(show.called)
-    for entry in feed or ():
+    name, had = fold_name(show.called), set()
+    for entry in sorted(feed or (), key=lambda one: str(one.get("at") or "")):
         title = str(entry.get("title") or "")
         when = ww_stamp(str(entry.get("at") or ""))
         if when and start <= when < show.over + 5 * 3600 and name in fold_name(title):
-            # ('Sol Ruca vs. Raquel Rodriguez: Raw highlights, Dec. 28, 2026')
+            # ('Sol Ruca vs. Raquel Rodriguez: Raw highlights, Dec. 28, 2026';
+            # "MJF vs Ricochet | AEW Dynamite New Year's Smash", some of them put up twice)
             words = re.sub(r"\s*[:|]\s*[^:|]*(?:highlights|\d+/\d+/\d+).*$", "", title).strip()
-            out.append((when, words or title, entry["url"]))
-    return sorted(out, reverse=True)
+            head, _, tail = words.rpartition("|")
+            words = (head.strip() if name in fold_name(tail) else words) or title
+            if words not in had:
+                had.add(words)
+                out.append((when, words, entry["url"]))
+    return out[::-1]
 
 
 def ww_sides_in(match, text):
     """Where each side of a match is named in a text: [the place or -1]."""
-    text, out = fold_name(text), []
+    text, out = f" {fold_name(text)} ", []
     for side in match.sides:
-        names = [name for man in side.men for name in (man.name, man.last) if len(name) > 2]
-        found = [text.find(fold_name(name)) for name in names + list(side.teams)]
+        found = [text.find(name) for name in ww_heard(side)]
         out.append(min((at for at in found if at >= 0), default=-1))
     return out
 
 
 def ww_tonight(show, now, report=None, posted=()):
-    """A show's matches as far as they are known: [(the match, 'done', 'over', 'on' or 'coming')].
-    While it is on the book has none of its results: they come out of the report that the league
-    writes meanwhile; a clip only says that a match has been on ('over'). What is over comes first,
-    in the order it was on. The last one left is what is on."""
-    if show.done or show.state(now) != "on":
-        return [(match, "done" if match.done else "coming") for match in show.matches]
+    """A show's matches as far as they are known: [(the match, 'done', 'over', 'on', 'coming' or
+    'open')]. From its start until the book has its results they come out of the report that the
+    league writes meanwhile; a clip only says that a match has been on ('over'). What is over
+    comes first, in the order it was on. The last one left is what is on; whether the others have
+    been on nobody says ('open')."""
+    state = show.state(now)
+    if state in ("done", "coming"):
+        return [(match, "done" if match.done else "coming" if state == "coming" else "open")
+                for match in show.matches]
     left, over = list(show.matches), []
-    lines = [(row["head"], True) for row in (report or {}).get("rows") or ()] + [
-        (words, False) for _, words, _ in sorted(posted)]
+    lines = [(row["head"], True) for row in (report or {}).get("rows") or () if WW_ENDED.search(
+        row["head"])] + [(words, False) for _, words, _ in sorted(posted)
+                         if not WW_TALKED.search(words)]
     for words, told in lines:
         best = None
         for match in left:
@@ -271807,7 +272041,8 @@ def ww_tonight(show, now, report=None, posted=()):
         else:
             over.append((match, "over"))
     left.sort(key=lambda match: match is show.main)             # (the biggest closes the night)
-    return over + [(match, "on" if len(left) == 1 and over else "coming") for match in left]
+    last = state == "on" and len(left) == 1 and over
+    return over + [(match, "on" if last else "open") for match in left]
 
 
 def ww_settled(match, first):
@@ -271864,7 +272099,7 @@ WW_WAYS = {                     # what the keys do on a tab, or in what is open 
     "Face to Face": (WW_MATCH, WW_SHOWS, ("enter", "wrestler")),
     "Match Report": (WW_MATCH, WW_SHOWS, ("enter", "wrestler")),
     "Show Report": (WW_SHOWS, ("3", "match report"), ("5", "run sheet")),
-    "Run Sheet": (("j/k", "pick"), WW_SHOWS, ("enter", "watch the clip")),
+    "Run Sheet": (("j/k", "pick"), WW_SHOWS, ("enter", "clip or report")),
     "Champions": (("j/k", "pick"), ("enter", "lineage")),
     "Leaders": (("j/k", "pick"), ("[ ]", "more numbers"), ("enter", "wrestler")),
     "The Road": (("j/k", "show"), ("[ ]", "big night"), ("enter", "match card")),
@@ -271874,7 +272109,7 @@ WW_WAYS = {                     # what the keys do on a tab, or in what is open 
     "cup": (("j/k", "wrestler"), ("[ ]", "big night"), ("enter", "match report")),
     "bare": (WW_SHOWS, ("1", "match card")),    # (Face to Face of a show without a match yet)
     "belt": (("j/k", "reign"), ("[ ]", "title"), ("enter", "wrestler"), ("esc", "the gold")),
-    "ring": (WW_MATCH, ("enter", "match report"), ("Z", "back")),
+    "ring": (WW_MATCH, ("enter", "open"), ("Z", "back")),
     "pick": (("j/k", "pick"), ("space", "other corner"), ("c", "filter"), ("enter", "wrestler"),
              ("esc", "back")),
     "man": (WW_MATCH, ("[ ]", "wrestler"), ("esc", "back"))}
@@ -272120,7 +272355,7 @@ class WwApp:
         fresh = time.time() - show.over < 12 * 3600
         return self.solo_get(("wwreport", self.league, show.ident), Loader(
             source_host(addresses[0]), ww_report, self.league, addresses),
-            ttl=300 if on else 900 if fresh else 86400,
+            ttl=300 if on and fresh else 900 if on or fresh else 86400,
             retry=300 if fresh else 6 * 3600)
 
     def ww_facts(self, man, ask=True):
@@ -272333,7 +272568,8 @@ class WwApp:
         if ww_bout(match):
             lines += wrap_spans(ww_bout(match) + (": a new champion" if match.new else ""), width,
                                 "accent")
-        lines += [blank(), Line().add(ww_ends(match).capitalize(), "normal"),
+        end = ww_ends(match)
+        lines += [blank(), Line().add(end[:1].upper() + end[1:], "normal"),
                   Line().add(f"{ww_stars(match.stars)} ", "star").add(ww_why(match), "dim")]
         if match.p:
             share = match.p[0]
@@ -272352,11 +272588,15 @@ class WwApp:
         lines = self.ww_head(show, time.time(), 56) + [blank()]
         for word, here, usual, form in ww_reads(book, show):
             lines.append(Line().add(f"{word.capitalize():<18}", "normal").add(
-                f"{form % here:>6}", "title").add(f"   usually {form % usual}", "dim"))
+                f"{'-' if here is None else form % here:>6}", "title").add(
+                    f"   usually {form % usual}", "dim"))
         for words, some in (("for a title", [one for one in done if one.title]),
                             ("a title won", [one for one in done if one.new])):
             lines.append(Line().add(f"{words.capitalize():<18}", "normal").add(
                 f"{len(some):>6}", "title"))
+        less = ww_untimed(show, time.time())
+        if less:
+            lines += [blank()] + wrap_spans(f"{less[:1].upper()}{less[1:]}.", width, "muted")
         best = max(done, key=lambda one: (one.stars, one.clock or 0), default=None)
         if best:
             lines += [blank(), heading("Match of the night")] + self.ww_two(best, width)
@@ -272375,9 +272615,9 @@ class WwApp:
             line.add(solo_cut(piece.how, max(8, 54 - len(line.text))), "dim")
             picks.append((len(lines), n))
             lines.append(line)
-        if report.error and not report.data:
-            lines += [blank()] + wrap_spans(f"{WW_NAME[self.league]}'s own report is not there: "
-                                            "the matches alone.", 56, "muted")
+        word = ww_unread(book, show, report)
+        if word:
+            lines += [blank()] + wrap_spans(word, 56, "muted")
 
         def detail(n, room):
             piece = pieces[n]
@@ -272534,8 +272774,8 @@ class WwApp:
                 for row in pool.played:
                     if man in row[:2]:
                         other = row[1] if row[0] is man else row[0]
-                        word = "beat" if row[2] is man else "drew with" if row[2] is None else \
-                            "lost to"
+                        word = "beat" if row[2] is man else "lost to" if row[2] else \
+                            ww_verb(row[3]) if row[3] else "drew with"
                         how = f", {ww_ends(row[3])}" if row[3] and row[2] else \
                             "" if row[3] else ", who did not come"
                         body += wrap_spans(f"{word.capitalize()} {other.name}{how}.", room)
@@ -272550,12 +272790,13 @@ class WwApp:
         """Odds: what sportst gives each side of the matches to come, and how its calls have
         done."""
         now, lines, picks, found = time.time(), [], [], {}
-        for show in book.coming(now):
+        for show in book.due(now, 48) + book.coming(now):
             some = [(n, match) for n, match in enumerate(show.matches) if match.p]
             if not some:
                 continue
             lines += [blank()] * bool(lines) + [ww_says(
-                heading(show.called), (ww_when(show), "dim"))]
+                heading(show.called), (ww_when(show), "dim"),
+                *[ww_state(show, now)] * (show.state(now) != "coming"))]
             for n, match in some:
                 best = max(range(len(match.p)), key=match.p.__getitem__)
                 line = solo_row().add(f"{solo_cut(ww_score(match, True), 44):<45}", "normal")
@@ -272717,22 +272958,22 @@ class WwApp:
                 book, ring.rows[n][0], room), "", ring.first, 60)
 
     def ww_ringside(self, book, now):
-        """The show Ringside is at: the one that is on or has just been on; else the one that is
-        picked, else the last."""
+        """The show Ringside is at: the one that is on; else the one that is picked, else one
+        whose results are on their way (without a card for six hours alone), else the last."""
         on = [show for show in book.shows if show.state(now) == "on"]
         if on:
             return on[-1]
         picked = self.solo_sel.get((self.league, "Match Card", ""))
         show = book.show(picked) if picked and picked != self._solo_auto.get(
             (self.league, "Match Card", "")) else None
-        over = [one for one in book.shows if one.state(now) == "over" and
-                now - one.over < 6 * 3600]
-        return show or (over or book.past() or book.shows or [None])[-1]
+        fresh = book.due(now)
+        late = [one for one in book.due(now, 48) if one.matches or one in fresh]
+        return show or (late or book.past() or book.shows or [None])[-1]
 
     def ww_ring(self, book, now):
         """What Ringside has (WwRung). While a show is on its channel is asked every two minutes
-        and the league's report of it every five; a result is known as soon as one of them has
-        it."""
+        and the league's report of it every five, and on until the book has its results; one is
+        known as soon as the report has it."""
         show, at = self.ww_ringside(book, now), self.ww_at()
         if not show:
             return WwRung(None, [], (), "", 0, ())
@@ -272741,17 +272982,20 @@ class WwApp:
             feed = self.solo_get(("wwfeed", self.league), Loader(
                 "www.youtube.com", youtube_feed, WW_FEEDS[self.league]),
                 ttl=120 if state == "on" else 900, retry=120).data
-            report = self.ww_report(show, book, True).data if state == "on" else None
+            report = self.ww_report(show, book, True).data if state != "done" else None
         sign = show, state, feed, report
         if not at.rung or len(at.rung.sign) != len(sign) or not all(
                 map(raf_same, at.rung.sign, sign)):
             rows, posted = ww_tonight(show, now, report, ww_posted(show, feed)), ww_posted(
                 show, feed)
-            word = "" if state == "done" else "Results show up here as soon as " + (
-                "WWE.com" if self.league == "wwe" else "AEW's site") + " posts them."
-            first = next((n for n, (_, how) in enumerate(rows) if how in ("on", "coming")), 0) \
-                if state == "on" else next((n for n, (match, _) in enumerate(rows)
-                                            if match is show.main), 0)
+            site = "WWE.com" if self.league == "wwe" else "AEW's site"
+            word = "" if state == "done" else \
+                f"The results are from {site}. The times follow later." if rows and all(
+                    how == "done" for _, how in rows) else \
+                f"Results show up here as soon as {site} posts them."
+            first = next((n for n, (match, how) in enumerate(rows) if (
+                how in ("on", "open") if state == "on" else match is show.main)),
+                         max(0, len(rows) - 1))
             at.rung = WwRung(show, rows, posted, word, first, sign)
         return at.rung
 
@@ -272817,9 +273061,12 @@ class WwApp:
             self.ww_night_on(book, step)
 
     def ww_leap(self, book, step):
-        """Odds: the first match of the next show that has any, or of the one before."""
-        keys = [f"{show.ident} {n}" for show in book.coming(time.time())
-                for n, match in enumerate(show.matches) if match.p]
+        """Odds: the first match of the next show, or of the one before, as the page or the list
+        has them."""
+        front, now = self.fronts["bout"], time.time()
+        keys = list(front.line) if front.name == "call" and front.ready and front.deep is None \
+            else [f"{show.ident} {n}" for show in book.due(now, 48) + book.coming(now)
+                  for n, match in enumerate(show.matches) if match.p]
         key = self.ww_solo_key()
         picked = self.solo_sel.get(key)
         shows = list(dict.fromkeys(one.rsplit(" ", 1)[0] for one in keys))
@@ -272982,7 +273229,7 @@ class WwApp:
             match, state = ring.rows[pick] if isinstance(pick, int) and pick < len(
                 ring.rows) else (None, "")
             if match and not ring.show.done and state in ("done", "over"):
-                self.status_message = "Its Match Report comes once the show is over."
+                self.status_message = "Its Match Report comes with the results on the wiki."
             elif match:
                 self.ww_go("Match Report" if state == "done" else "Face to Face", ring.show,
                            match)
@@ -273138,7 +273385,7 @@ def ww_against(match, man):
     """A match as one of its wrestlers sees it: 'Randy Orton, pinfall, 12:30'."""
     own = match.side_of(man)
     foes = ww_and([side.name for side in match.sides if side is not own]) or "the field"
-    mates = ww_and([one.last for one in own.men if one is not man]) if own else ""
+    mates = ww_and(ww_lasts([one for one in own.men if one is not man])) if own else ""
     return ", ".join(part for part in (f"with {mates}" if mates else "", foes, ww_ends(match))
                      if part)
 
@@ -273555,7 +273802,8 @@ def ww_free(blob, part=1):
             man[y * n + left:y * n + right + 1] = b"\1" * (right + 1 - left)
     man[foot * n:] = bytes((n - foot) * n)
     man = ww_bridged(ww_turned(ww_bridged(ww_turned(ww_bridged(man, 17)), 24)), 17)
-    # its edge made soft, and the foot and the sides, where the picture ends, fade
+    # its edge made soft; the foot, the sides and the top, where the picture ends, fade (one wears
+    # a crown of roses that is cut off there)
     soft = ww_softer(man)
     arc = [
         0.825 + 0.175 * (1 - clamp((abs(x / (n - 1.0) - 0.5) * 2 - 0.10) / 0.9, 0, 1)**1.25)
@@ -273565,6 +273813,8 @@ def ww_free(blob, part=1):
     rows = []
     for y in range(n):
         line, t = soft[y * n:(y + 1) * n], y / (n - 1.0)
+        if y < n // 16:
+            line = bytes([level * (y + 1) * 16 // n for level in line])
         rows.append(
             bytes([
                 int(level * part *
@@ -273664,8 +273914,8 @@ def ww_mark(blob, most=620):
 def ww_face(name):
     """Where the head is in a held portrait: (its middle across, its top down, how wide it is), as
     shares of the picture."""
-    found = re.search(rb"tEXtHead\0([\d.]+) ([\d.]+) ([\d.]+)", (GT_PICTURES.get(name) or
-                                                                 b"")[:160])
+    found = re.search(rb"tEXtHead\0(\d\.\d{4}) (\d\.\d{4}) (\d\.\d{4})",
+                      (GT_PICTURES.get(name) or b"")[:160])     # (what follows may look like more)
     return tuple(float(part) for part in found.groups()) if found else (0.5, 0.04, 0.26)
 
 
@@ -273685,9 +273935,10 @@ class WwShelf(UlShelf):
     @staticmethod
     def place(what, big=False):
         """(what a picture is held under, its address, what makes it ready)."""
-        url, make = what if "://" in what else ww_wiki_picture(what), ww_mark
+        url, make, cut = what if "://" in what else ww_wiki_picture(what), ww_mark, ""
         if "/imgproxy/" in url:
-            make = ww_free if big else functools.partial(ww_free, part=2)
+            # (the way it is cut is part of the name: another one when that changes)
+            make, cut = ww_free if big else functools.partial(ww_free, part=2), "-b"
         elif "__composite/" in url:
             url = url if big else url.replace("wwe_1_1_540__", "wwe_1_1_m__")
             make = ww_ready
@@ -273696,7 +273947,7 @@ class WwShelf(UlShelf):
         else:
             big = False
         sums = f"{zlib.crc32(url.encode()):08x}{zlib.adler32(what.encode()):08x}"
-        return f"ww-{sums}{'-big' * big}", url, make
+        return f"ww-{sums}{cut}{'-big' * big}", url, make
 
     def floor(self, league):
         """The league's mark as it lies on the mat (WwRing)."""
@@ -273979,29 +274230,36 @@ class WwPage(UlPage):
         """What a wrestler's portrait is held under; '' without one."""
         return self.shelf.get(man.photo, big) if man and man.photo else ""
 
-    def person(self, x, y, w, h, man, light=None, align=0.5, alpha=1.0, tone=None):
+    def person(self, x, y, w, h, man, light=None, align=0.5, alpha=1.0, tone=None, off=None):
         """A wrestler standing in a box, as large as goes in, lit round the edge; a figure with the
-        initials on it where there is no portrait, nobody while that is on its way."""
+        initials on it where there is no portrait (in a team small ones, `off` to the side, where
+        no shoulder covers them), nobody while that is on its way."""
         pic, name = self.pic, self.photo_of(man, True)
         if name:
             if light and self.league == "wwe":
                 pic.halo(x, y, w, h, name, None, light, align, 1.0)
-            elif light:  # (theirs were taken before a black wall: on black they stand free)
-                wide = h * 2.0
-                left = x + (w - wide) * align
-                pic.glow(left + wide * 0.5, y + h * 0.62, wide * 0.62, h * 0.62, "000000", 1.0)
-                pic.glow(left + wide * 0.5, y + h * 0.75, wide * 0.52, h * 0.55, "000000", 1.0)
+            elif light:
+                self.dark(x, y, w, h, align)
             pic.photo(x, y, w, h, name, stand=1.0, align=align, alpha=alpha, tone=tone)
             return
         if self.shelf.coming(man.photo, True):
             return
-        cloth = gt_mix(light or self.skin["one"], "10141C", 0.55)
+        cloth = tone[0] if tone else gt_mix(light or self.skin["one"], "10141C", 0.55)
         pic.photo(x, y + h * 0.10, w, h * 0.90, ro_figure(cloth), stand=1.0, align=align,
                   alpha=alpha)
         wide = h * 0.9 * 1.7
-        if h < 24:  # (on a page of its own the name stands there)
-            pic.type(x + (w - wide) * align + wide * 0.3, y + h * 0.72, wide * 0.4, h * 0.14,
-                     gt_initials(man.name), SB_WHITE, align=0.5, brush=23, alpha=alpha)
+        if h < 24 and not tone:  # (on a page of its own the name stands there)
+            pic.type(x + (w - wide) * align + wide * 0.3 + (off or 0), y + h * 0.72, wide * 0.4,
+                     h * (0.14 if off is None else 0.09), gt_initials(man.name), SB_WHITE,
+                     align=0.5, brush=23, alpha=alpha)
+
+    def dark(self, x, y, w, h, align=0.5):
+        """What is behind somebody of AEW: their portraits were taken before a black wall, on black
+        they stand free."""
+        wide = h * 2.0
+        mid = x + (w - wide) * align + wide * 0.5
+        self.pic.glow(mid, y + h * 0.62, wide * 0.62, h * 0.62, "000000", 1.0)
+        self.pic.glow(mid, y + h * 0.75, wide * 0.52, h * 0.55, "000000", 1.0)
 
     def bust(self, x, y, w, h, man, zoom=1.0, ground=None, two=None, alpha=1.0, rise=0.10,
              edge=None, tone=None, across=0.5):
@@ -274198,8 +274456,13 @@ class WwPage(UlPage):
                                      len(men) - 1), one * 0.30, one * 0.74) if len(men) > 1 else 0
         left = x + (w - one - step * (len(men) - 1)) * align
         for n in ([1, 0] if len(men) == 2 else [2, 0, 1] if len(men) == 3 else range(len(men))):
+            if dim and self.league == "aew" and self.photo_of(men[n], True):
+                self.dark(left + n * step, y, one, h)
+            if dim and len(men) > 1:  # (in the dark first: nobody shows through the one in front)
+                self.person(left + n * step, y, one, h, men[n], tone=("05070C", 1.0))
             self.person(left + n * step, y, one, h, men[n], None if dim else light, 0.5,
-                        0.45 if dim else 1.0)
+                        0.45 if dim else 1.0, off=(n - (len(men) - 1) / 2.0) * step * 0.56
+                        if len(men) > 1 else None)
 
     def lineup(self, x, y, w, h, match, low=3.6):
         """Three corners of a match or more beside each other: the winner first once it is over,
@@ -274309,7 +274572,8 @@ class WwPage(UlPage):
                         for side in rest]) if len(rest) < 5 else "THE FIELD"
         if names:
             self.big(box, y + top + size * 1.16, room, size * 0.74,
-                     ("DREW WITH " if match.kind == "draw" else "DEF. ") + names, skin["soft"],
+                     ("DEF. " if match.kind == "win" else "DREW WITH " if ww_even(match) ==
+                      "draw" else "AGAINST ") + names, skin["soft"],
                      brush=21, least=0.56)
         how, said, upset = ww_ended(match), ww_prize(
             match), match.kind == "win" and match.p and ww_upset(match)
@@ -274365,7 +274629,7 @@ class WwPage(UlPage):
         pic.rect(x, y + h - low, w, low, "05070C", 0.92)
         pic.rect(x, y + h - low, w, 0.14, hue)
         self.big(x + 0.7, y + h - low + 0.36, w - 1.4, 1.45, title.team or
-                 ww_and([one.last for one in title.men]), skin["white"], least=0.62)
+                 ww_and(ww_lasts(title.men)), skin["white"], least=0.62)
         self.big(x + 0.7, y + h - 1.20, w - 1.4, 0.74, title.short, skin["gold"], brush=21,
                  least=0.60)
         self.words(x + 0.6, y + 0.42, w * 0.40, 2.0, str(title.days), skin["white"], brush=24,
@@ -274737,7 +275001,8 @@ class WwCard(WwPage):
         total = [(str(len(show.matches)),
                   "MATCH" if len(show.matches) == 1 else "MATCHES")] if show.matches else []
         if show.done:
-            total += [(ww_clock(show.minutes * 60), "RING TIME")] if show.minutes else []
+            ring = ww_ring(show.matches)
+            total += [(ww_clock(ring), "RING TIME")] if ring else []
             stake = sum(bool(match.title) for match in show.matches)
             total += [(str(stake), "FOR A TITLE")] if full and w > 84 else []
             total += [(str(sum(match.new for match in show.matches)),
@@ -274923,7 +275188,8 @@ class WwFace(WwPage):
         n = show.matches.index(match)
         self.part(0, W, 0, 3)
         line = f"{show.called}, {strf(show.date, '%A, %B %-d')} · match {n + 1} of " \
-               f"{len(show.matches)}{'' if show.done else ' announced so far'}"
+               f"{len(show.matches)}" + " announced so far" * (
+                   show.state(self.now.timestamp()) == "coming")
         self.top_bar("FACE TO FACE", line,
                      (("^v", "MATCH"), ("3", "MATCH REPORT"), ("ENTER", "WRESTLER")))
         side, bar = int(clamp(W * 0.325, 36, 66)), clamp(H * 0.144, 4.6, 7.4)
@@ -275254,7 +275520,8 @@ class WwFinish(WwPage):
         box = x + face * len(men) + 1.4
         room = w - (box - x) - 1.0
         self.words(box, row + 0.55, room, 0.86,
-                   "NO WINNER OVER" if match.kind != "win" else "DEFEATED", skin["soft"], brush=21)
+                   "DEFEATED" if match.kind == "win" else "NO WINNER AGAINST", skin["soft"],
+                   brush=21)
         self.big(box, row + 1.55, room, 1.9,
                  ww_and([side.name for side in lost]) if len(lost) < 4 else f"{len(lost)} OTHERS",
                  skin["white"], least=0.60)
@@ -275264,10 +275531,11 @@ class WwFinish(WwPage):
         row, half = row + 6.5, (w - 1.0) / 2.0
         self.tile(x, row, half, 6.4, None, cut=0)
         self.words(x + 1.0, row + 0.45, half - 2, 0.80, "THE MATCH", skin["soft"], brush=21)
-        self.words(x + 1.0, row + 1.40, 9.5, 2.5,
-                   f"{match.stars:g}" if match.stars % 1 else f"{match.stars:.1f}", skin["white"],
-                   brush=24, shadow=("000000", 3))
-        self.stars(x + 11.4, row + 1.95, match.stars, min(0.74, (half - 14) / 13.0), 0.5)
+        number = f"{match.stars:g}" if match.stars % 1 else f"{match.stars:.1f}"
+        self.words(x + 1.0, row + 1.40, 9.5, 2.5, number, skin["white"], brush=24,
+                   shadow=("000000", 3))
+        self.stars(x + 11.4 + 1.2 * (len(number) > 3 and half > 24), row + 1.95, match.stars,
+                   min(0.74, (half - 14) / 13.0), 0.5)
         for k, words in enumerate(
                 textwrap.wrap(ww_why(match)[:1].upper() + ww_why(match)[1:],
                               int(half) - 3)[:2]):
@@ -275389,6 +275657,7 @@ class WwBell(WwCard):
                      hue=self.hue_of(show.brand) if self.league == "wwe" else None)
         side, foot = int(W * 0.662), H - int(clamp(H * 0.279, 9.0, 14))
         done = [match for match in show.matches if match.done]
+        self.less = ww_untimed(show, self.now.timestamp())
         self.part(0, side, 3, 9, 20, foot)
         self.night(0, 0, W, H, 21)
         self.show_head(1.0, 3.2, side - 2.0, 5.4, True)
@@ -275406,7 +275675,7 @@ class WwBell(WwCard):
         """A bar for each match, in the order they went on."""
         pic, skin, show = self.pic, self.skin, self.show
         best = max(some, key=lambda match: (match.stars, match.clock or 0))
-        self.rule(x, y, w, "BELL TO BELL", "minutes, in the order of the card")
+        self.rule(x, y, w, "BELL TO BELL", self.less or "minutes, in the order of the card")
         step = (h - 1.4) / max(5, len(some))
         face, most = min(step * 1.9,
                          7.4), max(20.0,
@@ -275428,7 +275697,7 @@ class WwBell(WwCard):
             if two:
                 self.big(
                     box, row + tall * 0.12 + size * 1.16, name - 2.4, size * 0.72,
-                    "a draw" if match.kind == "draw" else "def. " +
+                    ww_even(match, "a ") if match.kind == "draw" else "def. " +
                     ww_and([side.name for side in match.sides[1:]]), skin["soft"], brush=20,
                     least=0.52)
             long, bar = room * (match.clock or 0) / 60.0 / most, min(1.5, tall * 0.62)
@@ -275443,7 +275712,8 @@ class WwBell(WwCard):
                          brush=23, least=0.5, align=1.0)
             size = min(1.0, tall * 0.8)
             self.words(start + long + 0.8, row + (tall - size) / 2.0, 6, size,
-                       ww_clock(match.clock, "NO TIME"), SB_WHITE, brush=23)
+                       ww_clock(match.clock, "-:--"), SB_WHITE if match.clock else skin["soft"],
+                       brush=23)
             r = min(0.46, tall * 0.26)
             self.stars(x + w - (5 * (2 * r * 0.98 + 0.35)) - 0.4, row + tall / 2.0 - r,
                        match.stars, r, 0.35)
@@ -275462,10 +275732,11 @@ class WwBell(WwCard):
                      0.60 if wwe else 0.4)
             pic.glow(x + w * 0.80, top + tall * 0.6, w * 0.40, tall * 0.8, skin["right"],
                      0.50 if wwe else 0.3)
+            far = 0.10 * (len(match.sides[0].men) > 1)  # (a team takes more of the picture)
+            self.crew_of(x + w * (0.46 + far), top + tall * 0.22, w * 0.54, tall * 0.78 + 0.1,
+                         match.sides[1], skin["right"], 1.0, match.kind == "win")
             self.crew_of(x + 0.2, top + 0.5, w * 0.60, tall - 0.4, match.sides[0], skin["left"],
                          0.0)
-            self.crew_of(x + w * 0.46, top + tall * 0.22, w * 0.54, tall * 0.78 + 0.1,
-                         match.sides[1], skin["right"], 1.0, match.kind == "win")
         else:
             pic.glow(x + w * 0.5, top + tall * 0.6, w * 0.6, tall * 0.9, skin["left"],
                      0.55 if wwe else 0.4)
@@ -275482,7 +275753,8 @@ class WwBell(WwCard):
             ww_and([side.short for side in match.sides[:4]]) if drawn else match.sides[0].name,
             skin["white"], least=0.55, shadow=("000000", 3))
         self.big(x + 1.2, row + 2.20, w - 2.4, 0.95,
-                 "a draw" if drawn else "def. " + ww_and([side.name for side in match.sides[1:]]),
+                 ww_even(match, "a ") if drawn else "def. " + ww_and(
+                     [side.name for side in match.sides[1:]]),
                  skin["soft"], brush=22, least=0.55)
         self.big(x + 1.2, row + 3.40, w - 2.4, 0.95,
                  "   ".join(part for part in (ww_ended(match, True), ww_prize(match)) if part),
@@ -275491,6 +275763,10 @@ class WwBell(WwCard):
             at, name = row + 4.65 + n * four, clamp(w * 0.38, 13, 18)
             self.big(x + 1.2, at + 0.06, name - 1, min(0.74, four * 0.72), words, skin["soft"],
                      brush=20, least=0.6)
+            if words == "HOW LONG" and not match.clock:
+                self.words(x + name + 1.2, at + 0.06, 8, min(0.74, four * 0.72), "-:--",
+                           skin["soft"], brush=20)
+                continue
             self.meter(x + name + 1.2, at + 0.18, w - name - 2.6, 0.46, part,
                        skin["gold"] if part > 0.75 else skin["one"])
         self.spot(("match", self.show.ident, self.show.matches.index(match)), x, y, w, h)
@@ -275500,8 +275776,8 @@ class WwBell(WwCard):
         pic, skin, show, avg = self.pic, self.skin, self.show, self.book.avg.get(self.show.brand)
         rows = ww_reads(self.book, show)
         name = "BIG NIGHT" if show.big else WW_BRANDS.get(show.brand, "SHOW").upper()
-        self.rule(x, y, w, "BESIDE THE USUAL " + name,
-                  f"{ww_count(avg['shows'], 'show')} in four months" if avg else "",
+        self.rule(x, y, w, "BESIDE THE USUAL " + name, self.less or
+                  (f"{ww_count(avg['shows'], 'show')} in four months" if avg else ""),
                   called="beside the usual")
         if not rows:
             return self.put(
@@ -275511,19 +275787,21 @@ class WwBell(WwCard):
         for n, (word, here, usual, form) in enumerate(rows):
             left, top, tall = x + n * (wide + gap), y + 1.6, h - 1.8
             most = 5.0 if "stars" in word else 100.0 if "%%" in form else max(
-                8.0 if word == "matches" else 1.0, here * 1.35, usual * 1.35)
+                8.0 if word == "matches" else 1.0, (here or 0) * 1.35, usual * 1.35)
             self.tile(left, top, wide, tall, None, cut=0)
             cx, cy = left + wide / 2.0, top + tall * 0.49
-            r, up = min(wide * 11 * 0.40, tall * 22 * 0.355), here >= usual
+            r, up = min(wide * 11 * 0.40, tall * 22 * 0.355), (here or 0) >= usual
             pic.ring(cx, cy, r, "222B3C" if self.league == "wwe" else "2C2415", 8, 1.0, 130, 410)
-            pic.ring(cx, cy, r, skin["gold"] if up else skin["one"], 8, 1.0, 130,
-                     130 + 280 * clamp(here / most, 0, 1))
+            if here:
+                pic.ring(cx, cy, r, skin["gold"] if up else skin["one"], 8, 1.0, 130,
+                         130 + 280 * clamp(here / most, 0, 1))
             turn = math.radians(130 + 280 * clamp(usual / most, 0, 1))
             pic.line([(cx + a / 11.0 * math.sin(turn), cy - a / 22.0 * math.cos(turn))
                       for a in (r - 9, r + 9)], "FFFFFF", 2.6)
             size = clamp(tall / 10.0, 0.66, 1.2)
-            self.words(cx - wide / 2 + 1, cy - 1.12 * size, wide - 2, 1.9 * size, form % here,
-                       skin["white"], brush=24, align=0.5, shadow=("000000", 2))
+            self.words(cx - wide / 2 + 1, cy - 1.12 * size, wide - 2, 1.9 * size,
+                       "-" if here is None else form % here, skin["white"], brush=24, align=0.5,
+                       shadow=("000000", 2))
             self.words(cx - wide / 2 + 1, cy + 0.92 * size, wide - 2, 0.66 * max(0.9, size),
                        "usual " + form % usual, skin["soft"], brush=20, align=0.5)
             self.big(left + 0.5, top + tall - 1.16, wide - 1.0, 0.82, word.upper(), SB_WHITE,
@@ -275532,7 +275810,11 @@ class WwBell(WwCard):
     def work(self, x, y, w, h, some):
         """Who was in the ring longest."""
         skin, done = self.skin, {}
-        self.rule(x, y, w, "LONGEST AT WORK", "ring minutes")
+        self.rule(x, y, w, "LONGEST AT WORK", "" if self.less else "ring minutes")
+        if self.less:                           # (the longest of a few would be nobody's)
+            return self.big(x + 0.4, y + 2.2, w - 1, 0.95, "Too few times are known" if "known" in
+                            self.less else "Told once the times are in", skin["soft"], brush=21,
+                            least=0.6)
         for match in some:
             for man in match.field:
                 done[man] = done.get(man, 0) + (match.clock or 0)
@@ -275568,9 +275850,10 @@ class WwSheet(WwPage):
         self.part(0, W, 0, 3)
         line = f"{show.called}, {strf(show.date, '%B %-d')}" + "".join(f" · {part}" for part in (
             ", ".join(filter(None, (show.venue, show.city.split(",")[0]))), show.where) if part)
+        piece = self.pieces[self.at]
+        enter = "CLIP" if piece.clip else "MATCH REPORT" if piece.match else ""
         self.top_bar("RUN SHEET", line,
-                     (("^v", "PICK"), ("<>", "SHOW"),
-                      ("ENTER", "CLIP" if self.pieces[self.at].clip else "MATCH REPORT")),
+                     (("^v", "PICK"), ("<>", "SHOW")) + ((("ENTER", enter),) if enter else ()),
                      hue=self.hue_of(show.brand) if self.league == "wwe" else None)
         side, high = int(W * 0.4715), clamp(H * 0.4419, 13.4, 24.0)
         self.part(0, side, 3, 15, 29, H)
@@ -275811,9 +276094,9 @@ class WwBelts(WwPage):
         if not men:
             return self.words(x + 1, low + room * 0.30, w - 2, min(1.3, room * 0.4), "VACANT",
                               soft, brush=24, align=0.5)
-        name, days, inset = title.team or ww_and([man.last for man in men]), str(
+        name, days, inset = title.team or ww_and(ww_lasts(men)), str(
             title.days), 0.7 if on else 0.1
-        name = name if len(name) < 24 else ww_and([man.last for man in men])
+        name = name if len(name) < 24 else ww_and(ww_lasts(men))
         unit = "DAY" if title.days == 1 else "DAYS"
         if room > 8:  # a tall tile: the holder across it, the words under
             foot, some = 3.1, men[:3]
@@ -275888,8 +276171,8 @@ class WwBelts(WwPage):
                        shadow=("000000", 4))
             self.words(x + 1.6, y + big + 1.1, 12, 0.86, "DAY" if title.days == 1 else "DAYS",
                        SB_WHITE, brush=22, shadow=("000000", 3))
-        name = title.team or ww_and([man.last if len(men) > 1 else man.name
-                                     for man in men]) or "VACANT"
+        name = title.team or ww_and(ww_lasts(men) if len(men) > 1 else [
+            man.name for man in men]) or "VACANT"
         self.big(x + 1.4, y + high - 3.1, w - 2.8, 2.4, name, skin["white"], least=0.56,
                  shadow=("000000", 4))
         self.big(x + 1.4, y + high - 0.45, w - 2.8, 0.98, title.name, skin["gold"], brush=22,
@@ -276889,7 +277172,8 @@ class WwOne(WwPage):
             what = "   ".join(
                 part for part in (match.show.called,
                                   ww_prize(match) if match.title or match.stake else "",
-                                  {"DQ": "by DQ", "count-out": "count-out"}.get(match.how, ""))
+                                  "by DQ" if match.how == "DQ" else match.how
+                                  if match.how == "count-out" or match.kind == "draw" else "")
                 if part)
             left, ink = box + 3.6 + face + 1.0, skin["ink"] if on else SB_WHITE
             soft = ("4A5160" if wwe else "5A4520") if on else skin["soft"]
@@ -277385,11 +277669,11 @@ class WwClassic(WwPage):
 
 
 def ww_called(book, now, most=14):
-    """The matches The Call goes through: those of the shows to come that sportst has a chance for;
-    where they are few also those of the last shows. [(the show, the match's number in it)]."""
-    some = [
-        (show, n) for show in book.coming(now) for n, match in enumerate(show.matches) if match.p
-    ]
+    """The matches The Call goes through: those of the shows to come that sportst has a chance for,
+    and of one whose results are on their way; where they are few also those of the last shows.
+    [(the show, the match's number in it)]."""
+    some = [(show, n) for show in book.due(now, 48) + book.coming(now)
+            for n, match in enumerate(show.matches) if match.p]
     for show in reversed(book.past()):
         own = [(show, n) for n, match in enumerate(show.matches)
                if match.p and match.done and len(match.sides) == 2]
@@ -277449,7 +277733,9 @@ class WwCall(WwPage):
                 near = 0 <= (show.date - self.now.date()).days < 7
                 words = f"{name}, {strf(show.date, '%A' if near else '%a %b %-d')}" + (strf(
                     start, " %-I:%M %p") if start else "")
-                tail = ww_count(many, "match", "matches") + " announced"
+                tail = {"on": "on now", "over": "its results are on their way"}.get(
+                    show.state(self.now.timestamp()), ww_count(many, "match", "matches") +
+                    " announced")
             self.rule(x, top, w, words, tail, hue, "the shows")
             top += 1.55
             for one, n in seen:
@@ -277513,7 +277799,7 @@ class WwCall(WwPage):
         market = self.posted.get(ident)
         if done:
             right = match.p[0] >= max(match.p)
-            words = ("DREW" if match.kind != "win" else
+            words = (ww_even(match).upper() if match.kind != "win" else
                      "CALLED" if right else "UPSET") + f"   {ww_clock(match.clock, '')}"
             self.words(mid - bar / 2.0, y + h * 0.62, bar, min(0.72, h * 0.28), words,
                        soft if match.kind != "win" else "37D67A" if right else "FF5A5A", brush=22,
@@ -277734,8 +278020,8 @@ class WwRing(WwPage):
             gone = max(0, int(self.now.timestamp() - start.timestamp())) // 60
             return self.words(x + wide + 1.6, 0.90, 14, 1.06, f"{gone // 60}:{gone % 60:02d}",
                               self.skin["white"], brush=23)
-        words = "OFF THE AIR" if self.show.done or self.show.over < self.now.timestamp(
-        ) else ww_when(self.show, day=self.show.date != self.now.date())
+        words = "OFF THE AIR" if self.show.state(self.now.timestamp()) != "coming" else ww_when(
+            self.show, day=self.show.date != self.now.date())
         wide = self.wide(words, 1.0, 23) + 2.6
         self.brush(x, 0.62, wide, 1.62, "232B3A" if self.league == "wwe" else "33291A", 1.0, 4,
                    0.7)
@@ -278009,13 +278295,11 @@ class WwRing(WwPage):
         for n, (side, part, won) in enumerate(self.sides):
             self.corner(n, side, part, won, x if n == 0 else x + w - room, y, room, h)
         cx, wide = x + w / 2.0, min(17.0, middle - 1.0)
-        on = self.show.state(self.now.timestamp()) == "on"
         words, tone = {
             "done": ("THE RESULT", "D5122B" if self.league == "wwe" else skin["one"]),
             "over": ("IT HAS BEEN ON", "5B6678"), "on": ("IN THE RING", "D5122B")
-        }.get(
-            self.state,
-            ("STILL TO COME" if on else "TO COME", "2F3B52" if self.league == "wwe" else "4A3A1E"))
+        }.get(self.state, ("NO RESULT YET" if self.state == "open" else "TO COME",
+                           "2F3B52" if self.league == "wwe" else "4A3A1E"))
         self.sash(cx - wide / 2.0, y + 0.42 * v, wide, 1.42, words, tone, SB_WHITE, rag=0.7)
         if not match:
             return self.big(cx - middle / 2.0 + 0.6, y + 2.35 * v, middle - 1.2, 1.55 * v,
@@ -278104,7 +278388,9 @@ class WwRing(WwPage):
         """The card: what is over, what is on, what is to come. Gives the row under it."""
         pic, skin, some = self.pic, self.skin, self.rows
         done = sum(state in ("done", "over") for _, state in some)
-        self.rule(x, y, w, "THE CARD", f"{done} of {len(some)} done" if some else "")
+        self.rule(x, y, w, "THE CARD", f"{done} of {len(some)} done" if done else
+                  "no results yet" if any(state == "open" for _, state in some) else
+                  ww_count(len(some), "match", "matches") if some else "")
         self.order = [f"ring {n}" for n in range(len(some))]
         if not some:
             self.words(x + 0.4, y + 2.2, w - 1, 0.95, "NO MATCH IS ANNOUNCED YET", skin["soft"],
@@ -278112,7 +278398,8 @@ class WwRing(WwPage):
             return y + 4.0
         seen = ww_window(self.at, len(some), 14)
         each = min(3.9, (most - 1.5) / len(seen))
-        roomy = each > 2.8
+        roomy, three = each > 2.8, any(ww_prize(some[n][0]) for n in seen)
+        z = min(1.0, (each - 0.41) / 3.24) if three else 1.0    # (three lines in a lower row)
         for k, n in enumerate(seen):
             (match,
              state), at, tall = some[n], y + 1.6 + k * each, each - (0.35 if roomy else 0.16)
@@ -278135,14 +278422,14 @@ class WwRing(WwPage):
             room, title = w - (left -
                                x) - tail - (0.6 if state == "done" else 1.6), ww_prize(match)
             first, rest = match.sides[0].name if match.sides else "To be named", self.field(match)
-            word = ("BEAT " if match.kind == "win" else "DREW WITH ") if state == "done" else "VS "
+            word = f"{ww_verb(match)} " if state == "done" else "vs "
             if roomy:
-                self.big(left, at + 0.28, room, 1.05, first, ink, brush=23, least=0.56)
-                self.big(left, at + 1.54, room, 0.80, word + rest if rest else "",
+                self.big(left, at + 0.28 * z, room, 1.05 * z, first, ink, brush=23, least=0.56)
+                self.big(left, at + 1.54 * z, room, 0.80 * z, word + rest if rest else "",
                          ink if on else skin["soft"], brush=21, least=0.56)
                 if title:
                     self.big(
-                        left, at + 2.58, room, 0.66, title,
+                        left, at + 2.58 * z, room, 0.66 * z, title,
                         ("B00E22" if self.league == "wwe" else "7A4A08") if on else skin["gold"],
                         brush=20, least=0.56)
             else:
@@ -278159,13 +278446,14 @@ class WwRing(WwPage):
                     self.stars(end - 6.1, at + tall * 0.60, match.stars, 0.42, 0.42,
                                off="AEB6C2" if on else None, lit="B97A1A" if on else None)
             else:
-                words, tone = {
-                    "on": ("ON NOW", "D5122B" if self.league == "wwe" else "B0140A"),
-                    "over": ("OVER", ink)
-                }.get(state, ("TO COME", "4A5160" if on else skin["dim"]))
-                size = 0.95 if state == "on" and roomy else 0.80
+                quiet = "4A5160" if on else skin["dim"]
+                words, tone, size, brush = {
+                    "on": ("ON NOW", "D5122B" if self.league == "wwe" else "B0140A",
+                           0.95 if roomy else 0.80, 24), "over": ("OVER", ink, 0.80, 21),
+                    "open": ("-:--", quiet, 1.10 if roomy else 0.84, 23)
+                }.get(state, ("TO COME", quiet, 0.80, 21))
                 self.words(end - tail - 1, at + (tall - size) / 2.0, tail + 0.6, size, words, tone,
-                           brush=24 if state == "on" else 21, align=1.0)
+                           brush=brush, align=1.0)
         return y + 1.6 + len(seen) * each
 
     def field(self, match):
@@ -278222,16 +278510,16 @@ class WwRing(WwPage):
                  side.name if len(side.men) != 1 else side.men[0].last, skin["white"], least=0.6,
                  shadow=("000000", 3))
         self.big(left, top + 2.45 * u, room, 0.95 * min(1, u),
-                 ("BEAT " if match.kind == "win" else "DREW WITH ") + self.field(match), SB_WHITE,
-                 brush=21, least=0.56)
+                 f"{ww_verb(match)} {self.field(match)}", SB_WHITE, brush=21, least=0.56)
         self.words(left, top + 3.80 * u, 9, 1.35 * u, ww_clock(match.clock, ""), WW_GOLD, brush=24)
         if match.stars:
-            self.stars(left + 9.6, top + 4.0 * u, match.stars, 0.50, 0.40)
+            self.stars(left + 9.6 * bool(match.clock), top + 4.0 * u, match.stars, 0.50, 0.40)
         if match.p and u > 0.8:
             part = match.p[0]
             self.big(
                 left, top + 5.52 * u, room, 0.72,
-                f"SPORTST HAD IT AT {part * 100:.0f}%" + (", AN UPSET" if ww_upset(match) else ""),
+                f"SPORTST HAD {'IT' if match.kind == 'win' else side.short} AT {part * 100:.0f}%" +
+                (", AN UPSET" if ww_upset(match) else ""),
                 skin["soft"], brush=20, least=0.56)
         self.spot(("match", show.ident, n if show is not self.show else self.number(match)), x,
                   top, w, tall)
@@ -278246,7 +278534,7 @@ class WwRing(WwPage):
         over = self.show.done
         self.rule(x, y, w, "THE NIGHT" if over else "THE NIGHT SO FAR", "", called="the night")
         done = [match for match, state in self.rows if state == "done"]
-        ring = sum(match.clock or 0 for match in done)
+        ring = ww_ring(done) or 0
         crowned = sum(
             bool(match.new) or bool(match.stakes and not match.sides[0].champ and any(
                 side.champ for side in match.sides[1:])) for match in done)
@@ -278254,9 +278542,10 @@ class WwRing(WwPage):
         right = sum(match.p[0] >= max(match.p) for match in called)
         clock = ww_clock(
             ring) if ring < 3600 else f"{ring // 3600}:{ring % 3600 // 60:02d}:{ring % 60:02d}"
-        numbers = [(clock, "BELL TO BELL"),
-                   (str(crowned), "TITLE CHANGE" if crowned == 1 else "TITLE CHANGES"),
-                   (f"{right} OF {len(called)}", "CALLS RIGHT")]
+        numbers = [(clock, "BELL TO BELL"),  # (a dash as long as nothing is known)
+                   (str(crowned) if done else "-", "TITLE CHANGE" if crowned == 1 else
+                    "TITLE CHANGES"),
+                   (f"{right} OF {len(called)}" if called else "-", "CALLS RIGHT")]
         step = w / len(numbers)
         self.tile(x, y + 1.6, w, 3.9, None, cut=0, alpha=0.86)
         for n, (number, word) in enumerate(numbers):
@@ -278308,6 +278597,9 @@ def ww_logo(shelf, league):
 # -- a show as the Overview has a race or a tournament (ov_event): of plain words and numbers
 
 WW_AHEAD = 12                   # so many of the shows to come are told of
+WW_TILE = {                     # a wrestler's tile in place of a day: words, ink and ground
+    "on": ("ON NOW", SB_WHITE, "B5161F"), "over": ("RESULTS SOON", "AEB8C3", "151B23")
+}
 
 
 def ww_front(match):
@@ -278395,7 +278687,8 @@ def ww_event(book, show, now, favorites):
         tv=show.where, major=show.brand == "ppv", why=ww_reason(match),
         note=ww_bout(match) if match and match.title else "", rest=state == "over",
         belt=match.title.pic if match and match.title else "",
-        big="ON NOW" if on else "RESULTS SOON" if state == "over" else (ends or "FINAL") * over,
+        big="ON NOW" if on else "RESULTS SOON" if state == "over" else (
+            ends if how and ends else "FINAL") * over,
         small=f"SINCE {strf(start, '%-I:%M %p')}" if on and timed else
         "THE SHOW HAS BEEN ON" if state == "over" else f"BY {how}".upper() if how and ends else "",
         share=clamp((clock - start.timestamp()) / max(1.0, show.over - start.timestamp()), 0, 1)
@@ -278421,7 +278714,8 @@ def ww_events(league, held, now, favorites):
 
 def ww_fan(league, entry, now, book, today):
     """A wrestler of yours on the Overview (ov_fan_solo's row): the show whose main event that is
-    today, else the next match, as far as one is announced, and the last one."""
+    today, else the next match, as far as one is announced, and the last one. `now`: what the
+    tile says of a match on a show that is on, or whose results are on their way."""
     man = ww_starred(book, entry) if book else None
     clock, name = now.timestamp(), man.name if man else entry.get("name") or "?"
     row = {"key": raf_key(league, entry), "league": league, "kind": "solo", "event": None,
@@ -278434,13 +278728,16 @@ def ww_fan(league, entry, now, book, today):
     if man:
         row["event"] = next((one["id"] for one in today if any(
             who["id"] == man.key for who in one["people"][:2])), None)
-        match = book.next_of(man, clock)
+        match = next((some for show in book.due(clock) for some in show.matches
+                      if man in some.field), None) or book.next_of(man, clock)
         if match:
+            show, state = match.show, match.show.state(clock)
             foes = [one for side in match.sides if man not in side.men for one in side.men]
-            row.update(when=match.show.begins or datetime.combine(
-                match.show.date, datetime.min.time()).astimezone(), timed=bool(match.show.start),
-                opp=f"VS {max(foes, key=lambda one: one.ovr).last.upper()}" if foes else "",
-                one_key=f"{league}:{match.show.ident}")
+            row.update(when=show.begins or datetime.combine(
+                show.date, datetime.min.time()).astimezone(), one_key=f"{league}:{show.ident}",
+                timed=bool(show.start) and state == "coming", now=WW_TILE.get(state),
+                opp=f"VS {max(foes, key=lambda one: one.ovr).last.upper()}"
+                if foes and state != "over" else "")
     last = man.run[-1][0].show.date if man and man.run else None
     row["far"] = not row["event"] and not (
         row["when"] and (row["when"].date() - now.date()).days <= OV_LATELY or
@@ -278889,7 +279186,7 @@ WW_SAID = {                     # what info says of a page, by the names its par
         ("what is new", "headlines from {site}")),
     "card": (
         ("page title", "one show: what is announced for it, then how each match ended"),
-        ("shows", "all of the last year and those to come, the picked one in gold"),
+        ("shows", "all of the last year and those to come, the picked one lit"),
         ("also on the card", "the other matches; a click opens one"),
         ("the champions", "until its matches are announced: who holds its titles")),
     "face": (
@@ -278908,7 +279205,8 @@ WW_SAID = {                     # what info says of a page, by the names its par
         ("the same night", "the show's other matches, those with the most stars first")),
     "bell": (
         ("page title", "a whole show in numbers"),
-        ("bell to bell", "each match as long as it took"),
+        ("bell to bell", "each match as long as it took; the times come about a day after who "
+                         "won"),
         ("match of the night", "the one with the most stars, and what they are made of"),
         ("beside the usual", "the white mark on a dial is an average show of the last four "
                              "months"),
@@ -278955,7 +279253,8 @@ WW_SAID = {                     # what info says of a page, by the names its par
     "ring": (
         ("page title", "the show while it is on, the last one or the next between shows"),
         ("the screen", "the picked match; nobody is drawn in the ring"),
-        ("the card", "how each match ended, once {site} or its channel has said so"),
+        ("the card", "how each match ended, once {site} or its channel has said so; -:-- until "
+         "then"),
         ("just in", "its channel's newest clips; a click plays one"),
         ("the last one", "the match that ended last"),
         ("the night", "ring time, new champions and the calls that came true")),
@@ -278981,8 +279280,8 @@ WW_SHARED = (                   # and what it says of a part that several pages 
             "members' average", ("home", "face", "call", "ring", "man", "pick")),
     ("stars", "sportst's own, one to five: who was in it, how even it was, what was at stake "
               "and how long it went", ("finish", "bell", "ring")),
-    ("results", "a show's come up once it has been on, never before, also where it was recorded "
-                "days ahead", ("home", "card", "sheet")))
+    ("results", "a show's come up once it has been on, mostly within two hours, never before, "
+                "also where it was recorded days ahead", ("home", "card", "sheet")))
 
 
 def ww_ident(name, pick):
@@ -279121,9 +279420,7 @@ class WwScreen(PgScreen):
         pieces, report = self.app.ww_sheet(book, show)
         if not pieces:
             return False
-        word = "" if report.data and report.data.get("rows") else \
-            f"Reading {ww_site(book.league)}'s own report of it." if report.loading else \
-            f"{WW_NAME[book.league]} has no report of its own of this one: the matches alone."
+        word = ww_unread(book, show, report)
         pick = self.pick_of(list(range(len(pieces))), 0)
         return self.page(WwSheet, (show.ident,), (pieces, word), pick, (width, height),
                          lambda n: {"show": show, "pieces": pieces, "at": n, "word": word})
