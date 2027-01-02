@@ -799,7 +799,7 @@ def zone_name(moment):
 
 
 APP = "sportst"
-VERSION = "8.75.2"
+VERSION = "8.75.3"
 
 CONFIG_DIR = os.path.join(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), APP
@@ -53518,6 +53518,40 @@ def key_label(key):
     return key.upper() if len(key) == 1 and key.upper() in CASE_FREE_KEYS else key
 
 
+def pressed_words(key):
+    """What was pressed, for a message about it: "The key S", "The mouse"."""
+    if key == curses.KEY_MOUSE:
+        return "The mouse"
+    if key == curses.KEY_RESIZE:
+        return "The new window size"
+    named = {27: "esc", 9: "tab", 10: "enter", 13: "enter", 32: "space", 127: "backspace",
+             8: "backspace", 353: "shift-tab", curses.KEY_BTAB: "shift-tab",
+             curses.KEY_ENTER: "enter", curses.KEY_BACKSPACE: "backspace", curses.KEY_UP: "↑",
+             curses.KEY_DOWN: "↓", curses.KEY_LEFT: "←", curses.KEY_RIGHT: "→",
+             curses.KEY_NPAGE: "PgDn", curses.KEY_PPAGE: "PgUp", curses.KEY_HOME: "Home",
+             curses.KEY_END: "End"}
+    return "The key " + (named.get(key) or (key_label(chr(key)) if 32 < key < 127 else str(key)))
+
+
+def fault_place(exc):
+    """Where in the program an error came from: the function and the line of the last of its own
+    steps on the way there, whatever it had called."""
+    name, line, step = "?", 0, exc.__traceback__
+    while step is not None:
+        if step.tb_frame.f_globals is globals():
+            called, line = step.tb_frame.f_code.co_name, step.tb_lineno
+            name = name if called.startswith("<") else called       # (a lambda, a list)
+        step = step.tb_next
+    return name, line
+
+
+def fault_how(exc):
+    """An error's own words on one line, without anything that a terminal would take for an order
+    (they may quote what a server has sent)."""
+    said = "".join(one if one.isprintable() else " " for one in str(exc)[:400])
+    return " ".join(said.split())[:200]
+
+
 HELP_TEXT = [
     ("Navigation", ""),
     ("j / k  ↓ ↑", "move down / up (game list, or scroll a panel)"),
@@ -53554,6 +53588,9 @@ HELP_TEXT = [
     ("the strip", "Clubhouse layout under 120 columns: the rail folds into keys along "
                   "the top; a click opens that screen"),
     ("the bottom line", "keys that do not fit take turns, a few seconds each (›2/3)"),
+    ("⚠ … failed", "a mistake in sportst itself: that one thing did not work, and the app goes "
+                   "on. Once you have quit, the same words stand in the terminal, for a report "
+                   "(8.75.3)"),
     ("", ""),
     ("Leagues", ""),
     ("P", "league picker: jump straight to any league, in season or not"),
@@ -294333,6 +294370,7 @@ class Study:
         time.monotonic = lambda real=time.monotonic: real() + self.clock
         time.sleep = self.sleep
         self.listen()
+        app.netted = False                      # 8.75.3: what fails here is not worth a page
         app.handle_key(key)
         for turn in range(STUDY_FRAMES):
             before = self.found()
@@ -294514,6 +294552,13 @@ def study_guard(event, given):
                                     "os.listdir", "os.scandir", "os.walk", "os.fwalk")
     if bad:
         raise PermissionError(event)
+
+
+# 8.75.3: what can lie over a tab, and how it is closed where that takes more than letting go
+OVER_TAB = {"post": None, "video": "close_highlight", "center": "close_center", "roster": None,
+            "kim": "close_kim", "popup": None, "calendar": None, "article": None,
+            "show_help": None, "show_info": None, "crt_card": None, "course_card": None,
+            "settings_card": "close_settings_card"}
 
 
 class App(WwApp):
@@ -298588,7 +298633,12 @@ class App(WwApp):
         self.blinks.advance(time.monotonic())
         self.fetcher.place = self.on_screen()       # 8.64.1
         try:
-            self._draw_frame()
+            try:
+                self._draw_frame()
+            except Exception as exc:  # noqa: BLE001 - never crash the TUI
+                if not self.netted or isinstance(exc, curses.error):
+                    raise
+                self.frame_failed(exc)          # 8.75.3
             if self._palette_fits is None:
                 self._palette_fits = not self.palette.spent()
             self.animate(self.blinks.due(time.monotonic()))
@@ -299697,20 +299747,28 @@ class App(WwApp):
         self.tagged = self.fronts["tags"].fits(body_height, layout_width)      # 8.57.0
         self.windows_due(body_top, body_height, layout_width)
         self.notes_due()                        # 8.63.0
-        if self.tab_name == "Overview":
-            self.draw_overview(body_top, body_height, layout_width)
-        elif self.tab_name == "Favorites" and self.draw_raf(body_top, body_height, layout_width):
-            pass                            # 8.46.0: the lists where it cannot be
-        elif is_solo(self.league) and self.tab_name == "Settings":
-            self.draw_settings(body_top, body_height, layout_width)
-        elif is_solo(self.league):
-            self.draw_solo_tab(body_top, body_height, layout_width)
-        elif self.on_board and is_wiki_sport(self.league):
-            self.draw_events_tab(body_top, body_height, layout_width)
-        elif self.on_board:
-            self.draw_scoreboard_tab(body_top, body_height, layout_width)
-        else:
-            self.draw_panel_tab(body_top, body_height, layout_width, self.tab_name)
+        try:
+            if self.tab_name == "Overview":
+                self.draw_overview(body_top, body_height, layout_width)
+            elif self.tab_name == "Favorites" and self.draw_raf(body_top, body_height,
+                                                                layout_width):
+                pass                        # 8.46.0: the lists where it cannot be
+            elif is_solo(self.league) and self.tab_name == "Settings":
+                self.draw_settings(body_top, body_height, layout_width)
+            elif is_solo(self.league):
+                self.draw_solo_tab(body_top, body_height, layout_width)
+            elif self.on_board and is_wiki_sport(self.league):
+                self.draw_events_tab(body_top, body_height, layout_width)
+            elif self.on_board:
+                self.draw_scoreboard_tab(body_top, body_height, layout_width)
+            else:
+                self.draw_panel_tab(body_top, body_height, layout_width, self.tab_name)
+        except Exception as exc:  # noqa: BLE001 - never crash the TUI
+            if not self.netted or isinstance(exc, curses.error):
+                raise
+            self.fault("This page", exc, again=True)        # 8.75.3: what there is of it stays,
+            self.anim_next = None                           # with the rest of the screen round it
+            self.set_margin()
         if self.pending_center:
             self.resolve_pending_center()
             if self.center:
@@ -314725,6 +314783,18 @@ class App(WwApp):
             return key
         return key + 32
 
+    def key_tab(self, key):
+        """The tab that a key leads to, None for any other key: 1 … 9 are the tabs after Overview,
+        in order, 0 is always Favorites, O Settings and H Overview; # is every poll (8.11.0:
+        college football's and basketball's; 8.47.0: every college sport's)."""
+        tabs, number = self.tabs, key - ord("0")
+        if 0 < number <= 9:
+            return number if number < len(tabs) and tabs[number] != "Settings" else None
+        name = {ord("0"): "Favorites", ord("O"): "Settings", ord("H"): "Overview"}.get(key)
+        if key == ord(RANKINGS_KEY) and self.league in (*RANKINGS_LEAGUES, *WW_LEAGUES):
+            name = "Rankings"
+        return None if name is None else tabs.index(name)
+
     def handle_key(self, key):
         if key == -1:
             return True
@@ -314896,22 +314966,10 @@ class App(WwApp):
             self.open_league_picker()
         elif key == ord("e"):
             self.open_event_picker()
-        elif ord("0") <= key <= ord("9"):
-            # 1 … 9 are the tabs after Overview, in order; 0 is always Favorites
-            if key == ord("0"):
-                self.tab = tabs.index("Favorites")
-            elif key - ord("0") < len(tabs) and tabs[key - ord("0")] != "Settings":
-                self.tab = key - ord("0")
-        elif key == ord("O"):
-            self.tab = tabs.index("Settings")
-        elif key == ord(RANKINGS_KEY) and self.league in (*RANKINGS_LEAGUES, *WW_LEAGUES):
-            # 8.11.0: college football's and basketball's every poll; 8.47.0:
-            # every college sport's
-            self.tab = tabs.index("Rankings")
+        elif self.key_tab(key) is not None:
+            self.tab = self.key_tab(key)
         elif key == ord("C"):
             self.open_calendar()
-        elif key == ord("H"):
-            self.tab = tabs.index("Overview")
         elif key == 9:
             # 6.22.0: on panes with something to scroll, tab moves to the next
             # of them first, then on to the next tab
@@ -315094,6 +315152,104 @@ class App(WwApp):
             self.status_message = f"Refresh every {self.interval} s (live games twice as often)."
         return True
 
+    # -- an error is a message, never the end of the app (8.75.3) ------------------
+    #
+    # Each part of the loop (run) has a net: a key, a click or the wheel (press), the tab of a
+    # frame (_draw_frame) and the rest of it (frame_failed), all else between two keys
+    # (turn_failed) and the steps after one (safely). What falls in is said on the bottom line
+    # (fault), and once more in the terminal when the app has ended (main).
+
+    netted = False              # whether the loop is on: nobody else's errors stop here (a test's)
+    faults = None               # what has fallen in: {(what, function, line, kind): in words}
+
+    def fault(self, what, exc, again=False):
+        """An error to go on after, on the bottom line until the next key: what failed, where and
+        how. Whether it is a new one; one that is not is said `again` where that answers a key."""
+        name, line = fault_place(exc)
+        mark, how = (what, name, line, type(exc).__name__), fault_how(exc)
+        self.faults = self.faults or {}
+        new = mark not in self.faults
+        words = f"{what} failed in {name} (line {line}): {mark[-1]}" + (how and f": {how}")
+        self.faults.setdefault(mark, words)
+        if new or again:
+            self.status_message = "⚠ " + words
+        return new
+
+    def press(self, key):
+        """A key, a click or a turn of the wheel: whether the app goes on. Where it fails esc and
+        q close what is open all the same, or q the app, and a tab's key leads to its tab."""
+        try:
+            return self.handle_key(key)
+        except Exception as exc:  # noqa: BLE001 - never crash the TUI
+            self.fault(pressed_words(key), exc, again=True)
+        self.dirty = True
+        if key in (27, ord("q"), ord("Q")):
+            return self.let_go() or key == 27
+        if not self.lies_over():
+            step = {9: 1, 353: -1, curses.KEY_BTAB: -1}.get(key)
+            tab = (self.tab + step) % len(self.tabs) if step else self.key_tab(key)
+            self.tab = self.tab if tab is None else tab
+        return True
+
+    def lies_over(self):
+        """What lies over the tab, by its names in OVER_TAB."""
+        return [name for name in OVER_TAB if getattr(self, name, None) not in (None, False)]
+
+    def let_go(self):
+        """All that lies over the tab closed, whatever state it is in: whether anything did."""
+        names = self.lies_over()
+        for name in names:
+            try:
+                if OVER_TAB[name]:
+                    getattr(self, OVER_TAB[name])()
+            except Exception:  # noqa: BLE001 - it is closed all the same
+                pass
+            setattr(self, name, False if name.startswith("show_") else None)
+        return bool(names)
+
+    def frame_failed(self, exc):
+        """What stands round the tab or lies over it could not be drawn: what is open is closed,
+        and the next frame goes without it. Else this one ends with what can be drawn of it: the
+        bottom line, which says so, and the rail, by which you can go on from there."""
+        self.fault("This page", exc, again=True)
+        self.anim_next = self.pending_center = self.banner = None
+        self.banners = []
+        self.dirty = self.let_go()
+        if self.dirty:
+            return
+        self.set_margin()
+        height, width = self.stdscr.getmaxyx()
+        self.wire["row"] = None
+        for part, *given in ((self.draw_header if self.rail_w else self.draw_strip if
+                              LOOK["clubhouse"] else self.draw_tabbar, width - 1),
+                             (self.draw_footer, width - 1, height),
+                             *([(self.draw_rail, height, height)] if self.rail_w else []),
+                             (self.present,)):
+            try:
+                part(*given)
+            except Exception:  # noqa: BLE001 - this is what failed, or the next part of it
+                pass
+
+    def turn_failed(self, exc):
+        """Something between two keys failed: how long to wait for the next one (ms), so that one
+        that fails each time takes no more than it must. The frame that it may have cost is
+        drawn, after a key or once a second, with the message on it."""
+        self.dirty = self.fault("A background step", exc) or self.dirty
+        if not self.video and (self.dirty or time.time() - self.last_draw > 1.0):
+            self.dirty, self.last_draw = False, time.time()
+            try:
+                self.draw()
+            except Exception:  # noqa: BLE001 - this is what failed
+                pass
+        return 200
+
+    def safely(self, part, *given, **named):
+        """One of the loop's own steps: where it fails the next ones go on."""
+        try:
+            part(*given, **named)
+        except Exception as exc:  # noqa: BLE001 - never crash the TUI
+            self.dirty = self.fault("A background step", exc) or self.dirty
+
     def run(self):
         # 8.42.0: Python's clearing up of its memory stops every thread, the
         # screen's too, for up to 0.3 s with a few leagues' numbers in it: a
@@ -315116,13 +315272,16 @@ class App(WwApp):
         if self.config.get("crt") and self.palette.enabled:
             self.set_crt()
             self.start_post()
-        running = True
         told = told_cell()
         # 8.8.0: golf's courses drawn from launch, whatever league is on, so
         # the course's pop-up has them at once; the cache's leftovers swept
         golf_launch = time.monotonic()      # (its two minutes from the self test's end)
         sweep_old_cache()
-        while running:
+
+        def turn():
+            """All that there is to do between two keys: (how long to wait for the next one, in
+            ms, whether a highlight has the screen)."""
+            nonlocal told, golf_launch
             now = time.time()
             if golf_launch is not None and self.post is not None:
                 golf_launch = time.monotonic()
@@ -315331,28 +315490,37 @@ class App(WwApp):
                 player = self.video.get("player")
                 soon = 8 if player is not None and player.engine == "frames" else 50
                 wait = soon if wait is None else min(wait, soon)
-            wait = 1 if ahead else wait
-            if wait is not None:
-                self.stdscr.timeout(wait)
+            return (1 if ahead else wait), live
+
+        # 8.75.3: an error in any of it is a message (fault), and only q or the end of the terminal
+        # that it began in ends the loop
+        running, on_tty = True, sys.stdout.isatty()
+        self.netted = True
+        while running and (sys.stdout.isatty() or not on_tty):
+            try:
+                wait, live = turn()
+            except Exception as exc:  # noqa: BLE001 - never crash the TUI
+                wait, live = self.turn_failed(exc), self.video is not None
+            self.stdscr.timeout(wait)
             key = self.stdscr.getch()
             self.keyed = self.keyed or key != -1    # 8.14.2: draws at once
-            self.forget(key != -1)                  # 8.64.1: what nothing asks for any more
-            self.pg_tidy(key != -1)                 # 8.57.0: memory let go of, back to the system
-            running = self.handle_key(key)
-            if not live:
-                self.understudy.tick(key != -1)     # 8.66.1: the next screens, ahead of their keys
-            self.poll_player()
-            self.read_ahead()
-            self.save_book()
-        self.understudy.stop()
-        self.close_highlight()
-        self.stop_clip(quiet=True)
-        self.save_book(force=True)
-        self.crt.stop()
-        self.rc_lift()
-        self.ul_lift()
-        self.graphics.clear()
-        PAINTERS.end()                          # 8.66.1: they have nothing more to do
+            self.safely(self.forget, key != -1)     # 8.64.1: what nothing asks for any more
+            self.safely(self.pg_tidy, key != -1)    # 8.57.0: memory let go of, back to the system
+            running = self.press(key)
+            if not live:                    # 8.66.1: the next screens, ahead of their keys
+                self.safely(self.understudy.tick, key != -1)
+            self.safely(self.poll_player)
+            self.safely(self.read_ahead)
+            self.safely(self.save_book)
+        self.safely(self.understudy.stop)
+        self.safely(self.close_highlight)
+        self.safely(self.stop_clip, quiet=True)
+        self.safely(self.save_book, force=True)
+        self.safely(self.crt.stop)
+        self.safely(self.rc_lift)
+        self.safely(self.ul_lift)
+        self.safely(self.graphics.clear)
+        self.safely(PAINTERS.end)               # 8.66.1: they have nothing more to do
 
     # -- F1, NASCAR, golf and tennis (8.3.0) --------------------------------------
     #
@@ -324438,17 +324606,22 @@ def main(argv=None):
     if TERMINAL.get("images"):
         PAINTERS.begin()
 
+    faults = []
+
     def bootstrap(stdscr):
         app = App(stdscr, config, args)
         try:
             app.run()
         finally:
+            faults.extend((app.faults or {}).values())
             app.crt.stop()          # no glass left over the terminal, however it ends
 
     try:
         curses.wrapper(bootstrap)
     except KeyboardInterrupt:
         pass
+    for words in faults[:12]:       # 8.75.3: what the bottom line has said, for a report
+        sys.stderr.write(f"{APP} {VERSION}: {words}\n")
     return 0
 
 
