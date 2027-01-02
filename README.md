@@ -159,6 +159,26 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 | --- | --- | --- |
 | ![The NHL's Standings as The Blue Line: who would be in the playoffs today in the teams' colours above each conference's blue line, everybody else dimmed below it, and the red line between the conferences](screenshots/hockey-blue-line.png) | ![The NHL's Betting tab as The Puck Line: the day's card, both goalies on either side of sportst's chance, the moneyline, the puck line and the total in large numbers, the verdict, and which signals agree](screenshots/hockey-puck-line.png) | ![An NHL team's Roster as Line Change: the four lines and the defense pairs with everybody's rating out of 99, the goalies, and the picked player large with six ratings and the season in numbers](screenshots/hockey-line-change.png) |
 
+| NBA: Hardwood (Overview) | NBA: Hardwood (Scoreboard) | NBA: Hardwood (Scouting) |
+| --- | --- | --- |
+| ![The NBA's Overview as Hardwood: a live game as a poster in a dark arena, a star of each team cut out under the lights with a rating, the score in large letters across them, the night's other games and last night's results down the side, and five tiles along the foot: last night's best game, the scoring leaders, the standings, the streaks and the latest news](screenshots/basketball-home.png) | ![The NBA's Scoreboard as Hardwood: nine finals as cards in both teams' colours with the score large and the best scorer under it, and the picked game down the side with its quarters, how the line and the total came out, the story and the players of the game with their grades](screenshots/basketball-scoreboard.png) | ![The NBA's Scouting tab as Hardwood: a star of each team at either side, the two starting fives between them, player against player with everybody's rating, and along the foot six comparisons out of 99, sportst's call and who is out](screenshots/basketball-scouting.png) |
+
+| NBA: Hardwood (Boxscore) | NBA: Hardwood (Game Stats) | NBA: Hardwood (Plays) |
+| --- | --- | --- |
+| ![The NBA's Boxscore as Hardwood: both teams' lines side by side with a grade for everybody's game, and the picked player's triple-double along the foot with the photo, the shots on the floor, where they went in from and the points by quarter](screenshots/basketball-boxscore.png) | ![The NBA's Game Stats as Hardwood: the shooting as rings, each team's hot zones on the floor from red to blue, twelve numbers as bars between them under the teams' grades, and who led by how much through the game along the foot](screenshots/basketball-game-stats.png) | ![The NBA's Plays tab as Hardwood: a late three drawn from the floor into the basket with the shooter's photo on its arc, every shot the player took in that game on the same floor, the play-by-play down the side with everybody's photo, and the chance to win along the foot](screenshots/basketball-plays.png) |
+
+| NBA: Hardwood (Game Center) | NBA: Hardwood (Standings) | NBA: Hardwood (Roster) |
+| --- | --- | --- |
+| ![The NBA's Game Center as Hardwood: a live game's shots on the whole floor with the last three baskets and who made them, the ten players on it with their points, fouls and grades, the last plays, the chance to win and both teams' numbers](screenshots/basketball-game-center.png) | ![The NBA's Standings as Hardwood: both conferences in the teams' colours with a rating for every team and a line where the playoffs and the play-in end, the picked team with its best scorer and three ratings, and the first round as it would be today](screenshots/basketball-standings.png) | ![An NBA team's Roster as Hardwood: the starting five as cards in frames of the metal their ratings are worth, the bench below them, and the picked player large with six attributes, what the player is best and weakest at, and the badges](screenshots/basketball-roster.png) |
+
+| NBA: Hardwood (Stats) | NBA: Hardwood (Playoffs) |
+| --- | --- |
+| ![The NBA's Stats tab as Hardwood: a column a team under its logo and a row a number, every square from red to green by its place in the league, and along the foot the picked number's five best teams and who leads the picked team in it](screenshots/basketball-stats.png) | ![The NBA's Playoffs tab as Hardwood: the bracket if the season ended today with each team's chance in every series, a star of each of the two finalists beside the trophy, who wins it all, the picked series and the play-in along the foot](screenshots/basketball-playoffs.png) |
+
+| NBA: Hardwood (Betting) | CBB: Hardwood (Rankings) |
+| --- | --- |
+| ![The NBA's Betting tab as Hardwood: the night's games with both teams' ratings, the score sportst expects, the chance to win, the line, the total and the best bet, and the picked game down the side with every bet's chance and value and what the call goes by](screenshots/basketball-betting.png) | ![Men's college basketball's Rankings as Hardwood: the AP Top 25 as tiles in the schools' colours with their old marks and their ratings, and No. 1 large down the side with its best player, its place in every ranking, its weeks so far, and its last five games and the next](screenshots/basketball-rankings.png) |
+
 | WWE: the Match Card | AEW: Face to Face | WWE: a Match Report |
 | --- | --- | --- |
 | ![WWE's Match Card: the shows of the last weeks and the next down the side, Friday's SmackDown picked, its main event large with both wrestlers, the belt between them and sportst's call, and the rest of the card in tiles](screenshots/wwe-match-card.png) | ![AEW's Face to Face, its World Title match: the champion and the challenger at either side, the belt over the tale of the tape between them, four bars out of 99 and sportst's call along the foot](screenshots/aew-face-to-face.png) | ![WWE's Match Report: the tag team that kept its title under falling confetti, how it ended and what sportst had said, how long each team before them held the belts, and the rest of the night](screenshots/wwe-match-report.png) |
@@ -284,6 +304,7 @@ A config file only needs the keys you change (section 17). Cached logos, pages a
 - **Before every game,** a scouting report: the line, ESPN's predictor, the weather, form, leaders, injuries, news you can read in full, and every season stat side by side with the matchup edges called out.
 - **Every league:** a Stats tab in three styles (every stat of every team on one big board, each sport with a set of its own; the leaders on trading cards; one team in power meters), each team's players, standings that open on who would get in if the season ended today, with every conference and division on a page of its own, the picked team in its stadium beside the table in the teams' colours, the playoffs on one stage, the bracket closing in on the league's own trophy with every team's chance (or the odds, or the score) on it, with the championship odds behind it, and filters by conference, division and the Top 25.
 - **Every team:** a team page in two styles to pick from (Y): Full House, its own stadium or arena (in a photo of your own, if you keep one) with the next game, the table, its best players and every game of the season in front of it, and On Deck, five decks of cards to flip through (games, months, rivals, stars, numbers); and its Roster (M) in two more: The Locker Room, everybody's jersey in a stall with the picked player's open in the middle, or The Depth Chart, the starters at their places on their own field, court, ice, pitch or diamond with who is next under each; behind both every player's season as ratings to 99, on a card in the manner of the sport's video games.
+- **Basketball** in the manner of a basketball video game: the NBA, the WNBA and both college leagues open in Hardwood, thirteen pages in a dark arena with the players cut out in their teams' lights, a rating for every team and every player, a grade for every game anybody plays, and the floor itself under the shots (section 11). One key has the styles of the other sports instead.
 - **College rankings:** every ranked team of a college sport as a card, five to a row, beside a poster of the picked one: its place in every poll and computer ranking and in each week's poll, its last game and the next, and its best players.
 - **Betting:** every sportsbook's line (averaged, the best price, or one book) and the Kalshi and Polymarket exchanges' prices, the public's bets and money, line moves, Kalshi's price, sportst's own projection (a fair line from the books and the exchanges, moved by ESPN's predicted margin and adjusted ratings only as far as each has earned on past games, and by what still moves a line before the close: rest, back-to-backs, the wind at the start and the news) with value picks rated out of five stars at one of three levels of aggressiveness (Baseline, More aggressive, Most aggressive), an edge too big to trust checked against the news and no bet against a line on the move, the day's finals graded on sportst's own pre-game picks, which it reads for every game while it runs or from cron (had you bet them, won or lost, by how much and how each settled), each pick measured against the closing line with sportst's track record kept, and Ask Kim ($) for the week's three best bets; every game a ticket in its teams' colours with sportst's own word along its foot (The Card), every bet a card once it is over, asked whether it won, beat the close and was in front (Three for Three); and behind them five styles to pick from (Y) for every sport and league: the Ledger, the Face-off, the Bet slips, the Stadium board and the Report.
 - **Game day:** every league's scores a page at a time (Around the Leagues on the rail, the BottomLine ticker in the Classic layout), a live wire of goals, runs, touchdowns and upsets as they happen, score alerts and a flashing banner when your teams score, a calendar of the month with every day's games, and the mouse.
@@ -387,7 +408,7 @@ fish_add_path ~/.local/bin
 ### Step 5 - Check it and run it
 
 ```
-sportst --version               # sportst 8.72.0
+sportst --version               # sportst 8.74.0
 sportst --scores -L nba         # plain text: a quick network check
 sportst                         # the app
 ```
@@ -440,7 +461,7 @@ Q quits and closes the window. Ctrl+= and Ctrl+- make the text bigger and smalle
 
 ```
 cd $HOME\sportst
-py sportst --version            # sportst 8.72.0
+py sportst --version            # sportst 8.74.0
 py sportst --scores -L nba      # plain text: a quick network check
 py sportst                      # the app; Q quits
 ```
@@ -455,7 +476,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.71.0 to 8.72.0)
+### Upgrading from an earlier version (for example 8.72.0 to 8.74.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -479,10 +500,10 @@ python3 -m py_compile sportst   # prints nothing if the file is intact
 cp sportst ~/.local/bin/sportst
 chmod +x ~/.local/bin/sportst
 # system-wide instead: sudo install -m 755 sportst /usr/local/bin/sportst
-sportst --version               # sportst 8.72.0
+sportst --version               # sportst 8.74.0
 ```
 
-4. Optional: clear the cache. Nothing in 8.72.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
+4. Optional: clear the cache. Nothing in 8.74.0 needs it, but it is safe: logos, photos and Olympic pages are simply fetched again. (8.58.0 keeps the team stats of MLS, the NWSL and the Premier League under a new name; the three `*-team-stats.json` files older versions left are not read any more, and clearing the cache removes them.) (8.57.0 reads the Olympic pages once more and keeps more of each under a new name; the copies older versions left in `~/.cache/sportst/wiki/` are not read any more, and clearing the cache removes them.) (Since 8.8.0 sportst deletes by itself the cut-out cars 8.7.0 kept for NASCAR, `nascar-car-*.json`.) `rm -rf ~/.cache/sportst`, or Settings → Actions → "Clear logo & page cache", which keeps your line history.
 
 Settings from older versions carry over, and an old config's CRT levels are read onto today's scale, so the screen looks as it did. 6.15.0 changed the look a new install starts with (the Retro NBC Sports scheme on ink, logos in blocks, CRT mode on in colour): a config.json that sportst wrote keeps every setting it had, and one written by hand gets the new defaults only for what it leaves out. 8.0.0 changed it again: the Clubhouse layout, the Clubhouse colour scheme on its own ink (#0B0D11) and hairline meters. A config.json from 7.x that still has the old default look (Retro NBC Sports on its ink, LED meters) moves to the new one the first time 8.0.0 reads it; a scheme, background or meters you picked yourself stay as they are. Settings → Display → Layout → Classic brings back the tab bar and the boxes, with Colour scheme and Meters beside it. 8.52.0 opens the Game Center on its new style, Under the Lights, once: a config.json that sportst wrote moves to it whichever style it had (Y in the Game Center puts yours back, for good), and one written by hand keeps the style it names. 8.53.1 has three Game Center styles: one that names Standard or Focus, which are gone, opens it on Under the Lights. 8.54.0 draws a team's page in two new styles: one that had Focus on opens it as On Deck, every other as Full House. To go back, install the old file the same way; older versions ignore the settings they do not understand.
 
@@ -1297,7 +1318,7 @@ The Stats tab (7) is a league's season in numbers, in one of three styles. Y lis
 
 - **The Stat Board**, the one it starts with: every stat of every team, on a board as big as the tab. A column a team, its logo and its letters on top, the best in the picked stat first; a row a stat, 27 to 68 of them, each sport and league with a set of its own (the table below). A square's colour says how good a team's number is among the teams on the board: gold for the best, green near the top, red near the bottom. Along the foot: what the picked stat is, where the picked team stands in its league, who is first and the average. PgDn goes on to the stats the window has no room for.
 - **The Card Set**: the best players. Ten retro trading cards, each for one number: the leader with a photo, how far clear of the next, and the four behind. A card turns over to the first ten, the rest of the leader's season and what else the leader is among the first ten in. Most leagues have a second sheet of ten.
-- **Team Select**: one team in depth, picked off a grid of logos as on a video game's select screen: how good it is overall, out of 99 in light bulbs, a power meter for each part of its game (50 is the average, and two teams in three stand between 30 and 70) and its four best players. A second team can stand beside it, meter against meter.
+- **Team Select**: one team in depth, picked off a grid of logos as on a video game's select screen: how good it is overall, out of 99 in light bulbs, a power meter for each part of its game (50 is the average, and two teams in three stand between 30 and 70; in basketball, where the players have such a number too, 76, and between 66 and 86) and its four best players. A second team can stand beside it, meter against meter.
 
 In those two PgDn opens **Every Number**, a page they share: the table's numbers themselves, a column a team, in the order you like, and along the foot what the picked team is among the first five and the last five in. Enter opens the picked team's players (below).
 
@@ -1550,6 +1571,30 @@ Under the chart, shooting by zone: **Rim** (within 4 feet), **Paint** (the rest 
 In Kitty and Ghostty the court is a picture: hardwood, the lane painted in the home team's colour, every shot a ring or a dot. Elsewhere it is drawn in braille dots, which Linux terminals draw cleanly even when your font lacks them; if you see boxes, set `"court_lines": "dots"`.
 
 The left pane has the game's **flow** (the margin from the tip to now, each team's lead on its side of the line, the lead changes and ties counted under it), its **biggest runs** (eight points or more without an answer) and the game. s shows the **scoring plays** by quarter (half, in college) as the whole left side; j / k pick one and its shot is ringed ◉ on the chart, and s hides them again.
+
+### Hardwood
+
+The NBA, the WNBA and men's and women's college basketball have a look of their own, in the manner of a basketball video game: an arena with its lights down and the lamps in both teams' colours, the players cut out in front of it, large logos, slanted headings, and a bright yellow-green on nothing but what is picked. Every tab opens in it but a team's page, and so do the Game Center and a Roster; Y has the styles of every sport, for these leagues alone (section 6, A sport's own look).
+
+| Screen | What is on it |
+| --- | --- |
+| Overview (T, the league alone) | the day as a front page: every game down the left with the last evening's results under them, the picked one large on the floor with a star of each side, when and where to watch it and the line, and five tiles: the best line of that evening, the scoring leaders, the table (in college the Top 25), the longest runs and the first story. Between two seasons it has the last champions and the days until the first game |
+| 1 Scoreboard | a tile a game in both teams' colours with its best scorers; beside them the picked one with its line score, the chance to win, the last basket and the players of the game, or before it both teams' ratings, their year, the line and who to watch |
+| 2 Scouting | a star of each side and the two fives against each other, every player rated; under them what the two teams do well, the score sportst expects with each side's chance, and who is out. The keys to the game and the news take the first panel's place |
+| 3 Boxscore | both teams' tables side by side with a grade for everybody and a green dot on who is on the floor; along the foot the picked player's game, every shot where it was taken and the points by the quarter |
+| 4 Game Stats | the two sides against each other down the middle, how each shot and from where (red where more went in than usually does from there, blue where less), both teams' grades, and how the lead went |
+| 5 Plays | every play in a list and the picked one on the floor as seen from behind the shot, with the ball's way to the rim, the player's other shots of the game, and what the play did to the chance to win |
+| 6 Standings | both conferences side by side, every team on its colour with its rating; along the foot the picked one and the first round if the season ended today. In college two conferences at a time with their games of the day, and who of them would be in March's field |
+| 7 Stats | a column a team, the best at the picked number first, and a row a number, the greener the better; along the foot the league's best five and who the number comes from |
+| 8 Playoffs | the bracket from both sides to the final, its likeliest two in the middle with the trophy, every team's chance to win it all, and under them the play-in, who is next in line or the next games. A season that is over has its champion, the star of the final and every series. The seasons before are one key away |
+| 9 Betting | every game still to start with the score sportst expects, its chances beside the books' and the best bet; the picked one with every kind of bet on it and what the numbers go by. The results tell what sportst had said of each game and what came of its bets. A day without a game has the next ones, or the day the league is back |
+| # Rankings (college) | the Top 25 on their schools' colours, and the picked one on the floor with its ratings, its best player, its place in every ranking and every week, its last games and the next |
+| Game Center (Z) | the game on its own floor with every shot and the last baskets, the ten who are playing under it, the last plays and the chance to win. Before the tip-off it is Scouting's page |
+| Roster (M) | who starts as five large cards framed in the metal their rating is worth, the bench as small ones, and down the right what the picked player is good at, and worst at, with the badges |
+
+**Its numbers.** A team is rated out of 99 overall, on offense and on defense, from the season's numbers beside the league's: 76 is an average team, and two in three stand between 66 and 86. Team Select on the Stats tab does the same sum and shows the same numbers in these leagues. A player's rating is the player card's, 40 to 99. One game is a letter from A+ to F, because a night is not a season: it goes by the game score beside everyone with real minutes, and C+ and B- are an ordinary one. Who is expected to win is sportst's own read before a game (section 9) and ESPN's chance while it is on.
+
+The pages are drawn with pictures: they need Kitty, Ghostty or WezTerm and a window of 141x39 (148x41 with CRT mode on). Anywhere else each tab is its plain page, which is also one PgDn behind every one of them.
 
 ## 12. Playoffs
 
@@ -2529,6 +2574,54 @@ In Ask Kim: enter skips the talking and then closes, `j` `k` scroll the bubble, 
 | enter, a second click | what is picked in full: a game's Scouting, Game Center or Boxscore, a player's card, a team's page; on The Breakdown the picked number for every team, on the Stats tab |
 | PgDn, PgUp | the plain page, and back |
 
+### Basketball's tabs: Hardwood (NBA, WNBA, CBB, WCBB)
+
+The keys that it does not share with every tab; on all of its pages `j` `k` (or ↓ ↑) pick the next / previous game, player, play, team or number, `J` `K` go five on, a click picks too, and enter or a second click opens what is picked.
+
+| Tab | Key | Does |
+| --- | --- | --- |
+| Overview (T) | tab, shift-tab | the tiles along the foot (from the last one on to the next tab) |
+| | `h` `l` | the day before / after that has games; esc back to today |
+| | `M` | the home team's Roster |
+| | `T` | every league |
+| Scoreboard | `h` `l` | the day before / after |
+| Scouting | tab, ← → | the other team's player |
+| | `n` | the foot's first panel: the matchup, the keys to the game, the news (a click reads a story) |
+| | `M` | the Roster of the picked player's team |
+| Boxscore | tab, ← → | the other team's player |
+| | `s` | as they started, by the points, the grade or the minutes; a click on a heading sorts by any of them |
+| | enter | every number of the picked player's game |
+| | `M` | the player card |
+| Game Stats | enter | who did it: the Boxscore, sorted by the picked number |
+| Plays | `f` | the plays that scored alone, and all of them again |
+| | `[` `]` | the quarter (the half) before / after |
+| | `V`, `n` `N` | the play's clip · the next / previous play with one |
+| | `M` | the game's highlights |
+| | enter | the player in the Boxscore |
+| Scouting to Plays | `h` `l` | the game before / after |
+| Game Center | arrows | one of the ten players; enter the player in the Boxscore |
+| | `V` | the newest clip, after the final the game's highlights |
+| Standings | `h` `l` | the other conference (in college the next ones too) |
+| | `v` | the NBA by division, the WNBA by conference; in college the whole list of conferences |
+| | `s` | as they stand, by the rating, the run or the margin; a click on a heading sorts by any of them |
+| | `M` | the Roster |
+| Roster | arrows | the player on that side; tab the five or the bench |
+| | `s` | the bench by rating, points, rebounds, assists or number |
+| | `h` `l` | the next / previous team in the standings |
+| | enter, `W` | the player card · the player's page in your browser |
+| Stats | `h` `l` | the next / previous team at the picked number |
+| | `v` | the places in the numbers' stead |
+| | `[` `]` | a conference (college) |
+| Playoffs | `h` `l` | the round; once the season is over the games of the picked series |
+| | `[` `]` | an earlier season, and back |
+| | `o` | the title odds |
+| Betting | `h` `l` | the day before / after |
+| | `s` | best bets first, or in the order they start |
+| | `M`, `V` | the bets alone · the results, and back |
+| Rankings | arrows | the school on that side |
+| | `h` `l` | the next / previous poll |
+| | `M` | the Roster |
+
 ### F1, NASCAR, golf and tennis
 
 | Key | Does |
@@ -3118,6 +3211,7 @@ The program does contain one key: HockeyTech's AHL feed key (50c2cd9b5e18e390). 
 - **A sport's own look** is an entry in LOOKS: its name, its leagues and, for each tab that has one, the key, name and words of its style, the smallest page it fits and its class. look_styles puts it first among the tab's styles and look_kept says which of them shows, and everything else goes by those two: Y, the settings, the line of hints, the i pop-up. A page of it is a LookScreen, a PgScreen that stands in the tab's place and not in front of it; it says with lay() what it shows, or why it cannot, and then the tab is as in every sport.
 - **Football's look** is laid out in the cells of one page of 156 by 44 (GiPage), which GiArt scales to the window, so a page is written once for every size. GiStore keeps what its pages share: the teams of a league, their ratings (GiRates) and their players with theirs (GiMen, from the Roster's own squads). GiField is the stadium at night as one camera sees it, so what is put on the grass is given in yards. Each page is a GiScreen, whose told() gives the i pop-up only the rows whose part is on the page.
 - **Hockey's own look** is a class a page (HgHome, HgScout, HgBox, HgTape, HgLamp, HgLine and HgField, HgBets, HgRink and HgAhead, HgChange), each but the Roster's with a screen that takes its keys and clicks, in one stretch under "hockey's own look"; LOOKS["hockey"] says which tab gets which. They draw from the facts the other styles work out (ScoutFacts, BxNight, PlFacts, the betting slate, the Cut Line's), so a number is the same in both. HgPage has what they share: the slanted plates, the letters that lean, the boards and the glass, and a player cut out of a photo (hg_cut, hg_face), which is kept on disk.
+- **Basketball's own look**, Hardwood, is made the same way, in the stretch under "basketball's own look": a page and a screen each (HwHome, HwBoard, HwScout, HwBox, HwWeigh, HwPlays, HwCenter, HwTable, HwRoster, HwStats, HwRanks; HwRoad2 and HwCrown for the Playoffs, HwBets and HwBetsOver for Betting, further down). A page is laid out in the pixels of one window (HwPage) and fitted to any other; HwPaint paints it, the arena and its floor (HwHall, HwEye) once for a size and two teams. HwTeams, HwSide and HwNight rate a league's teams, a team's players and one game, each of them out of what Team Select, the player card and Out of 99 work out.
 - **The Rafters** (Favorites) turns every favorite into one kind of record, whatever its sport: raf_team, raf_driver, raf_racer, raf_player and raf_nation each read the answers the other tabs ask for too, so a new league of teams needs nothing here but its name in the order a season is counted in (RAF_ENDS, RAF_BEGINS) and its rounds' names in RAF_ROUNDS. raf_wall lays your teams out and raf_choose the teams to add (raf_teams and its like make its pages), on golf's and tennis's GtPage and painter. RafHeld keeps the records from one frame to the next, each until an answer behind it changes; an answer that cannot be read costs its team its numbers, not the page.
 - **The Control Room** (Settings) has every row of SETTING_GROUPS on its desk. A new setting is its row there, with `say`, the sentence on the prompter, and its key in RM_PANELS and on that panel of RmDesk (until then it comes after the rest, under MORE SETTINGS); a tab's new style is a name on its row of RM_SWITCHER. rm_idle() says where a setting does nothing, from the tables the rest of the app goes by. RmFacts reads how everything stands, RmDesk lays the desk out, RmWall and RmScene the two monitors, RmSide the prompter and the rack, all painted off the main thread as the pages above are. RM_SHOT_BUNDLE holds the small pictures of sportst's own pages, a set a sport.
 - **Olympic sports** are generated from OLYMPIC_GAMES: each sport of each Games becomes a LEAGUES entry like owg2026.hockey-m, so a new Games is one entry there. ESPN tournaments carry their ESPN path; the rest are read from Wikipedia by title ("Luge at the 2030 Winter Olympics"), with WIKI_SPORT_PAGES for sports that share a page.
@@ -3236,6 +3330,7 @@ sportst's own code and text are under the MIT License above. Everything else it 
 | wwe-match-card.png, wwe-match-report.png, wwe-the-road.png, wwe-ringside.png, wwe-pick-your-corner.png | the wrestlers' portraits, the shows' logos and the belts | © World Wrestling Entertainment, LLC; the belts' pictures from the [Pro Wrestling Wiki](https://prowrestling.fandom.com) |
 | aew-face-to-face.png, aew-champions.png, aew-spotlight.png, aew-showtime.png | the wrestlers' portraits, the shows' logos and the belts | © All Elite Wrestling, LLC; the belts' and the logos' pictures from the Pro Wrestling Wiki |
 | hockey-intermission.png | the two AHL teams' logos | from LeagueStat, © American Hockey League; the logos are their teams' trademarks |
+| basketball-rankings.png | the schools' old marks | from [SportsLogos.Net](https://www.sportslogos.net); the marks are the schools' trademarks; the headshot © ESPN |
 | the others | team logos, and the headshots of players, golfers and tennis players | © ESPN; the logos are their teams', leagues' and conferences' trademarks |
 
 The rest of every screenshot - the courts, rinks, diamonds and charts, Kim and the wordmark - sportst draws itself.
