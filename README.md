@@ -501,7 +501,7 @@ Settings and favorites go in `C:\Users\YOU\.config\sportst`, the cache in `C:\Us
 
 Another way to the full picture is the Linux version in WSL 2 with Kitty: in PowerShell as administrator run `wsl --install` (then restart); in the Ubuntu window run `sudo apt install kitty python3`, start `kitty` (Windows 11 shows Linux windows on its own desktop) and follow the Linux steps inside it. To copy the file in from Windows: `cp /mnt/c/Users/YOUR-WINDOWS-NAME/Downloads/sportst ~/`
 
-### Upgrading from an earlier version (for example 8.74.0 to 8.75.0)
+### Upgrading from an earlier version (for example 8.74.1 to 8.75.0)
 
 An upgrade only swaps the program file; your settings and favorites in ~/.config/sportst are not touched.
 
@@ -720,7 +720,7 @@ How much a thing matters goes by the league, what it is played for (a title, the
 
 Under the poster are two rows of tiles:
 
-- **YOUR TEAMS**: the game each of your favorites is in today, or how its last one went and when the next one is, where that is within three weeks; the others are named in the row's heading. Your drivers, golfers and players are there with their places. When more of them have something near than fit across, the row turns to the next ones every 8 seconds (Settings → Game day → Cycle your teams), but not while you pick.
+- **YOUR TEAMS**: the game each of your favorites is in today, or how its last one went and when the next one is, where that is within three weeks; the others are named in the row's heading. Your drivers, golfers and players are there with their places, and a wrestler with the next match: ON NOW while the show it is on runs, RESULTS SOON until they are in. When more of them have something near than fit across, the row turns to the next ones every 8 seconds (Settings → Game day → Cycle your teams), but not while you pick.
 - **NEXT BEST**: what matters most after the main event. On a day with little left on, the best of the days to come stand here too.
 
 The arrow keys, j / k, the wheel or a click pick a tile: the gold frame moves to it, and the poster shows it. Enter, or a click on the picked tile or the poster, opens it: a live game in the Game Center, one to come in Scouting, a final in Game Stats, a race or a tournament on its own tab. Z opens any game's Game Center, B the last result of the picked team of yours. Esc goes back to the main event.
@@ -1159,7 +1159,7 @@ Wrestling goes by shows: Raw, SmackDown, NXT and the big nights in WWE, Dynamite
 | Pick Your Corner (M) | the whole roster: put any two in the corners and read what would come of it |
 | Spotlight (enter on a wrestler) | one wrestler in full: a year in numbers, seven attributes out of 99, the finishers, the titles won, whom they met most, the next match and the last ones |
 
-**No result before its time.** Some shows are recorded days before they are on, and how they ended is on the internet long before that. sportst keeps it to itself: a show's results come up once it has been on, half an hour after it was to end, on the pages, in the lists, in your favorites and in the one-shot modes alike. Ringside goes by what the league itself gives out while the show is on, its clips and its report.
+**No result before its time.** Some shows are recorded days before they are on, and how they ended is on the internet long before that. sportst keeps it to itself: a show's results come up once it has been on, half an hour after it was to end at the earliest (mostly within two hours, now and then not before the next morning), on the pages, in the lists, in your favorites and in the one-shot modes alike. Who won comes first, how long the matches were about a day later; until then the Show Report says that the times are still to come. Ringside goes by what the league itself gives out from the start of the show until the results are in, its clips and its report; a match it has said nothing of yet has -:-- for its time.
 
 **sportst's own numbers.** There is no official rating of wrestlers, so sportst works one out of every match of the last twelve months, one after the other: a win lifts a wrestler more over somebody better, and more where a title was at stake. The place in that order is the number out of 99, and the ratings of the two sides give each one's chance, with some more for a champion, as most of them keep the title. The stars go by who was in a match, how even it was, what was at stake and how long it went. The Call keeps count of how often it was right. No sportsbook in sportst's sources has lines on wrestling; where Kalshi lists a match, its price stands beside sportst's.
 
