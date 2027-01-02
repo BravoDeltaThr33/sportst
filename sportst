@@ -270488,6 +270488,8 @@ class WwTitle:
 class WwBook:
     """All a league's pages are laid out from. Made anew when something has changed."""
 
+    fresh = 0                           # when results came in last
+
     def __init__(self, league, held, clock):
         self.league, self.clock, self.made = league, clock, None
         self.today = ww_zone_day(datetime.fromtimestamp(clock, timezone.utc))
@@ -270510,7 +270512,7 @@ class WwBook:
         rows = self.join(rows)
         self.shows = [self.take(row, held, row["page"] in early) for row in rows]
         self.fresh = max((held["shows"][show.page].get("at") or 0 for show in self.shows
-                          if show.done), default=0)     # (when results came in last)
+                          if show.done), default=0)
         self.more(held)
         self.shows.sort(key=lambda show: (show.day, ww_stamp(show.start) or show.over,
                                           show.brand == "collision", show.page))
